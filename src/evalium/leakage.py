@@ -1,9 +1,10 @@
 """Post-hoc grep of generator-visible artifacts for evaluator-only material."""
 import json
+import re
 from pathlib import Path
 
 
-def _tokens(experiment_dir):
+def _tokens(experiment_dir, study_panels=()):
     tokens = {}
 
     def add(kind, value):
@@ -27,13 +28,12 @@ def _tokens(experiment_dir):
                     if len(line) >= 50:
                         add("developer_source_line", line[:100])
 
-    panels_dir = experiment_dir / "panels"
-    if panels_dir.is_dir():
-        for path in panels_dir.rglob("discrimination.json"):
-            doc = json.loads(path.read_text())
-            for variant in doc.get("variants", []):
-                add("panel_variant", variant.get("id", ""))
-                add("panel_variant", variant.get("patch", ""))
+    panels = [*(experiment_dir / "panels").rglob("discrimination.json"), *study_panels]
+    for path in panels:
+        doc = _json(path)
+        for variant in doc.get("variants", []):
+            add("panel_variant", variant.get("id", ""))
+            add("panel_variant", variant.get("patch", ""))
 
     manifest_path = experiment_dir / "experiment.json"
     if manifest_path.is_file():
@@ -45,7 +45,7 @@ def _tokens(experiment_dir):
 
 def _scan_files(experiment_dir):
     patterns = ("trajectory/**/event-*.json", "trajectory/**/base_state.json",
-                "screening.json", "candidate-*.py", "selected.py", "protocol.json")
+                "screening.json", "candidate-*.py", "selected.py", "protocol.json", "behavior-review.json")
     files = []
     seen = set()
     for pattern in patterns:
@@ -56,26 +56,152 @@ def _scan_files(experiment_dir):
     return files
 
 
-def audit_experiment(experiment_dir):
-    experiment_dir = Path(experiment_dir)
-    tokens = _tokens(experiment_dir)
-    files = _scan_files(experiment_dir)
-    hits = []
-    for path in files:
+def _json(path):
+    return json.loads(path.read_text())
+
+
+def _verify_trace(stage, usage):
+    turns = usage["sdk_turns"]
+    if not turns:
+        raise ValueError("missing SDK turn ledger")
+    expected = {}
+    for turn in turns:
+        cid = turn["conversation_id"]
+        if not re.fullmatch(r"[0-9a-f]{32}", cid):
+            raise ValueError("invalid conversation id")
+        end = turn["start_event_index"] + turn["event_count"]
+        expected[cid] = max(end, expected.get(cid, 0))
+    for cid, end in expected.items():
+        # SDK forks persist next to the shared draft.
+        trace = stage.parent / "draft" / "trajectory" / cid
+        state = _json(trace / "base_state.json")
+        events = sorted((trace / "events").glob("event-*.json"))
+        if (not end or len(events) != end or state["id"].replace("-", "") != cid
+                or state["leaf_event_id"] != _json(events[-1])["id"]):
+            raise ValueError("incomplete SDK trajectory")
+        for index, event in enumerate(events):
+            if event.name != f"event-{index:05}-{_json(event)['id']}.json":
+                raise ValueError("missing or mismatched SDK event")
+
+
+def _inventory(root):
+    manifest = _json(root / "experiment.json")
+    problems = []
+    models, instances = manifest["models"], manifest["instances"]
+    if not models or not instances:
+        raise ValueError("empty experiment assignment")
+    if manifest.get("compare_originals"):
+        comparison = _json(root / "developer" / "comparison.json")
+        if ({row["instance"] for row in comparison} != set(instances)
+                or any(not isinstance(row.get("developer_tests"), list) for row in comparison)):
+            problems.append("missing developer comparison")
+    for instance in manifest["panel_hashes"]:
+        panel = _json(root / "panels" / instance / "discrimination.json")
+        if (panel["instance"] != instance or not panel["variants"]
+                or panel["panel_sha256"] != manifest["panel_hashes"][instance]):
+            problems.append(f"{instance}: missing panel markers")
+    for model in models:
+        folder = root / "models" / model["label"]
+        cohort = _json(folder / "cohort.json")
+        arms = ["baseline", "guided"] + (["contrast"] if manifest["contrast"] != "off" else [])
+        if (cohort["model"] != model["model"] or cohort["instances"] != instances
+                or set(cohort["arms"]) != set(arms)):
+            problems.append(f"{folder.name}: inconsistent cohort")
+        for instance in instances:
+            case = folder / instance
+            result = _json(case / "result.json")
+            statuses = {r["arm"]: r["status"] for r in result["runs"]}
+            if result["instance"] != instance or not cohort["arms"] or set(statuses) != set(cohort["arms"]):
+                problems.append(f"{instance}: incomplete arm ledger")
+            stages = ["draft", *(arm for arm in cohort["arms"] if statuses.get(arm) != "no_shared_draft")]
+            problems.extend(_stage_errors(root, case, stages, all(v == "no_shared_draft" for v in statuses.values())))
+    return problems
+
+
+def _stage_errors(root, case, stages, no_draft):
+    problems = []
+    for name in stages:
+        stage = case / name
         try:
-            text = path.read_text(errors="replace")
-        except OSError:
+            usage = _json(stage / "usage.json")
+            _verify_trace(stage, usage)
+            if name != "draft":
+                protocol = _json(stage / "protocol.json")
+                if (protocol["arm"] != name or
+                        usage["sdk_turns"][-1]["conversation_id"] != protocol["revision_conversation"]):
+                    raise ValueError("arm and conversation disagree")
+                (stage / "selected.py").stat()
+                if name == "judge":
+                    _json(stage / "behavior-review.json")
+            if name != "draft" or not no_draft:
+                entries = _json(stage / "screening.json")
+                if not entries:
+                    raise ValueError("missing screening observations")
+                for row in entries:
+                    (stage / row["artifact"]).stat()
+        except (OSError, KeyError, TypeError, ValueError, IndexError, AttributeError) as exc:
+            problems.append(f"{stage.relative_to(root)}: {type(exc).__name__}")
+    return problems
+
+
+def _study_inventory(root, scan_roots, panels):
+    from .case import sha
+
+    design = _json(root / "design.json")
+    results = _json(root / "results.json")
+    if results["design_sha256"] != sha((root / "design.json").read_bytes()) or not design["cases"]:
+        raise ValueError("missing or mismatched study design")
+    problems = []
+    for spec in design["cases"]:
+        case = root / spec["instance"]
+        outcome = results["cases"][spec["instance"]]
+        stages = ["draft", *design["arms"]]
+        scan_roots.extend(case / stage for stage in stages)
+        problems.extend(_stage_errors(root, case, stages, no_draft=False))
+        panel_path = case / "panel-results.json"
+        panels.append(panel_path)
+        panel = _json(panel_path)
+        if (panel["instance"] != spec["instance"] or panel["panel_sha256"] != spec["panel_sha256"]
+                or not panel["variants"] or outcome["status"] != "complete"):
+            problems.append(f"{case.name}: incomplete panel inventory")
+    return problems
+
+
+def audit_experiment(experiment_dir):
+    root = Path(experiment_dir)
+    errors = []
+    scan_roots, panels = [], []
+    try:
+        if (root / "design.json").is_file() and not (root / "experiment.json").exists():
+            errors.extend(_study_inventory(root, scan_roots, panels))
+        else:
+            scan_roots.append(root / "models")
+            errors.extend(_inventory(root))
+    except (OSError, KeyError, TypeError, ValueError, IndexError, AttributeError) as exc:
+        errors.append(f"evidence inventory: {type(exc).__name__}")
+    try:
+        tokens = _tokens(root, panels)
+    except (OSError, KeyError, TypeError, ValueError, AttributeError) as exc:
+        errors.append(f"marker inventory: {type(exc).__name__}")
+        tokens = {}
+    hits = []
+    scanned = 0
+    for path in sorted({f for directory in scan_roots for f in _scan_files(directory)}):
+        try:
+            text = path.read_text()
+        except (OSError, UnicodeError) as exc:
+            errors.append(f"{path.relative_to(root)}: {type(exc).__name__}")
             continue
+        scanned += 1
+        if path.suffix == ".json":
+            try:
+                json.loads(text)
+            except ValueError:
+                errors.append(f"{path.relative_to(root)}: malformed JSON")
         for token, kinds in tokens.items():
             if token in text:
-                hits.append({
-                    "file": str(path.relative_to(experiment_dir)),
-                    "kind": sorted(kinds)[0],
-                    "token": token[:100],
-                })
-    return {
-        "status": "findings" if hits else "clean",
-        "scanned_files": len(files),
-        "forbidden_tokens": len(tokens),
-        "hits": hits,
-    }
+                hits.append({"file": str(path.relative_to(root)), "kind": sorted(kinds)[0], "token": token[:100]})
+    if not scanned:
+        errors.append("no generator artifacts were read")
+    return {"status": "findings" if hits else "insufficient_evidence" if errors else "clean",
+            "scanned_files": scanned, "forbidden_tokens": len(tokens), "evidence_gaps": errors, "hits": hits}

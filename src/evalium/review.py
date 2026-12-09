@@ -151,7 +151,7 @@ def read_ballot(path, packet_id, items):
     return data["reviewer"].strip(), votes
 
 
-def score_reviews(experiment, ballots, *, promptfoo_tests=None):
+def validated_packet(experiment):
     review = experiment / "review"
     packet = json.loads((review / "packet.json").read_text())
     key = json.loads((review / "operator-key.json").read_text())
@@ -178,6 +178,11 @@ def score_reviews(experiment, ballots, *, promptfoo_tests=None):
                     raise ValueError("Review attribution disagrees with frozen reports")
     if expected:
         raise ValueError("Missing review attribution for a frozen candidate")
+    return packet, key
+
+
+def score_reviews(experiment, ballots, *, promptfoo_tests=None):
+    packet, key = validated_packet(experiment)
     voters = {}
     for path in ballots:
         name, votes = read_ballot(path, key["packet_id"], packet["items"])

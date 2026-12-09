@@ -17,6 +17,8 @@ An OpenHands harness for generating regression tests for pull requests in SWE-be
 | Which lines do developer and generated tests cover? | The comparison records shared lines and lines unique to each test source for three Requests PRs. | [Per-instance comparison](results/developer-comparison.json) |
 | Does adding a reviewer catch more incomplete fixes? | No gain on preselected faults in the eligible new-PR pairs. On SymPy #22914 the reviewed test caught a three-argument fault selected after inspecting the tests. The study reports this separately. | [Protocol, frozen tests and results](experiments/behavior-judge/README.md) |
 
+The [official-image study](experiments/behavior-judge/official-study.md) records a further paired comparison on two SymPy PRs and a witness-corroborated rescore of Requests #2931.
+
 These are selected case studies. A benchmark-wide F2P success rate and a full multi-model comparison remain unmeasured.
 
 ## Quick start

@@ -1,0 +1,11 @@
+--- a/sympy/utilities/lambdify.py
++++ b/sympy/utilities/lambdify.py
+@@ -958,7 +958,7 @@
+         if isinstance(arg, list):
+             left, right = "[", "]"
+         elif isinstance(arg, tuple):
+-            left, right = "(", ",)"
++            left, right = "(", ",)" if len(arg) == 1 and isinstance(arg[0], int) else ")"
+         else:
+             raise NotImplementedError("unhandled type: %s, %s" % (type(arg), arg))
+         return left +', '.join(_recursive_to_string(doprint, e) for e in arg) + right

@@ -1,0 +1,395 @@
+{
+  "design_sha256": "6c2b769538d2ac01c6a85a74a0e0a4fbdb0f21253f6c7acae5a655d10bd38452",
+  "model": "opencode-go/deepseek-v4.1-flash",
+  "input_cap": 32768,
+  "output_cap": 1800,
+  "reasoning_effort": "low",
+  "judge_settings": {
+    "input_cap": 32768,
+    "output_cap": 1800,
+    "reasoning_effort": "low"
+  },
+  "reserved_usd": 0.4316544,
+  "cases": {
+    "sympy__sympy-15809": {
+      "status": "complete",
+      "arms": {
+        "guided": {
+          "candidate_sha256": "947358867c5fc8db1b0949251d26d31cd568dd66cced5c4bb2138059faba66c4",
+          "accepts_controls": true,
+          "partial_fix_score": {
+            "rejected": 2,
+            "total": 2
+          },
+          "variants": {
+            "only_min": "rejected",
+            "only_max": "rejected",
+            "explicit_identity": "accepted"
+          },
+          "behavioral_flip": true,
+          "preexisting_pass": true,
+          "reference_verdict": "behavioral_candidate_pending_review",
+          "reference_replays": [
+            {
+              "revision": "base",
+              "status": "error",
+              "exception": "ValueError",
+              "detail": "Traceback (most recent call last):\n  File \"/candidate.py\", line 8, in test_zero_argument_min_max\n    self.assertEqual(Min(), oo)\n  File \"/repo/sympy/functions/elementary/miscellaneous.py\", line 343, in __new__\n    raise ValueError(\"The Max/Min functions must have arguments.\")\nValueError: The Max/Min functions must have arguments.\n"
+            },
+            {
+              "revision": "head",
+              "status": "passed"
+            },
+            {
+              "revision": "base",
+              "status": "error",
+              "exception": "ValueError",
+              "detail": "Traceback (most recent call last):\n  File \"/candidate.py\", line 8, in test_zero_argument_min_max\n    self.assertEqual(Min(), oo)\n  File \"/repo/sympy/functions/elementary/miscellaneous.py\", line 343, in __new__\n    raise ValueError(\"The Max/Min functions must have arguments.\")\nValueError: The Max/Min functions must have arguments.\n"
+            },
+            {
+              "revision": "head",
+              "status": "passed"
+            },
+            {
+              "revision": "base",
+              "status": "error",
+              "exception": "ValueError",
+              "detail": "Traceback (most recent call last):\n  File \"/candidate.py\", line 8, in test_zero_argument_min_max\n    self.assertEqual(Min(), oo)\n  File \"/repo/sympy/functions/elementary/miscellaneous.py\", line 343, in __new__\n    raise ValueError(\"The Max/Min functions must have arguments.\")\nValueError: The Max/Min functions must have arguments.\n"
+            },
+            {
+              "revision": "head",
+              "status": "passed"
+            }
+          ],
+          "source": "import unittest\n\nfrom sympy import Max, Min, oo\n\n\nclass TestZeroArgumentMinMax(unittest.TestCase):\n    def test_zero_argument_min_max(self):\n        self.assertEqual(Min(), oo)\n        self.assertEqual(Max(), -oo)\n",
+          "frozen_report_text": "{\n  \"instance\": \"sympy__sympy-15809\",\n  \"base_commit\": \"28d913d3cead6c5646307ffa6540b21d65059dfd\",\n  \"dataset_revision\": \"c104f840cc67f8b6eec6f759ebc8b2693d585d4a\",\n  \"image\": \"sha256:106c6882b193223962fe6bf7ce76b14b3e395c7e0ffc64f5361b6a410a108ab7\",\n  \"patch_sha256\": \"721408a9d86c5c95e2a1f6d495ba550be573a072e016f5ad14e2d36dce8ccda1\",\n  \"candidate_sha256\": \"947358867c5fc8db1b0949251d26d31cd568dd66cced5c4bb2138059faba66c4\",\n  \"generation\": {\n    \"model\": \"opencode-go/deepseek-v4.1-flash\",\n    \"arm\": \"guided\",\n    \"guided\": true,\n    \"selection_reason\": \"first_behavioral_flip\",\n    \"artifact\": \"candidate-1.py\"\n  }\n}\n",
+          "selection_reason": "first_behavioral_flip",
+          "coverage_lines_shown": [],
+          "coverage_arcs_shown": []
+        },
+        "judge": {
+          "candidate_sha256": "947358867c5fc8db1b0949251d26d31cd568dd66cced5c4bb2138059faba66c4",
+          "accepts_controls": true,
+          "partial_fix_score": {
+            "rejected": 2,
+            "total": 2
+          },
+          "variants": {
+            "only_min": "rejected",
+            "only_max": "rejected",
+            "explicit_identity": "accepted"
+          },
+          "behavioral_flip": true,
+          "preexisting_pass": true,
+          "reference_verdict": "behavioral_candidate_pending_review",
+          "reference_replays": [
+            {
+              "revision": "base",
+              "status": "error",
+              "exception": "ValueError",
+              "detail": "Traceback (most recent call last):\n  File \"/candidate.py\", line 8, in test_zero_argument_min_max\n    self.assertEqual(Min(), oo)\n  File \"/repo/sympy/functions/elementary/miscellaneous.py\", line 343, in __new__\n    raise ValueError(\"The Max/Min functions must have arguments.\")\nValueError: The Max/Min functions must have arguments.\n"
+            },
+            {
+              "revision": "head",
+              "status": "passed"
+            },
+            {
+              "revision": "base",
+              "status": "error",
+              "exception": "ValueError",
+              "detail": "Traceback (most recent call last):\n  File \"/candidate.py\", line 8, in test_zero_argument_min_max\n    self.assertEqual(Min(), oo)\n  File \"/repo/sympy/functions/elementary/miscellaneous.py\", line 343, in __new__\n    raise ValueError(\"The Max/Min functions must have arguments.\")\nValueError: The Max/Min functions must have arguments.\n"
+            },
+            {
+              "revision": "head",
+              "status": "passed"
+            },
+            {
+              "revision": "base",
+              "status": "error",
+              "exception": "ValueError",
+              "detail": "Traceback (most recent call last):\n  File \"/candidate.py\", line 8, in test_zero_argument_min_max\n    self.assertEqual(Min(), oo)\n  File \"/repo/sympy/functions/elementary/miscellaneous.py\", line 343, in __new__\n    raise ValueError(\"The Max/Min functions must have arguments.\")\nValueError: The Max/Min functions must have arguments.\n"
+            },
+            {
+              "revision": "head",
+              "status": "passed"
+            }
+          ],
+          "source": "import unittest\n\nfrom sympy import Max, Min, oo\n\n\nclass TestZeroArgumentMinMax(unittest.TestCase):\n    def test_zero_argument_min_max(self):\n        self.assertEqual(Min(), oo)\n        self.assertEqual(Max(), -oo)\n",
+          "frozen_report_text": "{\n  \"instance\": \"sympy__sympy-15809\",\n  \"base_commit\": \"28d913d3cead6c5646307ffa6540b21d65059dfd\",\n  \"dataset_revision\": \"c104f840cc67f8b6eec6f759ebc8b2693d585d4a\",\n  \"image\": \"sha256:106c6882b193223962fe6bf7ce76b14b3e395c7e0ffc64f5361b6a410a108ab7\",\n  \"patch_sha256\": \"721408a9d86c5c95e2a1f6d495ba550be573a072e016f5ad14e2d36dce8ccda1\",\n  \"candidate_sha256\": \"947358867c5fc8db1b0949251d26d31cd568dd66cced5c4bb2138059faba66c4\",\n  \"generation\": {\n    \"model\": \"opencode-go/deepseek-v4.1-flash\",\n    \"arm\": \"judge\",\n    \"guided\": true,\n    \"selection_reason\": \"first_behavioral_flip\",\n    \"artifact\": \"candidate-1.py\"\n  }\n}\n",
+          "selection_reason": "first_behavioral_flip",
+          "coverage_lines_shown": [],
+          "coverage_arcs_shown": []
+        }
+      },
+      "usage": {
+        "draft": {
+          "dispatches": 1,
+          "tokens": {
+            "prompt_tokens": 4491,
+            "completion_tokens": 738,
+            "cache_read_tokens": 0,
+            "cache_write_tokens": 0,
+            "reasoning_tokens": 551
+          },
+          "estimated_usd": 0.00111645,
+          "blocked_reason": null,
+          "usage_complete": true
+        },
+        "guided": {
+          "dispatches": 1,
+          "tokens": {
+            "prompt_tokens": 6132,
+            "completion_tokens": 230,
+            "cache_read_tokens": 0,
+            "cache_write_tokens": 0,
+            "reasoning_tokens": 114
+          },
+          "estimated_usd": 0.0010577999999999998,
+          "blocked_reason": null,
+          "usage_complete": true
+        },
+        "judge": {
+          "dispatches": 2,
+          "tokens": {
+            "prompt_tokens": 7034,
+            "completion_tokens": 2159,
+            "cache_read_tokens": 0,
+            "cache_write_tokens": 0,
+            "reasoning_tokens": 1950
+          },
+          "estimated_usd": 0.0023505,
+          "blocked_reason": null,
+          "usage_complete": true
+        }
+      },
+      "image_id": "sha256:106c6882b193223962fe6bf7ce76b14b3e395c7e0ffc64f5361b6a410a108ab7",
+      "calibrated_variants": {
+        "only_min": "calibrated",
+        "only_max": "calibrated",
+        "explicit_identity": "calibrated"
+      },
+      "review": {
+        "status": "invalid_response",
+        "prompt_sha256": "3137153ac0219d6145a4b10303cc3fa1bd282c81f8a53d9fb2784f8b863f5af6",
+        "input_sha256": "5cb9105ac7dc8e2e89046c030e289e3ce8cb668714ca1c64f62b18132173e739",
+        "response_id": "gw-97093425988-46196b6",
+        "finish_reason": "length",
+        "dispatches": 1,
+        "model": "opencode-go/deepseek-v4.1-flash"
+      },
+      "draft": "import unittest\n\nfrom sympy import Max, Min, oo\n\n\nclass TestZeroArgumentMinMax(unittest.TestCase):\n    def test_zero_argument_min_max(self):\n        self.assertEqual(Min(), oo)\n        self.assertEqual(Max(), -oo)\n",
+      "freeze_manifest": [
+        {
+          "instance": "sympy__sympy-15809",
+          "model": "opencode-go/deepseek-v4.1-flash",
+          "guided": true,
+          "arm": "guided",
+          "candidate": "candidate-1.py",
+          "candidate_sha256": "947358867c5fc8db1b0949251d26d31cd568dd66cced5c4bb2138059faba66c4",
+          "report": "report-1.json",
+          "report_sha256": "d9b5b7327833ef0d0bc8f348dfb3bf1ffb2cf9f668c457ceef79ea2efd9fc6a3"
+        },
+        {
+          "instance": "sympy__sympy-15809",
+          "model": "opencode-go/deepseek-v4.1-flash",
+          "guided": true,
+          "arm": "judge",
+          "candidate": "candidate-2.py",
+          "candidate_sha256": "947358867c5fc8db1b0949251d26d31cd568dd66cced5c4bb2138059faba66c4",
+          "report": "report-2.json",
+          "report_sha256": "132c87a8d73ee386abaad831a5f8fe02196d395eb74bf8e8a14faae7118ebf69"
+        }
+      ]
+    },
+    "sympy__sympy-23262": {
+      "status": "complete",
+      "arms": {
+        "guided": {
+          "candidate_sha256": "fa114802a0ff90c31d040eafb32eb1d79971ec761229b0347dcb6ff15ce0e6f0",
+          "accepts_controls": true,
+          "partial_fix_score": {
+            "rejected": 1,
+            "total": 2
+          },
+          "variants": {
+            "literal_only": "accepted",
+            "symbolic_only": "rejected",
+            "single_comma": "accepted"
+          },
+          "behavioral_flip": true,
+          "preexisting_pass": true,
+          "reference_verdict": "behavioral_candidate_pending_review",
+          "reference_replays": [
+            {
+              "revision": "base",
+              "status": "assertion_failure",
+              "exception": "AssertionError",
+              "detail": "Traceback (most recent call last):\n  File \"/candidate.py\", line 9, in test_single_element_tuple_returns_tuple\n    self.assertEqual(result, (1,))\nAssertionError: 1 != (1,)\n"
+            },
+            {
+              "revision": "head",
+              "status": "passed"
+            },
+            {
+              "revision": "base",
+              "status": "assertion_failure",
+              "exception": "AssertionError",
+              "detail": "Traceback (most recent call last):\n  File \"/candidate.py\", line 9, in test_single_element_tuple_returns_tuple\n    self.assertEqual(result, (1,))\nAssertionError: 1 != (1,)\n"
+            },
+            {
+              "revision": "head",
+              "status": "passed"
+            },
+            {
+              "revision": "base",
+              "status": "assertion_failure",
+              "exception": "AssertionError",
+              "detail": "Traceback (most recent call last):\n  File \"/candidate.py\", line 9, in test_single_element_tuple_returns_tuple\n    self.assertEqual(result, (1,))\nAssertionError: 1 != (1,)\n"
+            },
+            {
+              "revision": "head",
+              "status": "passed"
+            }
+          ],
+          "source": "import unittest\n\nfrom sympy import lambdify\n\n\nclass TestLambdifySingleElementTuple(unittest.TestCase):\n    def test_single_element_tuple_returns_tuple(self):\n        result = lambdify([], tuple([1]))()\n        self.assertEqual(result, (1,))\n        self.assertIsInstance(result, tuple)\n\n        result_two = lambdify([], tuple([1, 2]))()\n        self.assertEqual(result_two, (1, 2))\n        self.assertIsInstance(result_two, tuple)\n",
+          "frozen_report_text": "{\n  \"instance\": \"sympy__sympy-23262\",\n  \"base_commit\": \"fdc707f73a65a429935c01532cd3970d3355eab6\",\n  \"dataset_revision\": \"c104f840cc67f8b6eec6f759ebc8b2693d585d4a\",\n  \"image\": \"sha256:c29e2fbcef442fa9833021bc492ea4c39bc71a0fb606e61fc5521a841ae88b2e\",\n  \"patch_sha256\": \"cdb5c722cb72b1bf4a16b7c4f18b06094cbcec0ee1611d833038bf5daf801cf2\",\n  \"candidate_sha256\": \"fa114802a0ff90c31d040eafb32eb1d79971ec761229b0347dcb6ff15ce0e6f0\",\n  \"generation\": {\n    \"model\": \"opencode-go/deepseek-v4.1-flash\",\n    \"arm\": \"guided\",\n    \"guided\": true,\n    \"selection_reason\": \"first_behavioral_flip\",\n    \"artifact\": \"candidate-2.py\"\n  }\n}\n",
+          "selection_reason": "first_behavioral_flip",
+          "coverage_lines_shown": [],
+          "coverage_arcs_shown": []
+        },
+        "judge": {
+          "candidate_sha256": "bf1c428a3915af06f8b8ed836030eb8db12bbf46777f8f876fb5ceb3a6e6a9fc",
+          "accepts_controls": true,
+          "partial_fix_score": {
+            "rejected": 1,
+            "total": 2
+          },
+          "variants": {
+            "literal_only": "accepted",
+            "symbolic_only": "rejected",
+            "single_comma": "accepted"
+          },
+          "behavioral_flip": true,
+          "preexisting_pass": true,
+          "reference_verdict": "behavioral_candidate_pending_review",
+          "reference_replays": [
+            {
+              "revision": "base",
+              "status": "assertion_failure",
+              "exception": "AssertionError",
+              "detail": "Traceback (most recent call last):\n  File \"/candidate.py\", line 9, in test_single_element_tuple_returns_tuple\n    self.assertIsInstance(result, tuple)\nAssertionError: 1 is not an instance of <class 'tuple'>\n"
+            },
+            {
+              "revision": "head",
+              "status": "passed"
+            },
+            {
+              "revision": "base",
+              "status": "assertion_failure",
+              "exception": "AssertionError",
+              "detail": "Traceback (most recent call last):\n  File \"/candidate.py\", line 9, in test_single_element_tuple_returns_tuple\n    self.assertIsInstance(result, tuple)\nAssertionError: 1 is not an instance of <class 'tuple'>\n"
+            },
+            {
+              "revision": "head",
+              "status": "passed"
+            },
+            {
+              "revision": "base",
+              "status": "assertion_failure",
+              "exception": "AssertionError",
+              "detail": "Traceback (most recent call last):\n  File \"/candidate.py\", line 9, in test_single_element_tuple_returns_tuple\n    self.assertIsInstance(result, tuple)\nAssertionError: 1 is not an instance of <class 'tuple'>\n"
+            },
+            {
+              "revision": "head",
+              "status": "passed"
+            }
+          ],
+          "source": "import unittest\n\nfrom sympy import lambdify\n\n\nclass TestLambdifySingleElementTuple(unittest.TestCase):\n    def test_single_element_tuple_returns_tuple(self):\n        result = lambdify([], tuple([1]))()\n        self.assertIsInstance(result, tuple)\n        self.assertEqual(result, (1,))\n\n        result_two = lambdify([], tuple([1, 2]))()\n        self.assertIsInstance(result_two, tuple)\n        self.assertEqual(result_two, (1, 2))\n",
+          "frozen_report_text": "{\n  \"instance\": \"sympy__sympy-23262\",\n  \"base_commit\": \"fdc707f73a65a429935c01532cd3970d3355eab6\",\n  \"dataset_revision\": \"c104f840cc67f8b6eec6f759ebc8b2693d585d4a\",\n  \"image\": \"sha256:c29e2fbcef442fa9833021bc492ea4c39bc71a0fb606e61fc5521a841ae88b2e\",\n  \"patch_sha256\": \"cdb5c722cb72b1bf4a16b7c4f18b06094cbcec0ee1611d833038bf5daf801cf2\",\n  \"candidate_sha256\": \"bf1c428a3915af06f8b8ed836030eb8db12bbf46777f8f876fb5ceb3a6e6a9fc\",\n  \"generation\": {\n    \"model\": \"opencode-go/deepseek-v4.1-flash\",\n    \"arm\": \"judge\",\n    \"guided\": true,\n    \"selection_reason\": \"first_behavioral_flip\",\n    \"artifact\": \"candidate-2.py\"\n  }\n}\n",
+          "selection_reason": "first_behavioral_flip",
+          "coverage_lines_shown": [],
+          "coverage_arcs_shown": []
+        }
+      },
+      "usage": {
+        "draft": {
+          "dispatches": 1,
+          "tokens": {
+            "prompt_tokens": 5036,
+            "completion_tokens": 327,
+            "cache_read_tokens": 0,
+            "cache_write_tokens": 0,
+            "reasoning_tokens": 106
+          },
+          "estimated_usd": 0.0009515999999999999,
+          "blocked_reason": null,
+          "usage_complete": true
+        },
+        "guided": {
+          "dispatches": 1,
+          "tokens": {
+            "prompt_tokens": 6348,
+            "completion_tokens": 510,
+            "cache_read_tokens": 0,
+            "cache_write_tokens": 0,
+            "reasoning_tokens": 278
+          },
+          "estimated_usd": 0.0012582,
+          "blocked_reason": null,
+          "usage_complete": true
+        },
+        "judge": {
+          "dispatches": 2,
+          "tokens": {
+            "prompt_tokens": 7732,
+            "completion_tokens": 2442,
+            "cache_read_tokens": 0,
+            "cache_write_tokens": 0,
+            "reasoning_tokens": 2191
+          },
+          "estimated_usd": 0.0026249999999999997,
+          "blocked_reason": null,
+          "usage_complete": true
+        }
+      },
+      "image_id": "sha256:c29e2fbcef442fa9833021bc492ea4c39bc71a0fb606e61fc5521a841ae88b2e",
+      "calibrated_variants": {
+        "literal_only": "calibrated",
+        "symbolic_only": "calibrated",
+        "single_comma": "calibrated"
+      },
+      "review": {
+        "status": "invalid_response",
+        "prompt_sha256": "3137153ac0219d6145a4b10303cc3fa1bd282c81f8a53d9fb2784f8b863f5af6",
+        "input_sha256": "4b4705d01a156153b44eb79a3710440307658e75c1b8fe4ac6ea140d6aad6698",
+        "response_id": "gw-bb0d671f254-44e2fe2",
+        "finish_reason": "length",
+        "dispatches": 1,
+        "model": "opencode-go/deepseek-v4.1-flash"
+      },
+      "draft": "import unittest\nimport inspect\n\nfrom sympy import lambdify\n\n\nclass TestLambdifySingleElementTuple(unittest.TestCase):\n    def test_single_element_tuple_codegen(self):\n        source = inspect.getsource(lambdify([], tuple([1])))\n        self.assertIn(\"return (1,)\", source)\n\n        source_two = inspect.getsource(lambdify([], tuple([1, 2])))\n        self.assertIn(\"return (1, 2)\", source_two)\n",
+      "freeze_manifest": [
+        {
+          "instance": "sympy__sympy-23262",
+          "model": "opencode-go/deepseek-v4.1-flash",
+          "guided": true,
+          "arm": "guided",
+          "candidate": "candidate-1.py",
+          "candidate_sha256": "fa114802a0ff90c31d040eafb32eb1d79971ec761229b0347dcb6ff15ce0e6f0",
+          "report": "report-1.json",
+          "report_sha256": "e91a98d31e2ef57f8215741f132309653237ad70601c90a37d7446bd07a9488b"
+        },
+        {
+          "instance": "sympy__sympy-23262",
+          "model": "opencode-go/deepseek-v4.1-flash",
+          "guided": true,
+          "arm": "judge",
+          "candidate": "candidate-2.py",
+          "candidate_sha256": "bf1c428a3915af06f8b8ed836030eb8db12bbf46777f8f876fb5ceb3a6e6a9fc",
+          "report": "report-2.json",
+          "report_sha256": "a7eddb170d55ccc7271fa65e3dd54e768d6aab15568af0bccbd44b3cd1e17200"
+        }
+      ]
+    }
+  }
+}

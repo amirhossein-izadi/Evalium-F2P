@@ -23,7 +23,8 @@ def export(root):
     for spec in design["cases"]:
         path = root / spec["instance"]
         case = result["cases"][spec["instance"]]
-        case["split"] = spec["split"]
+        if "split" in spec:
+            case["split"] = spec["split"]
         for stage, usage in case.get("usage", {}).items():
             ledger = read(path / stage / "usage.json")
             usage["blocked_reason"] = ledger["blocked_reason"]

@@ -3,6 +3,7 @@
 import argparse
 import json
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from contextvars import copy_context
 from pathlib import Path
 
@@ -46,11 +47,30 @@ def public_instance(spec, public):
     )
 
 
+@contextmanager
+def study_sandbox(plan, spec, public, instance, cache, pinned=None):
+    if plan.get("environment") == "published":
+        from evalium.panels import runner, TESTBED_PYTHON
+        from evalium.verified import prepare_verified
+
+        with prepare_verified(cache, public, policy="cached", pinned=pinned) as (_, sandbox, _):
+            family, command, env = runner(public)
+            target, = spec["preexisting"]
+            path, test = target.split("::")
+            if family != "sympy":
+                raise ValueError("This official study uses the SymPy native test runner")
+            sandbox.native_panel = {"family": family, "env": env,
+                                    "command": [TESTBED_PYTHON, *command, path, "-k", test]}
+            yield sandbox
+    else:
+        with prepare(cache, instance, production_patch=public["patch"].encode()) as case:
+            yield Sandbox(case, pinned or spec["image"])
+
+
 def paired_case(spec, public, plan, provider, root, cache, judge_provider=None):
     target = root / spec["instance"]
     target.mkdir()
     instance = public_instance(spec, public)
-    patch = public["patch"].encode()
     panel_path = ROOT / spec["panel"]
     if sha(panel_path.read_bytes()) != spec["panel_sha256"]:
         raise ValueError("Panel changed since design was fixed")
@@ -58,8 +78,7 @@ def paired_case(spec, public, plan, provider, root, cache, judge_provider=None):
     panel_file(panel_path.parent, panel["witness"], panel["witness_sha256"])
     for variant in panel["variants"]:
         panel_file(panel_path.parent, variant["patch"], variant["sha256"])
-    with prepare(cache, instance, production_patch=patch) as case:
-        sandbox = Sandbox(case, spec["image"])
+    with study_sandbox(plan, spec, public, instance, cache) as sandbox:
         preflight = [sandbox.observe(side, b"", "panel") for side in ("base", "head")]
         write_json(target / "preflight.json", preflight)
         if not all(r["status"] == "passed" for r in preflight):
@@ -94,7 +113,7 @@ def paired_case(spec, public, plan, provider, root, cache, judge_provider=None):
                     "base_commit": instance.base_commit,
                     "dataset_revision": DATASET_REVISION,
                     "image": sandbox.image,
-                    "patch_sha256": sha(patch),
+                    "patch_sha256": instance.patch_sha256,
                     "candidate_sha256": sha(source),
                     "generation": {
                         "model": provider.model,
@@ -195,11 +214,8 @@ def main():
 
     items = list(zip(cases, rows, strict=True))
     with recording(args.output, assigned=len(items)):
-        key, value = run(items[0])
-        results["cases"][key] = value
-        write_json(args.output / "results.json", results)
         with ThreadPoolExecutor(max_workers=2) as workers:
-            futures = [workers.submit(copy_context().run, run, item) for item in items[1:]]
+            futures = [workers.submit(copy_context().run, run, item) for item in items]
             for future in futures:
                 key, value = future.result()
                 results["cases"][key] = value

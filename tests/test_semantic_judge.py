@@ -50,8 +50,83 @@ class LeakageAuditTests(unittest.TestCase):
             self.assertEqual(report["status"], "findings")
             self.assertTrue(any(hit["kind"] == "developer_selector" for hit in report["hits"]))
 
-    def test_clean_tree_has_no_findings(self):
+    def test_orphan_candidate_has_insufficient_evidence(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "candidate-1.py").write_text("assert public() == 7\n")
+            self.assertEqual(audit_experiment(root)["status"], "insufficient_evidence")
+
+
+class JudgeIsolationTests(unittest.TestCase):
+    def test_rating_transport_is_origin_invariant_and_scoped_to_item_pr(self):
+        from unittest.mock import Mock, patch
+        from evalium.semantic_judge import judge_experiment
+
+        problems, items = {}, {}
+        for pr in ("first", "second"):
+            problems[pr] = {"issue": pr, "production_diff": f"patch for {pr}"}
+            for owner in ("developer", "generated"):
+                name = f"{owner}_{pr}"
+                items[name] = {"source": f"def test_{name}(self):\n    # owner {owner}\n    assert run() == 3",
+                               "base_failure": {"exception": "AssertionError", "message": name},
+                               "instance": pr, "origin": owner, "arm": name}
+        checklist = {"status": "ok", "scenarios": [], "blind_expected": "three"}
+        seen = []
+        def transport(llm, prompt, payload, tool):
+            seen.append(payload)
+            return None, None
+
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "review").mkdir()
+            provider = Mock(model="deepseek", token_rate=lambda _: None)
+            with patch("evalium.semantic_judge.validated_packet", return_value=(
+                    {"problems": problems, "items": items}, {"packet_id": "p"})), \
+                 patch("evalium.semantic_judge.create_model", return_value=Mock(metrics=None, _dispatches=[])), \
+                 patch("evalium.semantic_judge.build_checklist", return_value=checklist), \
+                 patch("evalium.semantic_judge._call", side_effect=transport):
+                judge_experiment(tmp, provider)
+        self.assertEqual(len(seen), 4)
+        for pr in problems:
+            first, second = [p for p in seen if p["issue"] == pr]
+            self.assertEqual(first, second)
+            self.assertEqual(first["production_diff"], problems[pr]["production_diff"])
+            self.assertEqual(set(first), {"issue", "production_diff", "blind_expected", "scenario_checklist",
+                                          "test_source", "base_exception"})
+            self.assertNotRegex(json.dumps(first), "developer|generated|contrast|baseline")
+
+
+class TraceInventoryTests(unittest.TestCase):
+    def test_complete_no_submission_then_deleted_truncated_and_unreadable_evidence(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            def write(rel, obj):
+                path = root / rel
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(json.dumps(obj))
+                return path
+
+            write("experiment.json", {"models": [{"label": "m", "model": "writer"}], "instances": ["pr"],
+                                      "panel_hashes": {}, "contrast": "off"})
+            arms = ["baseline", "guided"]
+            write("models/m/cohort.json", {"model": "writer", "instances": ["pr"], "arms": arms})
+            write("models/m/pr/result.json", {"instance": "pr", "runs":
+                  [{"arm": arm, "status": "no_shared_draft"} for arm in arms]})
+            stage = "models/m/pr/draft/"
+            cid = "a" * 32
+            write(stage + "usage.json", {"sdk_turns": [{"conversation_id": cid,
+                                                        "start_event_index": 1, "event_count": 1}]})
+            trace = stage + "trajectory/" + cid
+            write(trace + "/base_state.json", {"id": cid, "leaf_event_id": "two"})
+            event = write(trace + "/events/event-00000-one.json", {"id": "one"})
+            last = write(trace + "/events/event-00001-two.json", {"id": "two", "parent_id": "one"})
             self.assertEqual(audit_experiment(root)["status"], "clean")
+            event.unlink()
+            self.assertEqual(audit_experiment(root)["status"], "insufficient_evidence")
+            event.write_text('{"id":"one"}')
+            last.write_bytes(b"\xff")
+            result = audit_experiment(root)
+            self.assertEqual(result["status"], "insufficient_evidence")
+            self.assertEqual(result["scanned_files"], 2)
+            last.write_text('{"id":"two", "text":"FAIL_TO_PASS"}')
+            (root / "models/m/cohort.json").unlink()
+            self.assertEqual(audit_experiment(root)["status"], "findings")

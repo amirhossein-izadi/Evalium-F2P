@@ -95,10 +95,10 @@ class ExperimentTests(unittest.TestCase):
                 reserved_cost_usd=lambda arms: arms * 0.1)))
             stack.enter_context(patch("evalium.agent.generate_pair", agent))
             stack.enter_context(patch("evalium.experiment.compare_developer", original_tests))
-            self.assertEqual(run_experiment(config, out, root / "cache", None, False), 0)
+            self.assertEqual(run_experiment(config, out, root / "cache", None, False), 1)
             self.assertEqual(events, [("environment", None), ("generation", "fake-one"),
                                      ("environment", "sha256:fixture"), ("generation", "fake-two"), ("originals", 6)])
-            self.assertEqual(run_experiment(config, out, root / "cache", None, True), 0)
+            self.assertEqual(run_experiment(config, out, root / "cache", None, True), 1)
             self.assertEqual(len(events), 5)
             from evalium.observability.journal import status
             snapshot = status(out, timeline=True)
@@ -108,7 +108,9 @@ class ExperimentTests(unittest.TestCase):
             self.assertTrue(all(r["worker_sha256"] for r in snapshot["timeline"] if r["operation"] == "experiment"))
             self.assertEqual(snapshot["open_spans"], [])
             report = json.loads((out / "results.json").read_text())
-            self.assertEqual(report["machine_stage"], "complete")
+            self.assertEqual(report["machine_stage"], "complete_with_gaps")
+            # The stub writer emits no SDK trajectory.
+            self.assertEqual(report["leakage_audit"]["status"], "insufficient_evidence")
             self.assertEqual(report["stage"], "awaiting_review")
             self.assertEqual(len(report["paired_model_comparisons"]), 3)
             self.assertEqual(report["paired_model_comparisons"][0]["counts"], {"both": 1})

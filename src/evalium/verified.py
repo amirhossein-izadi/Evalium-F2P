@@ -63,6 +63,14 @@ def image_run(image, *args, **kwargs):
     )
 
 
+def mode_only_changes(raw_delta):
+    changes = [line.partition("\t")[0].split() for line in raw_delta.splitlines()]
+    return bool(changes) and all(
+        len(fields) == 5 and {fields[0].lstrip(":"), fields[1]} == {"100644", "100755"}
+        and fields[2] == fields[3] and fields[4] == "M" for fields in changes
+    )
+
+
 @contextmanager
 def prepare_verified(cache, row, pull=False, *, source="published", policy="missing", pinned=None):
     import zipfile
@@ -79,7 +87,12 @@ def prepare_verified(cache, row, pull=False, *, source="published", policy="miss
         f"{revision}^{{tree}}", capture_output=True, text=True,
     ).stdout.splitlines()
     if image_tree != base_tree:
-        raise ValueError(f"Image source tree differs from the dataset base: {checkout}")
+        # Some published images chmod the checkout during environment setup.
+        # Always export the benchmark commit, including its original file modes.
+        delta = image_run(image_id, "git", "-C", "/testbed", "diff", "--raw", "--no-abbrev",
+                          "--no-renames", revision, checkout, capture_output=True, text=True).stdout
+        if not mode_only_changes(delta):
+            raise ValueError(f"Image source tree differs from the dataset base: {checkout}")
     with tempfile.TemporaryDirectory(prefix="evalium-verified-") as tmp:
         root = Path(tmp)
         key = sha(f"{image_id}/{revision}/{base_tree}".encode())

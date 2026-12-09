@@ -6,12 +6,11 @@ from contextlib import contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from run import ROOT, public_instance
+from run import ROOT, public_instance, study_sandbox
 
-from evalium.case import prepare, sha
+from evalium.case import sha
 from evalium.discrimination import measure
 from evalium.results import write_json
-from evalium.sandbox import Sandbox
 from evalium.study import read_frozen
 from evalium.verified import load_public
 
@@ -64,10 +63,8 @@ def main():
         }
         (image,) = image_ids
         args.output.mkdir(parents=True, exist_ok=False)
-        with prepare(
-            args.cache, task, production_patch=public["patch"].encode()
-        ) as case:
-            report = measure(Sandbox(case, image), args.panel, frozen, entries)
+        with study_sandbox(design, spec, public, task, args.cache, pinned=image) as sandbox:
+            report = measure(sandbox, args.panel, frozen, entries)
     write_json(args.output / "panel-results.json", report)
     return int(report["status"] != "complete")
 

@@ -1,11 +1,10 @@
 """Isolated post-freeze semantic judging of frozen tests.
 
-The judge is a separate model call with a wider evidence view than the generator
-(issue, diff, checklist, blind expectation, execution and discrimination outcomes)
-but no origin labels. Its ballot is written in the same format as a human ballot so
-``review-score`` can consume it; agreement with humans remains a separate calibration
-question and is not assumed here.
+Each vote sees only the public problem, a normalized method and its base error.
+Operator attribution and panel outcomes stay outside the rating call.
 """
+import ast
+from textwrap import dedent
 import json
 from hashlib import sha256
 from importlib.resources import files
@@ -20,8 +19,7 @@ from .generation.tools.feedback import Feedback
 from .observability import span
 from .provider import Provider
 from .results import write_json
-from .review import RUBRIC, fingerprint
-from .study import read_frozen
+from .review import RUBRIC, validated_packet
 
 
 class Scenario(BaseModel):
@@ -87,10 +85,11 @@ def _call(llm, instructions, payload, tool):
 def parse_checklist(arguments, issue_lines):
     try:
         data = arguments if isinstance(arguments, dict) else json.loads(arguments)
-        scenarios = [Scenario.model_validate(row) for row in data["scenarios"]]
-        blind = str(data["blind_expected"]).strip()
-        if not blind:
-            raise ValueError("empty blind expectation")
+        checklist = ChecklistAction.model_validate({key: data[key] for key in ("scenarios", "blind_expected")})
+        scenarios = checklist.scenarios
+        blind = checklist.blind_expected.strip()
+        if not blind or len({s.id for s in scenarios}) != len(scenarios):
+            raise ValueError("Missing expectation or duplicate scenario")
     except (ValueError, KeyError, TypeError):
         return {"status": "invalid_response", "scenarios": [], "blind_expected": ""}
     valid = []
@@ -116,6 +115,8 @@ def build_checklist(llm, issue):
 def parse_rating(arguments):
     try:
         data = arguments if isinstance(arguments, dict) else json.loads(arguments)
+        if not isinstance(data, dict):
+            return None
         # Providers may add harmless summary fields; judge only the rubric fields.
         data = {key: value for key, value in data.items() if key in RatingAction.model_fields}
         rating = RatingAction.model_validate(data)
@@ -128,82 +129,29 @@ def parse_rating(arguments):
     return rating
 
 
-def _execution_evidence(experiment_dir, packet, key):
-    frozen = read_frozen(experiment_dir / "frozen")
-    reports = {}
-    for entry in frozen:
-        reports[entry["report_sha256"]] = json.loads(
-            (experiment_dir / "frozen" / entry["report"]).read_bytes())
-
-    discrimination = {}
-    panels_dir = experiment_dir / "panels"
-    if panels_dir.is_dir():
-        for path in sorted(panels_dir.rglob("discrimination.json")):
-            doc = json.loads(path.read_text())
-            for candidate in doc.get("candidates", []):
-                discrimination[(candidate.get("arm"), candidate.get("model"))] = {
-                    variant_id: row.get("outcome")
-                    for variant_id, row in candidate.get("variants", {}).items()
-                }
-
-    comparison = {}
-    comparison_path = experiment_dir / "developer" / "comparison.json"
-    if comparison_path.is_file():
-        for row in json.loads(comparison_path.read_text()):
-            comparison[row["instance"]] = row
-
-    evidence = {}
-    for code, owners in key["owners"].items():
-        blocks = []
-        for owner in owners:
-            if owner["origin"] == "generated":
-                report = reports.get(owner["report_sha256"], {})
-                score = report.get("score", {})
-                coverage = {}
-                for scope, files in (score.get("coverage_scopes") or {}).items():
-                    coverage[scope] = {
-                        "hit": sum(len(v.get("hit", [])) for v in files.values()) if files else None,
-                        "eligible": sum(len(v.get("eligible", [])) for v in files.values()) if files else None,
-                    }
-                if not coverage and score.get("changed_coverage"):
-                    coverage["changed_lines"] = {
-                        "hit": sum(len(v.get("hit", [])) for v in score["changed_coverage"].values()),
-                        "eligible": sum(len(v.get("eligible", [])) for v in score["changed_coverage"].values()),
-                    }
-                statuses = {}
-                for obs in score.get("observations", []):
-                    statuses.setdefault(obs.get("revision"), []).append(obs.get("status"))
-                blocks.append({
-                    "kind": "generated_candidate",
-                    "repeat_statuses": statuses,
-                    "p2p_passed": (score.get("p2p") or {}).get("passed"),
-                    "verdict": score.get("verdict"),
-                    "assertion_audit": (score.get("assertion_audit") or {}).get("status"),
-                    "coverage": coverage,
-                    "discrimination": discrimination.get((owner.get("arm"), owner.get("model")), {}),
-                })
-            else:
-                row = comparison.get(owner["instance"], {})
-                blocks.append({
-                    "kind": "developer_candidate",
-                    "repeatable_offline_flip": bool(row.get("developer_relevant_tests")),
-                    "relevant_tests": len(row.get("developer_relevant_tests", [])),
-                    "all_developer_tests": len(row.get("developer_tests", [])),
-                })
-        evidence[code] = blocks
-    return evidence
+def blind_payload(problem, item, checklist):
+    """Allowlist common evidence. One call per distinct item, independent of its owners."""
+    tree = ast.parse(dedent(item["source"]))
+    methods = [node for node in ast.walk(tree) if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+               and node.name.startswith("test")]
+    if len(methods) != 1:
+        raise ValueError("Expected one reviewable test method")
+    method, = methods
+    method.name = "test_behavior"
+    if ast.get_docstring(method, clean=False) is not None:
+        method.body = method.body[1:] or [ast.Pass()]
+    error = item["base_failure"]["exception"]
+    return {"issue": problem["issue"], "production_diff": problem["production_diff"],
+            "scenario_checklist": checklist["scenarios"], "blind_expected": checklist["blind_expected"],
+            "test_source": ast.unparse(method), "base_exception": error}
 
 
 def judge_experiment(experiment_dir, provider: Provider, reviewer="deepseek-judge"):
     experiment_dir = Path(experiment_dir)
-    packet = json.loads((experiment_dir / "review" / "packet.json").read_text())
-    key = json.loads((experiment_dir / "review" / "operator-key.json").read_text())
-    if fingerprint(packet) != key["packet_id"]:
-        raise ValueError("Review packet changed since preparation")
+    packet, key = validated_packet(experiment_dir)
     llm = create_model(provider)
     llm._call_limit = 3 * (len(packet["problems"]) + len(packet["items"])) + 10
     instructions = _instructions("semantic_judge.md")
-    execution = _execution_evidence(experiment_dir, packet, key)
 
     checklists = {}
     for instance, problem in packet["problems"].items():
@@ -214,23 +162,26 @@ def judge_experiment(experiment_dir, provider: Provider, reviewer="deepseek-judg
     for code, item in sorted(packet["items"].items()):
         problem = packet["problems"][item["instance"]]
         checklist = checklists[item["instance"]]
-        payload = {
-            "issue": problem["issue"],
-            "production_diff": problem["production_diff"],
-            "scenario_checklist": checklist.get("scenarios", []),
-            "blind_expected": checklist.get("blind_expected", ""),
-            "test_source": item["source"],
-            "base_failure": item["base_failure"],
-            "execution": execution.get(code, []),
-        }
-        with span("judge.rating", instance=item["instance"]):
-            arguments, response = _call(llm, instructions, payload, tool)
-        rating = parse_rating(arguments or {})
+        response = rating = None
+        status = "invalid_response"
+        try:
+            payload = blind_payload(problem, item, checklist)
+        except (ValueError, SyntaxError):
+            status = "unreviewable_source"
+        else:
+            if checklist["status"] != "ok":
+                status = "invalid_checklist"
+            else:
+                with span("judge.rating", instance=item["instance"]):
+                    arguments, response = _call(llm, instructions, payload, tool)
+                rating = parse_rating(arguments or {})
+                if rating and set(rating.scenario_ids) - {s["id"] for s in checklist["scenarios"]}:
+                    rating = None
         if rating is None:
             ratings[code] = {"relation": "uncertain", "expectation_basis": "unknown",
                              "failure_cause": "uncertain", "behaviors": ["insufficient_evidence"],
                              "rationale": "Judge response was invalid or missing; routed to uncertainty."}
-            details[code] = {"status": "invalid_response", "response_id": getattr(response, "id", None)}
+            details[code] = {"status": status, "response_id": getattr(response, "id", None)}
         else:
             ratings[code] = {
                 "relation": rating.relation,
@@ -259,9 +210,12 @@ def judge_experiment(experiment_dir, provider: Provider, reviewer="deepseek-judg
         estimate = totals["prompt_tokens"] * prompt_rate + totals["completion_tokens"] * completion_rate
     summary = {
         "reviewer": reviewer,
+        "evidence_protocol": "blind-method-v2",
         "model": provider.model,
         "items": len(ratings),
-        "invalid_responses": sum(1 for row in details.values() if row.get("status") != "rated"),
+        "invalid_responses": sum(row["status"] == "invalid_response" for row in details.values()),
+        "unrated_by_reason": {reason: sum(row["status"] == reason for row in details.values())
+                              for reason in sorted({r["status"] for r in details.values()} - {"rated"})},
         "dispatches": len(getattr(llm, "_dispatches", [])),
         "reported_token_totals": totals,
         "estimated_cost_usd_without_cache_discount": estimate,

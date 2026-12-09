@@ -142,3 +142,40 @@ class ResearchHarnessTests(unittest.TestCase):
             (root / "frozen/freeze.json").write_text(json.dumps(altered))
             with self.assertRaisesRegex(ValueError, "disagrees"):
                 read_frozen(root / "frozen")
+
+
+class CausalOutcomeTests(unittest.TestCase):
+    def test_corroborated_product_error_and_ambiguous_failures(self):
+        from evalium.discrimination import variant_outcome
+
+        trace = 'Traceback:\n  File "/repo/core.py", line 9, in render\nValueError: unexpected input'
+        failure = {"status": "error", "exception": "ValueError", "detail": trace,
+                   "production_frames": [{"path": "core.py", "line": 9, "function": "render"}],
+                   "in_test_body": True, "test": "test_public"}
+        wrapper = trace + "\n\nDuring handling of the above exception, another exception occurred:\n\nAssertionError: contract"
+        witness = {**failure, "status": "assertion_failure", "exception": "AssertionError", "detail": wrapper}
+        def evaluate(rows, reference):
+            return variant_outcome(rows, "test_public", reference)
+        self.assertEqual(evaluate([failure]*3, [witness]*3), "rejected")
+        for wrong in ({**failure, "detail": trace.replace("line 9", "line 11")},
+                      {**failure, "in_test_body": False}, {**failure, "test": "other"},
+                      {**failure, "status": "setup_error"}, {**failure, "production_frames": []},
+                      {**failure, "exception": "ImportError"}):
+            self.assertEqual(evaluate([failure, wrong], [witness]*3), "inconclusive")
+        self.assertEqual(evaluate([failure]*3, [{**witness, "detail": "AssertionError"}]*3), "inconclusive")
+
+    def test_image_mode_only_gate(self):
+        from evalium.verified import mode_only_changes
+        delta = ":100644 100755 abc abc M\ta.py"
+        self.assertTrue(mode_only_changes(delta))
+        for other in ("", delta.replace("abc abc", "abc def"), delta.replace("100755", "120000")):
+            self.assertFalse(mode_only_changes(other))
+
+    def test_rescore_rejects_foreign_candidate_on_same_arm(self):
+        from evalium.discrimination import score_panel
+
+        panel = {"instance": "first", "variants": [
+            {"id": "partial", "role": "partial_fix"}, {"id": "equivalent", "role": "accepted_control"}],
+                 "candidates": [{"instance": "second", "arm": "guided", "model": "same-writer"}]}
+        with self.assertRaisesRegex(ValueError, "different instances"):
+            score_panel(panel)

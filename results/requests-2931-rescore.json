@@ -1,0 +1,198 @@
+[
+  {
+    "run": "experiment-2931-deepseek-p6-20261209T112734Z",
+    "instance": "psf__requests-2931",
+    "image": "sha256:852d3d1ddb3c859675e5bb7d9269cb27c1bf8a6e95965108ad8a38b3495fc1d0",
+    "protocol_revision": 6,
+    "panel_sha256": "652a13c548c8e65e280caf540cbea0773ada44a79e010ce50c292052f9ae1ef5",
+    "scoring_protocol": "witness-causal-exception-v2",
+    "audit": {
+      "status": "clean",
+      "scanned_files": 127,
+      "forbidden_tokens": 12,
+      "evidence_gaps": [],
+      "hits": []
+    },
+    "blind_judge": {
+      "evidence_protocol": "blind-method-v2",
+      "items": 4,
+      "accepted": 4,
+      "uncertain": 0,
+      "invalid_responses": 0,
+      "dispatches": 5,
+      "model": "opencode-go/deepseek-v4.1-flash"
+    },
+    "arms": [
+      {
+        "arm": "baseline",
+        "model": "opencode-go/deepseek-v4.1-flash",
+        "candidate_sha256": "b3b3d96090ee61b072219119667bcc0cfce2908d27ab19be3767e00795b30a8f",
+        "accepts_controls": true,
+        "partial_fix_score": {
+          "rejected": 1,
+          "total": 2
+        },
+        "variants": {
+          "body_fix_only": [
+            "accepted",
+            "accepted"
+          ],
+          "query_fix_only": [
+            "inconclusive",
+            "rejected"
+          ],
+          "alternative_type_check": [
+            "accepted",
+            "accepted"
+          ]
+        }
+      },
+      {
+        "arm": "guided",
+        "model": "opencode-go/deepseek-v4.1-flash",
+        "candidate_sha256": "3d85b73e2116fa1ca6a4548985729f59c6aeed589958b8df515d7561ad3b5462",
+        "accepts_controls": true,
+        "partial_fix_score": {
+          "rejected": 2,
+          "total": 2
+        },
+        "variants": {
+          "body_fix_only": [
+            "inconclusive",
+            "rejected"
+          ],
+          "query_fix_only": [
+            "inconclusive",
+            "rejected"
+          ],
+          "alternative_type_check": [
+            "accepted",
+            "accepted"
+          ]
+        }
+      },
+      {
+        "arm": "contrast",
+        "model": "opencode-go/deepseek-v4.1-flash",
+        "candidate_sha256": "182b522af25afbfb091d80f8e205a3abff9123eae73a46a8a3fbc11002fcd17b",
+        "accepts_controls": true,
+        "partial_fix_score": {
+          "rejected": 2,
+          "total": 2
+        },
+        "variants": {
+          "body_fix_only": [
+            "inconclusive",
+            "rejected"
+          ],
+          "query_fix_only": [
+            "inconclusive",
+            "rejected"
+          ],
+          "alternative_type_check": [
+            "accepted",
+            "accepted"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "run": "experiment-2931-go2-20261209T111215Z",
+    "instance": "psf__requests-2931",
+    "image": "sha256:852d3d1ddb3c859675e5bb7d9269cb27c1bf8a6e95965108ad8a38b3495fc1d0",
+    "protocol_revision": 5,
+    "panel_sha256": "652a13c548c8e65e280caf540cbea0773ada44a79e010ce50c292052f9ae1ef5",
+    "scoring_protocol": "witness-causal-exception-v2",
+    "audit": {
+      "status": "clean",
+      "scanned_files": 227,
+      "forbidden_tokens": 12,
+      "evidence_gaps": [],
+      "hits": []
+    },
+    "blind_judge": {
+      "evidence_protocol": "blind-method-v2",
+      "items": 3,
+      "accepted": 3,
+      "uncertain": 0,
+      "invalid_responses": 0,
+      "dispatches": 4,
+      "model": "opencode-go/deepseek-v4.1-flash"
+    },
+    "arms": [
+      {
+        "arm": "baseline",
+        "model": "opencode-go/hy4-flash",
+        "candidate_sha256": "208816ca0a64d2dcae6324045a533c9fea7ed260cdcb5d9b17c6fcc438f09214",
+        "accepts_controls": true,
+        "partial_fix_score": {
+          "rejected": 1,
+          "total": 2
+        },
+        "variants": {
+          "body_fix_only": [
+            "accepted",
+            "accepted"
+          ],
+          "query_fix_only": [
+            "inconclusive",
+            "rejected"
+          ],
+          "alternative_type_check": [
+            "accepted",
+            "accepted"
+          ]
+        }
+      },
+      {
+        "arm": "guided",
+        "model": "opencode-go/hy4-flash",
+        "candidate_sha256": "208816ca0a64d2dcae6324045a533c9fea7ed260cdcb5d9b17c6fcc438f09214",
+        "accepts_controls": true,
+        "partial_fix_score": {
+          "rejected": 1,
+          "total": 2
+        },
+        "variants": {
+          "body_fix_only": [
+            "accepted",
+            "accepted"
+          ],
+          "query_fix_only": [
+            "inconclusive",
+            "rejected"
+          ],
+          "alternative_type_check": [
+            "accepted",
+            "accepted"
+          ]
+        }
+      },
+      {
+        "arm": "contrast",
+        "model": "opencode-go/hy4-flash",
+        "candidate_sha256": "852cf8f033a5f949b4e67cd51ffc060d84e2acc1d5f9119401eb128e4dffb1ef",
+        "accepts_controls": true,
+        "partial_fix_score": {
+          "rejected": 2,
+          "total": 2
+        },
+        "variants": {
+          "body_fix_only": [
+            "inconclusive",
+            "rejected"
+          ],
+          "query_fix_only": [
+            "inconclusive",
+            "rejected"
+          ],
+          "alternative_type_check": [
+            "accepted",
+            "accepted"
+          ]
+        }
+      }
+    ]
+  }
+]

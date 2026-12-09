@@ -36,6 +36,8 @@ def main():
     frozen = sub.add_parser("freeze", help="Verify and freeze completed generation artifacts")
     frozen.add_argument("frozen", type=Path)
     frozen.add_argument("runs", type=Path, nargs="+")
+    rescore = sub.add_parser("rescore-panel", help="Regrade recorded variant observations without model calls")
+    rescore.add_argument("report", type=Path)
     audit = sub.add_parser("discriminate", help="Replay frozen tests against a calibrated panel of partial fixes")
     audit.add_argument("frozen", type=Path)
     audit.add_argument("panel", type=Path)
@@ -139,6 +141,17 @@ def main():
                 stream.write("\n")
         else:
             print(json.dumps(report, indent=2))
+        return 0
+    if args.command == "rescore-panel":
+        from .discrimination import score_panel
+
+        result = score_panel(json.loads(args.report.read_bytes()))
+        if args.output:
+            with args.output.open("x") as stream:
+                json.dump(result, stream, indent=2)
+                stream.write("\n")
+        else:
+            print(json.dumps(result, indent=2))
         return 0
     if args.command == "judge":
         from .provider import Provider as JudgeProvider

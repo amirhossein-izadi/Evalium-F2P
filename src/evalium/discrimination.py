@@ -2,6 +2,7 @@
 from collections import Counter
 from dataclasses import replace
 import json
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -26,6 +27,51 @@ def outcome(observations, expected_test):
         detail = r.get("detail", "").splitlines()
         signatures.add((r["test"], detail[-1] if detail else ""))
     return "rejected" if len(signatures) == 1 else "inconclusive"
+
+
+# An uncaught error can violate the same public contract as a witness that
+# catches it and then asserts. Match the causal exception, not the wrapper.
+_PRODUCT_FRAME = re.compile(r'^  File "/(?:repo|testbed)/([^"]+)", line (\d+), in (.+)$', re.M)
+_PRODUCT_ERRORS = {"TypeError", "ValueError", "UnicodeDecodeError", "IndexError", "KeyError", "AttributeError"}
+
+
+def product_exception_signature(observation, *, wrapped=False):
+    if not observation.get("in_test_body"):
+        return None
+    trace = observation.get("detail", "")
+    if wrapped:
+        if observation.get("exception") != "AssertionError":
+            return None
+        sections = trace.split("During handling of the above exception, another exception occurred:")
+        if len(sections) != 2:
+            return None
+        trace = sections[0]
+    elif observation.get("status") != "error":
+        return None
+    lines = trace.strip().splitlines()
+    frames = _PRODUCT_FRAME.findall(trace)
+    kind = lines[-1].partition(":")[0] if lines else ""
+    if kind not in _PRODUCT_ERRORS or not frames or (not wrapped and kind != observation.get("exception")):
+        return None
+    path, line, function = frames[-1]
+    if not wrapped:
+        product = observation.get("production_frames") or []
+        if not product or product[-1] != {"path": path, "line": int(line), "function": function}:
+            return None
+    return kind, (path, line, function)
+
+
+def variant_outcome(observations, expected_test, witness):
+    strict = outcome(observations, expected_test)
+    if strict != "inconclusive" or len(observations) < 2 or len(witness) < 2 or not expected_test:
+        return strict
+    if any(o.get("test") != expected_test for o in observations):
+        return strict
+    signatures = {product_exception_signature(o) for o in observations}
+    reference = {product_exception_signature(o, wrapped=True) for o in witness}
+    if len(signatures) == 1 and None not in signatures and signatures == reference:
+        return "rejected"
+    return strict
 
 
 def panel_file(directory, name, digest):
@@ -136,15 +182,11 @@ def measure(sandbox, panel_path, frozen, entries, developer=None):
             result["status"] = "calibrated"
             for source, row in candidates:
                 obs = [replay.observe("head", source) for _ in range(3)]
-                reference_test = row["reference"]["observations"][0].get("test")
                 kinds = Counter(
                     (o.get("status"), o.get("exception"), bool(o.get("in_test_body"))) for o in obs
                 )
                 row["variants"][variant["id"]] = {
-                    "outcome": outcome(obs, reference_test),
                     "observations": obs,
-                    # A product exception before the assertion is evidence the variant
-                    # changed behavior, but it is not credited as an assertion rejection.
                     "failure_summary": [
                         {"status": status, "exception": exception, "in_test_body": in_body, "count": count}
                         for (status, exception, in_body), count in sorted(kinds.items(), key=lambda item: str(item[0]))
@@ -152,6 +194,28 @@ def measure(sandbox, panel_path, frozen, entries, developer=None):
                 }
             if selectors:
                 result["developer"] = developer_profile(replay, developer["test_patch"].encode(), selectors, native, work)
+    return score_panel(report)
+
+
+def score_panel(report):
+    """Derive scores from recorded observations using the same rule as live replay."""
+    report["scoring_protocol"] = "witness-causal-exception-v2"
+    if report.get("status") == "reference_control_failed":
+        return report
+    variants = {v["id"]: v for v in report["variants"]}
+    if not variants or len(variants) != len(report["variants"]):
+        raise ValueError("Missing or duplicate panel variant")
+    ids = set(variants)
+    if {v["role"] for v in variants.values()} != {"accepted_control", "partial_fix"}:
+        raise ValueError("Panel must include a partial fix and a correct control")
+    for row in report["candidates"]:
+        if row["instance"] != report["instance"]:
+            raise ValueError("Candidate and calibration target different instances")
+        observations = row["reference"]["observations"]
+        ref_test = observations[0].get("test") if observations else None
+        for name, record in row["variants"].items():
+            record["assertion_only_outcome"] = outcome(record["observations"], ref_test)
+            record["outcome"] = variant_outcome(record["observations"], ref_test, variants[name]["witness"])
     calibrated = all(v["status"] == "calibrated" for v in report["variants"])
     report["status"] = "complete" if calibrated else "incomplete_panel"
     for row in report["candidates"]:
@@ -160,10 +224,10 @@ def measure(sandbox, panel_path, frozen, entries, developer=None):
         row["accepts_controls"] = None
         if not calibrated or set(outcomes) != set(ids):
             continue
-        controls = [outcomes[v["id"]]["outcome"] for v in panel["variants"] if v["role"] == "accepted_control"]
+        controls = [outcomes[v["id"]]["outcome"] for v in report["variants"] if v["role"] == "accepted_control"]
         if "inconclusive" not in controls:
             row["accepts_controls"] = all(o == "accepted" for o in controls)
-        faulty = [outcomes[v["id"]]["outcome"] for v in panel["variants"] if v["role"] == "partial_fix"]
+        faulty = [outcomes[v["id"]]["outcome"] for v in report["variants"] if v["role"] == "partial_fix"]
         row["partial_fix_outcomes"] = {key: faulty.count(key) for key in ("rejected", "accepted", "inconclusive")}
         if row["accepts_controls"] and "inconclusive" not in faulty:
             row["partial_fix_score"] = {"rejected": faulty.count("rejected"), "total": len(faulty)}

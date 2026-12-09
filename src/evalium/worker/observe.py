@@ -117,7 +117,7 @@ def run_panel(selectors):
         if "django_selectors" in selectors:
             from developer_selectors import django_result
             return django_result(proc.stdout, proc.returncode, selectors["django_selectors"])
-        patterns = {"django": r"Ran [1-9]\d* tests?", "sympy": r"[1-9]\d* tests? passed",
+        patterns = {"django": r"Ran [1-9]\d* tests?", "sympy": r"(?:tests finished:\s*[1-9]\d* passed\b|\b[1-9]\d* tests? passed\b)",
                     "tox": r"[1-9]\d* passed"}
         passed = proc.returncode == 0 and re.search(patterns[selectors["family"]], proc.stdout)
         return {"status": "passed" if passed else "panel_failure", "detail": proc.stdout[-4000:],

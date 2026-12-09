@@ -1,0 +1,49 @@
+{
+  "model": "opencode-go/deepseek-v4.1-flash",
+  "dispatch_limit": 6,
+  "max_reserved_usd": 2,
+  "arms": [
+    "guided",
+    "judge"
+  ],
+  "cases": [
+    {
+      "instance": "sympy__sympy-15809",
+      "base_commit": "28d913d3cead6c5646307ffa6540b21d65059dfd",
+      "production_sha256": "721408a9d86c5c95e2a1f6d495ba550be573a072e016f5ad14e2d36dce8ccda1",
+      "archive_sha256": "e394d57a809505cfbb030f744ee161c49e373ddd8961701310c45d768e5408ed",
+      "context": [
+        "sympy/functions/elementary/miscellaneous.py",
+        "sympy/functions/elementary/tests/test_miscellaneous.py"
+      ],
+      "preexisting": [
+        "sympy/functions/elementary/tests/test_miscellaneous.py::test_root"
+      ],
+      "image": "evalium-judge:sympy39",
+      "panel": "experiments/behavior-judge/sympy__sympy-15809/panel.json",
+      "panel_sha256": "f65e71fc0c00d84427a5eeaa9d6e5a59804647f52a82235040fd8930b70af4bf"
+    },
+    {
+      "instance": "sympy__sympy-23262",
+      "base_commit": "fdc707f73a65a429935c01532cd3970d3355eab6",
+      "production_sha256": "cdb5c722cb72b1bf4a16b7c4f18b06094cbcec0ee1611d833038bf5daf801cf2",
+      "archive_sha256": "8fcabc126d4e862f7d49ec61dbc45b955ea8af867a431a6d4a300f063cb83d80",
+      "context": [
+        "sympy/utilities/lambdify.py",
+        "sympy/utilities/tests/test_lambdify.py"
+      ],
+      "preexisting": [
+        "sympy/utilities/tests/test_lambdify.py::test_no_args"
+      ],
+      "image": "evalium-judge:sympy39",
+      "panel": "experiments/behavior-judge/sympy__sympy-23262/panel.json",
+      "panel_sha256": "e9cbe12d0ea7170b43f6dd341a6004fb0368081641ab4c4846311abf7189c7b7"
+    }
+  ],
+  "version": 4,
+  "direct_draft": true,
+  "judge_format": "record_review",
+  "initial_tool": "submit_test",
+  "disable_provider_reasoning": false,
+  "environment": "published"
+}
