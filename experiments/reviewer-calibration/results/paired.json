@@ -1,0 +1,324 @@
+{
+  "model": "opencode-go/deepseek-v4.1-flash",
+  "review_protocol": {
+    "stage_call_limit": 6,
+    "draft_call_limit": 6,
+    "direct_draft": true,
+    "reviewer_shares_writer_budget": true
+  },
+  "model_settings": {
+    "input_cap": 32768,
+    "output_cap": 1800,
+    "reasoning_effort": null
+  },
+  "leakage_audit": "findings",
+  "all_pairs_fully_observed": true,
+  "all_stage_usage_complete": true,
+  "assigned_prs": 2,
+  "directions": {
+    "judge": 0,
+    "guided": 0,
+    "tie": 2,
+    "uncertain": 0
+  },
+  "macro_delta_fraction_bounds": [
+    0.0,
+    0.0
+  ],
+  "instances": [
+    {
+      "instance": "sympy__sympy-15345",
+      "arms": {
+        "guided": {
+          "status": "eligible",
+          "controls": {
+            "delegate": "accepted"
+          },
+          "partial_fixes": {
+            "max_only": "rejected",
+            "min_only": "rejected"
+          }
+        },
+        "judge": {
+          "status": "eligible",
+          "controls": {
+            "delegate": "accepted"
+          },
+          "partial_fixes": {
+            "max_only": "rejected",
+            "min_only": "rejected"
+          }
+        }
+      },
+      "assigned_partial_fixes": 2,
+      "variant_pairs": {
+        "both": 2,
+        "neither": 0,
+        "judge_only": 0,
+        "guided_only": 0,
+        "unknown": 0
+      },
+      "delta_kill_count_bounds": [
+        0,
+        0
+      ],
+      "delta_fraction_bounds": [
+        0.0,
+        0.0
+      ],
+      "direction": "tie",
+      "execution": {
+        "infrastructure_status": "ready",
+        "phase": "complete",
+        "error_type": null,
+        "arms": {
+          "guided": "evaluated",
+          "judge": "evaluated"
+        }
+      },
+      "usage": {
+        "draft": {
+          "tokens": {
+            "prompt_tokens": 4846,
+            "completion_tokens": 1431,
+            "cache_read_tokens": 0,
+            "cache_write_tokens": 0,
+            "reasoning_tokens": 1104
+          },
+          "dispatch_count": 1,
+          "sdk_turns": [
+            {
+              "conversation_id": "c0f4f882f04046a8917aa9bce4488d3e",
+              "start_event_index": 2,
+              "event_count": 2,
+              "execution_status": "finished",
+              "tool_actions": {
+                "submit_test": 1
+              },
+              "failure_kinds": {},
+              "iteration_limit_reached": false
+            }
+          ],
+          "recorded_responses": 1,
+          "usage_complete": true,
+          "blocked_reason": null,
+          "undiscounted_estimate_usd": 0.0015854999999999999,
+          "cache_adjusted_estimate_usd": 0.0015854999999999999
+        },
+        "guided": {
+          "tokens": {
+            "prompt_tokens": 15939,
+            "completion_tokens": 856,
+            "cache_read_tokens": 7168,
+            "cache_write_tokens": 0,
+            "reasoning_tokens": 314
+          },
+          "dispatch_count": 2,
+          "sdk_turns": [
+            {
+              "conversation_id": "c0d25b2cf2204ee39736cb6b89b0e9f9",
+              "start_event_index": 5,
+              "event_count": 6,
+              "execution_status": "finished",
+              "tool_actions": {
+                "read_source": 2,
+                "submit_test": 1
+              },
+              "failure_kinds": {
+                "agent_action": 1
+              },
+              "iteration_limit_reached": false
+            }
+          ],
+          "recorded_responses": 2,
+          "usage_complete": true,
+          "blocked_reason": null,
+          "undiscounted_estimate_usd": 0.00290445,
+          "cache_adjusted_estimate_usd": 0.0018507540000000002
+        },
+        "judge": {
+          "tokens": {
+            "prompt_tokens": 37605,
+            "completion_tokens": 2010,
+            "cache_read_tokens": 25344,
+            "cache_write_tokens": 0,
+            "reasoning_tokens": 802
+          },
+          "dispatch_count": 5,
+          "sdk_turns": [
+            {
+              "conversation_id": "5068c835ba434f308eed1038e98027d3",
+              "start_event_index": 5,
+              "event_count": 14,
+              "execution_status": "finished",
+              "tool_actions": {
+                "read_source": 3,
+                "find_base_examples": 3,
+                "submit_test": 1
+              },
+              "failure_kinds": {
+                "agent_action": 1
+              },
+              "iteration_limit_reached": false
+            }
+          ],
+          "recorded_responses": 5,
+          "usage_complete": true,
+          "blocked_reason": null,
+          "undiscounted_estimate_usd": 0.00684675,
+          "cache_adjusted_estimate_usd": 0.003121182
+        }
+      },
+      "complete_stage_usage": true,
+      "changed_line_fraction": {
+        "guided": 1.0,
+        "judge": 1.0
+      }
+    },
+    {
+      "instance": "sympy__sympy-24661",
+      "arms": {
+        "guided": {
+          "status": "eligible",
+          "controls": {
+            "membership": "accepted"
+          },
+          "partial_fixes": {
+            "order_only": "accepted",
+            "equality_only": "rejected"
+          }
+        },
+        "judge": {
+          "status": "eligible",
+          "controls": {
+            "membership": "accepted"
+          },
+          "partial_fixes": {
+            "order_only": "accepted",
+            "equality_only": "rejected"
+          }
+        }
+      },
+      "assigned_partial_fixes": 2,
+      "variant_pairs": {
+        "both": 1,
+        "neither": 1,
+        "judge_only": 0,
+        "guided_only": 0,
+        "unknown": 0
+      },
+      "delta_kill_count_bounds": [
+        0,
+        0
+      ],
+      "delta_fraction_bounds": [
+        0.0,
+        0.0
+      ],
+      "direction": "tie",
+      "execution": {
+        "infrastructure_status": "ready",
+        "phase": "complete",
+        "error_type": null,
+        "arms": {
+          "guided": "evaluated",
+          "judge": "evaluated"
+        }
+      },
+      "usage": {
+        "draft": {
+          "tokens": {
+            "prompt_tokens": 4894,
+            "completion_tokens": 1060,
+            "cache_read_tokens": 3328,
+            "cache_write_tokens": 0,
+            "reasoning_tokens": 614
+          },
+          "dispatch_count": 1,
+          "sdk_turns": [
+            {
+              "conversation_id": "435b98954a85404daf54ce8047d7359f",
+              "start_event_index": 2,
+              "event_count": 4,
+              "execution_status": "finished",
+              "tool_actions": {
+                "submit_test": 2
+              },
+              "failure_kinds": {},
+              "iteration_limit_reached": false
+            }
+          ],
+          "recorded_responses": 1,
+          "usage_complete": true,
+          "blocked_reason": null,
+          "undiscounted_estimate_usd": 0.0013701,
+          "cache_adjusted_estimate_usd": 0.000880884
+        },
+        "guided": {
+          "tokens": {
+            "prompt_tokens": 15854,
+            "completion_tokens": 3400,
+            "cache_read_tokens": 11392,
+            "cache_write_tokens": 0,
+            "reasoning_tokens": 3044
+          },
+          "dispatch_count": 2,
+          "sdk_turns": [
+            {
+              "conversation_id": "fa34a1dc48d64be7ae2fa4c38c2cff51",
+              "start_event_index": 7,
+              "event_count": 4,
+              "execution_status": "finished",
+              "tool_actions": {
+                "submit_test": 1
+              },
+              "failure_kinds": {},
+              "iteration_limit_reached": false
+            }
+          ],
+          "recorded_responses": 2,
+          "usage_complete": true,
+          "blocked_reason": null,
+          "undiscounted_estimate_usd": 0.0044180999999999995,
+          "cache_adjusted_estimate_usd": 0.0027434759999999995
+        },
+        "judge": {
+          "tokens": {
+            "prompt_tokens": 26311,
+            "completion_tokens": 2384,
+            "cache_read_tokens": 24320,
+            "cache_write_tokens": 0,
+            "reasoning_tokens": 1679
+          },
+          "dispatch_count": 4,
+          "sdk_turns": [
+            {
+              "conversation_id": "094d1cb4d4144c86b5d35402516b2416",
+              "start_event_index": 7,
+              "event_count": 6,
+              "execution_status": "finished",
+              "tool_actions": {
+                "read_source": 1,
+                "submit_test": 2
+              },
+              "failure_kinds": {
+                "agent_action": 1
+              },
+              "iteration_limit_reached": false
+            }
+          ],
+          "recorded_responses": 4,
+          "usage_complete": true,
+          "blocked_reason": null,
+          "undiscounted_estimate_usd": 0.0053770499999999995,
+          "cache_adjusted_estimate_usd": 0.0018020099999999997
+        }
+      },
+      "complete_stage_usage": true,
+      "changed_line_fraction": {
+        "guided": 0.8888888888888888,
+        "judge": 0.8888888888888888
+      }
+    }
+  ]
+}

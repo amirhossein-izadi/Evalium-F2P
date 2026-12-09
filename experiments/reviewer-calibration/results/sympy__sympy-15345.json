@@ -1,0 +1,155 @@
+{
+  "instance": "sympy__sympy-15345",
+  "base_commit": "9ef28fba5b4d6d0168237c9c005a550e6dc27d81",
+  "panel_sha256": "0ca5b14b268d6c53f9f84a9ebd9413c0b729e2f4105bb8b99ed53679f0f8952f",
+  "image_id": "sha256:49fa46483cdfdc4d806eadfb39f7cb50ef608fb5037ccb6d38687984f3e9fa34",
+  "status": "complete",
+  "scoring_protocol": "shared-origin-witness-v3",
+  "original_test_status": "evaluated",
+  "assigned_original_selectors": [
+    "test_Function"
+  ],
+  "originals": {
+    "test_Function": {
+      "reference_eligible": true,
+      "accepts_controls": true,
+      "partial_fix_score": {
+        "rejected": 2,
+        "total": 2
+      },
+      "identification_bounds": {
+        "partial_fix": {
+          "minimum": 2,
+          "maximum": 2,
+          "total": 2
+        },
+        "accepted_control": {
+          "minimum": 1,
+          "maximum": 1,
+          "total": 1
+        }
+      },
+      "variants": {
+        "max_only": {
+          "outcome": "rejected",
+          "assertion_only_outcome": "rejected"
+        },
+        "min_only": {
+          "outcome": "rejected",
+          "assertion_only_outcome": "rejected"
+        },
+        "delegate": {
+          "outcome": "accepted",
+          "assertion_only_outcome": "accepted"
+        }
+      }
+    }
+  },
+  "generated": {
+    "baseline": {
+      "reference_eligible": true,
+      "accepts_controls": true,
+      "partial_fix_score": {
+        "rejected": 2,
+        "total": 2
+      },
+      "identification_bounds": {
+        "partial_fix": {
+          "minimum": 2,
+          "maximum": 2,
+          "total": 2
+        },
+        "accepted_control": {
+          "minimum": 1,
+          "maximum": 1,
+          "total": 1
+        }
+      },
+      "variants": {
+        "max_only": {
+          "outcome": "rejected",
+          "assertion_only_outcome": "rejected"
+        },
+        "min_only": {
+          "outcome": "rejected",
+          "assertion_only_outcome": "rejected"
+        },
+        "delegate": {
+          "outcome": "accepted",
+          "assertion_only_outcome": "accepted"
+        }
+      },
+      "candidate_sha256": "a78694af00a34320a483bfe6972dc439f9ed2d8d87ba3c59d26644505bdd4c1e"
+    },
+    "guided": {
+      "reference_eligible": true,
+      "accepts_controls": true,
+      "partial_fix_score": {
+        "rejected": 2,
+        "total": 2
+      },
+      "identification_bounds": {
+        "partial_fix": {
+          "minimum": 2,
+          "maximum": 2,
+          "total": 2
+        },
+        "accepted_control": {
+          "minimum": 1,
+          "maximum": 1,
+          "total": 1
+        }
+      },
+      "variants": {
+        "max_only": {
+          "outcome": "rejected",
+          "assertion_only_outcome": "rejected"
+        },
+        "min_only": {
+          "outcome": "rejected",
+          "assertion_only_outcome": "rejected"
+        },
+        "delegate": {
+          "outcome": "accepted",
+          "assertion_only_outcome": "accepted"
+        }
+      },
+      "candidate_sha256": "a78694af00a34320a483bfe6972dc439f9ed2d8d87ba3c59d26644505bdd4c1e"
+    },
+    "judge": {
+      "reference_eligible": true,
+      "accepts_controls": true,
+      "partial_fix_score": {
+        "rejected": 2,
+        "total": 2
+      },
+      "identification_bounds": {
+        "partial_fix": {
+          "minimum": 2,
+          "maximum": 2,
+          "total": 2
+        },
+        "accepted_control": {
+          "minimum": 1,
+          "maximum": 1,
+          "total": 1
+        }
+      },
+      "variants": {
+        "max_only": {
+          "outcome": "rejected",
+          "assertion_only_outcome": "rejected"
+        },
+        "min_only": {
+          "outcome": "rejected",
+          "assertion_only_outcome": "rejected"
+        },
+        "delegate": {
+          "outcome": "accepted",
+          "assertion_only_outcome": "accepted"
+        }
+      },
+      "candidate_sha256": "15fe948b237978c84cae13933406819edd7d5e8d06e48af1e946a829b8d1010e"
+    }
+  }
+}

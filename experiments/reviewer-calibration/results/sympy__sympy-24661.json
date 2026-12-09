@@ -1,0 +1,155 @@
+{
+  "instance": "sympy__sympy-24661",
+  "base_commit": "a36caf5c74fe654cedc488e8a8a05fad388f8406",
+  "panel_sha256": "8735cae961af1d3991f174cd5bd8c53aa257ab0021a993a717accf96d135cd03",
+  "image_id": "sha256:0502d0c2f209a86adcb61d927e46eb8e81df47707eefb9502e2c918ce88ae5e2",
+  "status": "complete",
+  "scoring_protocol": "shared-origin-witness-v3",
+  "original_test_status": "evaluated",
+  "assigned_original_selectors": [
+    "test_issue_24288"
+  ],
+  "originals": {
+    "test_issue_24288": {
+      "reference_eligible": true,
+      "accepts_controls": true,
+      "partial_fix_score": {
+        "rejected": 2,
+        "total": 2
+      },
+      "identification_bounds": {
+        "partial_fix": {
+          "minimum": 2,
+          "maximum": 2,
+          "total": 2
+        },
+        "accepted_control": {
+          "minimum": 1,
+          "maximum": 1,
+          "total": 1
+        }
+      },
+      "variants": {
+        "order_only": {
+          "outcome": "rejected",
+          "assertion_only_outcome": "rejected"
+        },
+        "equality_only": {
+          "outcome": "rejected",
+          "assertion_only_outcome": "rejected"
+        },
+        "membership": {
+          "outcome": "accepted",
+          "assertion_only_outcome": "accepted"
+        }
+      }
+    }
+  },
+  "generated": {
+    "baseline": {
+      "reference_eligible": true,
+      "accepts_controls": true,
+      "partial_fix_score": {
+        "rejected": 1,
+        "total": 2
+      },
+      "identification_bounds": {
+        "partial_fix": {
+          "minimum": 1,
+          "maximum": 1,
+          "total": 2
+        },
+        "accepted_control": {
+          "minimum": 1,
+          "maximum": 1,
+          "total": 1
+        }
+      },
+      "variants": {
+        "order_only": {
+          "outcome": "accepted",
+          "assertion_only_outcome": "accepted"
+        },
+        "equality_only": {
+          "outcome": "rejected",
+          "assertion_only_outcome": "rejected"
+        },
+        "membership": {
+          "outcome": "accepted",
+          "assertion_only_outcome": "accepted"
+        }
+      },
+      "candidate_sha256": "d2229202188653140673125bd6fccf054145628ca3983edd1d9d6a37e50c343d"
+    },
+    "guided": {
+      "reference_eligible": true,
+      "accepts_controls": true,
+      "partial_fix_score": {
+        "rejected": 1,
+        "total": 2
+      },
+      "identification_bounds": {
+        "partial_fix": {
+          "minimum": 1,
+          "maximum": 1,
+          "total": 2
+        },
+        "accepted_control": {
+          "minimum": 1,
+          "maximum": 1,
+          "total": 1
+        }
+      },
+      "variants": {
+        "order_only": {
+          "outcome": "accepted",
+          "assertion_only_outcome": "accepted"
+        },
+        "equality_only": {
+          "outcome": "rejected",
+          "assertion_only_outcome": "rejected"
+        },
+        "membership": {
+          "outcome": "accepted",
+          "assertion_only_outcome": "accepted"
+        }
+      },
+      "candidate_sha256": "d06992437754d88a43faa621074ad71fc59346f2c9c10bae45dd85508e29a875"
+    },
+    "judge": {
+      "reference_eligible": true,
+      "accepts_controls": true,
+      "partial_fix_score": {
+        "rejected": 1,
+        "total": 2
+      },
+      "identification_bounds": {
+        "partial_fix": {
+          "minimum": 1,
+          "maximum": 1,
+          "total": 2
+        },
+        "accepted_control": {
+          "minimum": 1,
+          "maximum": 1,
+          "total": 1
+        }
+      },
+      "variants": {
+        "order_only": {
+          "outcome": "accepted",
+          "assertion_only_outcome": "accepted"
+        },
+        "equality_only": {
+          "outcome": "rejected",
+          "assertion_only_outcome": "rejected"
+        },
+        "membership": {
+          "outcome": "accepted",
+          "assertion_only_outcome": "accepted"
+        }
+      },
+      "candidate_sha256": "d06992437754d88a43faa621074ad71fc59346f2c9c10bae45dd85508e29a875"
+    }
+  }
+}
