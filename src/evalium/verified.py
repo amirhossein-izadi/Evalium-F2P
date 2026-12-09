@@ -29,7 +29,6 @@ DATASET_URL = (
     "https://huggingface.co/datasets/princeton-nlp/SWE-bench_Verified/resolve/"
     + DATASET_REVISION + "/data/test-00000-of-00001.parquet"
 )
-PROTOCOL_REVISION = 8
 PUBLIC_COLUMNS = ["instance_id", "repo", "version", "base_commit", "problem_statement", "patch"]
 
 
@@ -40,6 +39,11 @@ class PublicTask:
     issue: str
     context: list[str]
     panel: tuple[str, ...] = ()
+
+
+def protocol_revision(refinement, has_writer_settings):
+    # Older plans retain their recorded revision and remain resumable.
+    return 9 if has_writer_settings or refinement == "repair_probe" else 8
 
 
 def load_public(cache, ids):
@@ -234,19 +238,26 @@ def verified(args, output):
     from .benchmark import generation_arms
     arms = generation_arms(contrast=args.contrast, judge=getattr(args, "judge", False),
                            refinement_protocol=getattr(args, "refinement_protocol", "legacy")) if args.generate else []
-    spec = {"protocol_revision": PROTOCOL_REVISION, "instances": args.instances, "dataset_revision": DATASET_REVISION, "arms": arms,
+    writer_settings = getattr(args, "writer_settings", None)
+    refinement = getattr(args, "refinement_protocol", "legacy")
+    revision = protocol_revision(refinement, writer_settings is not None)
+    spec = {"protocol_revision": revision, "instances": args.instances, "dataset_revision": DATASET_REVISION, "arms": arms,
             "base_examples": args.base_examples if args.generate else None,
             **({"evidence_router": args.evidence_router} if args.generate and getattr(args, "evidence_router", None) else {}),
             "prompts": prompt_manifest(args.prompt_profile, getattr(args, "refinement_protocol", "legacy"), "judge" in arms) if args.generate else None,
             "contrast_mode": args.contrast_mode if args.contrast else None,
             "model": args.model if args.generate else None, "budget_usd": args.budget_usd,
             "control_sha256": sha(control) if control is not None else None}
-    refinement = getattr(args, "refinement_protocol", "legacy")
+    if writer_settings is not None:
+        spec["writer_settings"] = writer_settings
     if refinement != "legacy":
         spec["refinement_protocol"] = refinement
     if "judge" in arms or refinement != "legacy":
         spec["review_protocol"] = {"stage_call_limit": 6, "draft_call_limit": 6, "direct_draft": True,
                                    "reviewer_shares_writer_budget": "judge" in arms}
+    if refinement == "repair_probe":
+        spec["review_protocol"]["shared_repair_call_limit"] = 1
+        spec["review_protocol"]["repair_within_draft_limit"] = True
     spec["image_source"] = getattr(args, "image_source", "published")
     spec["sandbox"] = {"network": "none", "read_only": True, "user": "65534:65534",
                        "memory_limit": "256m", "cpus": 1, "pids_limit": 64,
@@ -270,12 +281,17 @@ def verified(args, output):
         reservation = previous.get("estimated_reservation_usd")
         if args.generate and remaining:
             with span("model.catalog"):
-                provider = Provider.load(args.model, args.secrets_file)
+                if writer_settings is None:
+                    provider = Provider.load(args.model, args.secrets_file)
+                else:
+                    provider = Provider.load(args.model, args.secrets_file, writer_settings=writer_settings)
             settings = provider.runtime_settings()
+            if revision == 8 and settings.get("writer_thinking") == "default":
+                settings.pop("writer_thinking")
             if args.resume and previous.get("model_settings") != settings:
                 raise ValueError("Resume requires the original recorded token limits and reasoning settings")
             spec["model_settings"] = settings
-            if refinement == "historical":
+            if refinement == "historical" or (revision >= 9 and "review_protocol" in spec):
                 limits = spec["review_protocol"]
                 calls = limits["draft_call_limit"] + len(arms) * limits["stage_call_limit"]
                 rate = provider.reserved_dispatch_cost_usd(calls)

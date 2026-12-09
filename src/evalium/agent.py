@@ -117,6 +117,9 @@ def generate_pair(
         # The draft has two SDK turns (explore, then a forced resubmit). Sharing one
         # turn's dispatch budget across both lets exploration starve submission.
         draft_dispatch_limit = TURNS * ITERATIONS_PER_TURN
+    shared_repair = refinement_protocol == "repair_probe"
+    if shared_repair and draft_dispatch_limit < 2:
+        raise ValueError("Shared probe repair needs one draft dispatch and one repair dispatch")
     if draft_dispatch_limit < 1:
         raise ValueError("Draft dispatch limit must be positive")
     draft_dir = output / "draft"
@@ -138,7 +141,8 @@ def generate_pair(
         )
     ) as source:
         source.agent.llm._no_provider_reasoning = no_provider_reasoning
-        source.agent.llm._call_limit = draft_dispatch_limit
+        source.agent.llm._call_limit = draft_dispatch_limit - int(shared_repair)
+        shared_repair_digest = None
         draft_usage_digest = None
         try:
             with span("agent.draft", arm="draft"):
@@ -162,11 +166,15 @@ def generate_pair(
 
                 finally:
                     source.agent.llm._submit_only = False
+            if shared_repair:
+                from .generation.shared_repair import repair_before_fork
+                source.agent.llm._call_limit = draft_dispatch_limit
+                shared_repair_digest = repair_before_fork(source, initial, draft_dispatch_limit)
         finally:
             save_usage(source, provider, draft_dir)
         if not initial.attempts:
             return histories
-        draft = initial.attempts[0]
+        draft = initial.attempts[-1]
         targets = coverage_targets(draft, preflight_head)
         files = (draft_dir / draft["artifact"]).read_bytes()
         repair = None
@@ -182,8 +190,11 @@ def generate_pair(
             branch_dir = output / arm
             branch_dir.mkdir()
             reviewer = CandidateReviewer(sandbox, branch_dir, guided=False)
-            (branch_dir / draft["artifact"]).write_bytes(files)
-            reviewer.attempts.append(draft)
+            # Number attempts within each fork. A repaired shared anchor is
+            # candidate-2 in the draft stage, and candidate-1 in each arm.
+            anchor = {**draft, "artifact": "candidate-1.py"} if shared_repair and len(initial.attempts) == 2 else draft
+            (branch_dir / anchor["artifact"]).write_bytes(files)
+            reviewer.attempts.append(anchor)
             reviewer.save_screening()
             guided = arm in {"guided", "contrast", "judge", "repair", "review"}
             holes = targets["lines"]["targets"] if guided else []
@@ -209,7 +220,7 @@ def generate_pair(
                         if judge_provider:
                             judge_llm._call_limit = 1
                         try:
-                            if refinement_protocol == "probe":
+                            if refinement_protocol in {"probe", "repair_probe"}:
                                 from .generation.review_probes import review_with_probe
                                 review = review_with_probe(judge_llm, sandbox, draft, files)
                             else:
@@ -227,12 +238,13 @@ def generate_pair(
                         review["model"] = (judge_provider or provider).model
                         (branch_dir / "behavior-review.json").write_text(json.dumps(review, indent=2) + "\n")
                         prompt += judge_feedback(review)
-                        if refinement_protocol == "probe" and review["status"] == "gap":
+                        if refinement_protocol in {"probe", "repair_probe"} and review["status"] == "gap":
                             prompt += "\nThis independent check passed on head and rejected a partial fix the draft accepted:\n" + review["probe"]
                     (branch_dir / "protocol.json").write_text(
                         json.dumps(
                             {
                                 "draft_sha256": draft["sha256"],
+                                **({"shared_repair_sha256": shared_repair_digest} if shared_repair else {}),
                                 "draft_conversation": source.id.hex,
                                 "draft_base_usage_sha256": draft_usage_digest,
                                 "revision_conversation": branch.id.hex,

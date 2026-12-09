@@ -4,7 +4,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import tomllib
 from types import SimpleNamespace
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -15,7 +15,18 @@ from .case import sha
 from .cohort import cohort_directory
 from .results import compare_models, write_json
 from .study import compare_developer, freeze, read_frozen
-from .verified import DATASET_REVISION, PROTOCOL_REVISION, verified
+from .verified import DATASET_REVISION, protocol_revision, verified
+
+
+TokenCeiling = Annotated[int, Field(strict=True, gt=0)] | Literal["catalog"]
+
+
+class WriterSettings(BaseModel):
+    """Pinned transport settings take precedence over the worker environment."""
+    model_config = ConfigDict(extra="forbid")
+    writer_thinking: Literal["default", "disabled"]
+    input_cap: TokenCeiling = "catalog"
+    output_cap: TokenCeiling = "catalog"
 
 
 class ModelRun(BaseModel):
@@ -23,6 +34,7 @@ class ModelRun(BaseModel):
     label: str = Field(pattern=r"^[a-z0-9][a-z0-9_-]*$")
     model: str = Field(min_length=1)
     budget_usd: float = Field(gt=0)
+    writer_settings: WriterSettings | None = None
 
 
 class Experiment(BaseModel):
@@ -31,7 +43,7 @@ class Experiment(BaseModel):
     instances: list[str] = Field(min_length=1)
     models: list[ModelRun] = Field(min_length=1)
     judge: bool = False
-    refinement_protocol: Literal["legacy", "matched", "probe", "contract", "historical"] = "legacy"
+    refinement_protocol: Literal["legacy", "matched", "probe", "repair_probe", "contract", "historical"] = "legacy"
     contrast: Literal["off", "condition", "disagreement"] = "disagreement"
     image_source: Literal["published", "build"] = "published"
     image_policy: Literal["missing", "cached"] = "missing"
@@ -43,7 +55,7 @@ class Experiment(BaseModel):
 
     @model_validator(mode="after")
     def check_inputs(self):
-        if self.refinement_protocol in {"probe", "contract", "historical"} and not self.judge:
+        if self.refinement_protocol in {"probe", "repair_probe", "contract", "historical"} and not self.judge:
             raise ValueError("Reviewer protocols require judge = true")
         if self.evidence_router and not self.base_examples:
             raise ValueError("Evidence routing requires base examples")
@@ -69,7 +81,8 @@ def load_experiment(path):
         if instance not in plan.instances or instance in panels:
             raise ValueError("Each panel must target a distinct instance in the experiment")
         panels[instance] = (panel, sha(raw))
-    manifest.update(protocol_revision=PROTOCOL_REVISION, dataset_revision=DATASET_REVISION, panel_hashes={i: v[1] for i, v in panels.items()},
+    revision = protocol_revision(plan.refinement_protocol, any(m.writer_settings for m in plan.models))
+    manifest.update(protocol_revision=revision, dataset_revision=DATASET_REVISION, panel_hashes={i: v[1] for i, v in panels.items()},
                     maximum_estimated_budget_usd=sum(m.budget_usd for m in plan.models))
     return plan, panels, manifest
 
@@ -112,6 +125,7 @@ def execute_models(plan, panels, output, cache, secrets_file):
             judge=plan.judge, refinement_protocol=plan.refinement_protocol, contrast=plan.contrast != "off", contrast_mode=plan.contrast, base_examples=plan.base_examples,
             prompt_profile=plan.prompt_profile, evidence_router=plan.evidence_router, generate=True, pull=False,
             image_source=plan.image_source, image_policy=plan.image_policy, image_pins=output / "images.json",
+            writer_settings=model.writer_settings.model_dump() if model.writer_settings else None,
             secrets_file=secrets_file, budget_usd=model.budget_usd, resume=(destination / "cohort.json").exists())
         with span("model.cohort", model=model.model) as fields:
             result = verified(args, destination)

@@ -59,6 +59,7 @@ def create_model(provider: Provider):
         evalium_input_cap=provider.input_cap,
         evalium_output_cap=provider.output_cap,
         evalium_effort=provider.effort,
+        evalium_writer_thinking=provider.writer_thinking,
         input_rate=provider.token_rate("prompt"),
         output_rate=provider.token_rate("completion"),
         max_input_tokens=provider.input_cap or provider.catalog_input,

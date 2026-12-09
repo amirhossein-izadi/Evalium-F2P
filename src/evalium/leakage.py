@@ -46,7 +46,7 @@ def _tokens(experiment_dir, study_panels=()):
 def _scan_files(experiment_dir):
     patterns = ("trajectory/**/event-*.json", "trajectory/**/base_state.json",
                 "screening.json", "candidate-*.py", "selected.py", "protocol.json", "behavior-review.json",
-                "base-usage.json")
+                "base-usage.json", "shared-repair.json")
     files = []
     seen = set()
     for pattern in patterns:
@@ -120,6 +120,8 @@ def _inventory(root):
             if (manifest.get("protocol_revision", 0) >= 8
                     and manifest.get("refinement_protocol") == "historical" and manifest.get("base_examples", True)):
                 problems.extend(_draft_context_errors(case, stages[1:]))
+            if manifest.get("refinement_protocol") == "repair_probe":
+                problems.extend(_shared_repair_errors(case, stages[1:], cohort["review_protocol"]["draft_call_limit"]))
             problems.extend(_stage_errors(root, case, stages, all(v == "no_shared_draft" for v in statuses.values())))
     return problems
 
@@ -138,6 +140,39 @@ def _draft_context_errors(case, arms):
                 if _json(case / arm / "protocol.json").get("draft_base_usage_sha256") != digest]
     except (OSError, ValueError, AttributeError):
         return [f"{case.name}: missing or unreadable base-test context evidence"]
+
+
+def _shared_repair_errors(case, arms, dispatch_limit):
+    """Bind the common anchor to the screened bytes in each registered fork."""
+    from .case import sha
+
+    stage = case / "draft"
+    raw = (stage / "shared-repair.json").read_bytes()
+    record = json.loads(raw)
+    usage = _json(stage / "usage.json")
+    before = record["draft_dispatches"]
+    extra = record["repair_dispatches"]
+    if (record["dispatch_limit"] != dispatch_limit or not 0 <= before < dispatch_limit
+            or extra not in (0, 1) or before + extra != usage["dispatch_count"]):
+        return [f"{case.name}: inconsistent shared dispatch accounting"]
+    screened = _json(stage / "screening.json") if (stage / "screening.json").exists() else []
+    attempts = [record["initial_sha256"], record["repair_sha256"]]
+    if (record["repair_sha256"] and (not record["initial_sha256"] or not extra)
+            or [h for h in attempts if h] != [r["sha256"] for r in screened]):
+        return [f"{case.name}: shared screening history mismatch"]
+    for row in screened:
+        if sha((stage / row["artifact"]).read_bytes()) != row["sha256"]:
+            return [f"{case.name}: shared candidate digest mismatch"]
+    anchor = screened[-1]["sha256"] if screened else None
+    if record["anchor_sha256"] != anchor or bool(arms) != bool(anchor):
+        return [f"{case.name}: missing or inconsistent shared anchor"]
+    for arm in arms:
+        protocol = _json(case / arm / "protocol.json")
+        fork = _json(case / arm / "screening.json")[0]
+        if (protocol.get("shared_repair_sha256") != sha(raw) or protocol.get("draft_sha256") != anchor
+                or fork["sha256"] != anchor or sha((case / arm / fork["artifact"]).read_bytes()) != anchor):
+            return [f"{case.name}/{arm}: shared anchor digest mismatch"]
+    return []
 
 
 def _stage_errors(root, case, stages, no_draft):

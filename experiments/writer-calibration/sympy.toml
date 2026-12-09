@@ -1,0 +1,19 @@
+version = 1
+instances = ["sympy__sympy-24661"]
+refinement_protocol = "repair_probe"
+judge = true
+contrast = "off"
+compare_originals = true
+image_source = "published"
+image_policy = "cached"
+panels = ["../reviewer-calibration/sympy__sympy-24661/panel.json"]
+
+[[models]]
+label = "deepseek"
+model = "opencode-go/deepseek-v4.1-flash"
+budget_usd = 0.80
+
+[models.writer_settings]
+writer_thinking = "disabled"
+input_cap = 32768
+output_cap = 1800

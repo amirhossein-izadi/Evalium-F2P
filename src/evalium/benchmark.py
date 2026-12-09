@@ -65,7 +65,7 @@ def run_paired(sandbox, provider, output, provenance, *, contrast=False, contras
                            "behavior": selected["behavior"], "protocol": protocol},
             "score": score,
         }
-        if arm == "judge" and refinement_protocol == "probe":
+        if arm == "judge" and refinement_protocol in {"probe", "repair_probe"}:
             from .generation.review_probes import conversion
             report["review_conversion"] = conversion(sandbox, run, histories[arm], selected)
         (run / "report.json").write_text(json.dumps(report, indent=2) + "\n")
@@ -77,6 +77,8 @@ def run_paired(sandbox, provider, output, provenance, *, contrast=False, contras
         "estimated_cost_usd": draft_usage["estimated_cost_usd_without_cache_discount"],
         "calls": len(draft_usage["calls"]),
     }, "runs": rows}
+    if refinement_protocol == "repair_probe":
+        summary["shared_repair"] = json.loads((output / "draft" / "shared-repair.json").read_bytes())
     if histories:
         draft = histories["baseline"][0]
         summary["draft"].update(sha256=draft["sha256"], screened_behavioral_flip=draft["behavioral_candidate"])

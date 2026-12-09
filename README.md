@@ -30,7 +30,7 @@ uv sync --locked --extra verified --extra test
 uv run evalium experiment experiments/verified.toml
 ```
 
-[Verified study policies and worker runbook](docs/verified-study.md) · [Reproduce a run](docs/reproduce.md) · [Provider configuration template](.env.example) · [Official multi-model manifest](experiments/opencode-go.toml)
+[Django/SymPy writer calibration](experiments/writer-calibration/README.md) · [Verified study policies and worker runbook](docs/verified-study.md) · [Reproduce a run](docs/reproduce.md) · [Provider configuration template](.env.example) · [Official multi-model manifest](experiments/opencode-go.toml)
 
 The [calibrated reviewer study](experiments/reviewer-calibration/README.md) gives the reviewer and coverage-guided writer the same dispatch allowance. Its [scoring definitions](experiments/reviewer-calibration/measurement.md) cover attributable failures, correct controls, missing evidence and paired differences.
 

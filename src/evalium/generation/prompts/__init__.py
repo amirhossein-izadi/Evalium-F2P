@@ -30,6 +30,10 @@ def testing_guidance() -> str:
     return _assets("testing.md").decode().strip()
 
 
+def shared_repair_guidance() -> str:
+    return _assets("shared_repair.md").decode().strip()
+
+
 def draft_usage_guidance(evidence: dict) -> str:
     return _assets("draft_usage.md").decode().strip() + "\n" + json.dumps(evidence, ensure_ascii=False)
 
@@ -40,6 +44,8 @@ def prompt_manifest(profile: PromptProfile, refinement_protocol="legacy", judge=
     names = ["messages.toml", "testing.md"] if profile == "testing" else ["messages.toml"]
     if refinement_protocol == "historical":
         names.append("draft_usage.md")
+    if refinement_protocol == "repair_probe":
+        names.append("shared_repair.md")
     if refinement_protocol != "legacy":
         names.append("judge_protocol.toml")
         if judge:
@@ -48,7 +54,7 @@ def prompt_manifest(profile: PromptProfile, refinement_protocol="legacy", judge=
             if refinement_protocol in {"historical", "contract"}:
                 names.extend(["contract_review.md", "contract_feedback.md"])
             else:
-                names.append("executable_review.md" if refinement_protocol == "probe" else "behavior_judge.md")
+                names.append("executable_review.md" if refinement_protocol in {"probe", "repair_probe"} else "behavior_judge.md")
     return {
         "profile": profile,
         "asset_sha256": {name: sha256(_assets(name)).hexdigest() for name in names},

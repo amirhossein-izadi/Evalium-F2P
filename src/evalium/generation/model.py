@@ -23,6 +23,15 @@ class DispatchLimitError(ValueError):
 
 
 def record_response_usage(fields, response, input_rate=None, output_rate=None):
+    chat = fields.get("chat_dispatch")
+    if chat is not None:
+        choices = getattr(response, "choices", None)
+        if choices:
+            choice = choices[0]
+            chat["finish_reason"] = getattr(choice, "finish_reason", None)
+            message = getattr(choice, "message", None)
+            if message is not None:
+                chat["returned_tools"] = [call.function.name for call in (getattr(message, "tool_calls", None) or [])]
     usage = getattr(response, "usage", None)
     # LiteLLM may normalize an empty usage object to zero counters. A chat
     # exchange here always has a prompt. Preserve unavailable measurements.
@@ -39,6 +48,9 @@ def record_response_usage(fields, response, input_rate=None, output_rate=None):
         value = getattr(source, name, None)
         if type(value) is int and value >= 0:
             fields[key] = value
+    if chat is not None:
+        chat["completion_tokens"] = fields.get("output_tokens")
+        chat["reasoning_tokens"] = fields.get("reasoning_tokens")
     if input_rate is not None and output_rate is not None and "output_tokens" in fields:
         fields["estimated_input_usd"] = fields["input_tokens"] * input_rate
         fields["estimated_output_usd"] = fields["output_tokens"] * output_rate
@@ -67,6 +79,7 @@ class BudgetedLLM(LLM):
     evalium_input_cap: int | None = INPUT_LIMIT
     evalium_output_cap: int | None = OUTPUT_LIMIT
     evalium_effort: str | None = None
+    evalium_writer_thinking: str = "default"
     input_rate: float | None = None
     output_rate: float | None = None
 
@@ -74,6 +87,7 @@ class BudgetedLLM(LLM):
     _submit_only: bool = PrivateAttr(default=False)
     _call_limit: int = PrivateAttr(default=TURNS * ITERATIONS_PER_TURN)
     _dispatches: list[int] = PrivateAttr(default_factory=list)
+    _chat_dispatches: list[dict] = PrivateAttr(default_factory=list)
     _dispatch_lock: Lock = PrivateAttr(default_factory=Lock)
     _blocked_reason: str | None = PrivateAttr(default=None)
 
@@ -135,9 +149,15 @@ class BudgetedLLM(LLM):
         # OpenHands 1.66 calls this for each sync and async chat transport attempt.
         request = super()._prepare_transport_kwargs(**kwargs)
         self._go_headers(request)
-        review_tools = [t.get("function", {}).get("name") for t in request.get("tools") or []]
-        if (review_tools in (["record_review"], ["record_probe"], ["record_contract"]) and self.base_url == f"{GO}/openai/v1"
-                and self.model == "openai/deepseek-v4.1-flash"):
+        names = {t.get("function", {}).get("name") for t in request.get("tools") or []}
+        if "submit_test" in names:
+            purpose = "writer"
+        elif len(names) == 1 and names <= {"record_review", "record_probe", "record_contract"}:
+            purpose = "reviewer"
+        else:
+            purpose = "other"
+        deepseek_go = self.base_url == f"{GO}/openai/v1" and self.model == "openai/deepseek-v4.1-flash"
+        if deepseek_go and (purpose == "reviewer" or purpose == "writer" and self.evalium_writer_thinking == "disabled"):
             request.pop("reasoning_effort", None)
             request["extra_body"] = {**(request.get("extra_body") or {}), "thinking": {"type": "disabled"}}
         elif self.evalium_effort:
@@ -150,7 +170,11 @@ class BudgetedLLM(LLM):
             if len(allowed) != 1:
                 raise DispatchLimitError("submission_tool_missing")
             request.update(tools=allowed, tool_choice={"type": "function", "function": {"name": "submit_test"}})
-        self._reserve(request["messages"], request.get("tools"), request.get("tool_choice"))
+        thinking = (request.get("extra_body") or {}).get("thinking") or {}
+        record = {"purpose": purpose, "thinking": thinking.get("type", "default"),
+                  "reasoning_effort": request.get("reasoning_effort"), "finish_reason": None, "returned_tools": None,
+                  "completion_tokens": None, "reasoning_tokens": None}
+        self._reserve(request["messages"], request.get("tools"), request.get("tool_choice"), chat=record)
         request["max_retries"] = 0
         # This adapter always uses the OpenAI-compatible chat endpoint.
         request.pop("max_tokens", None)
@@ -160,7 +184,7 @@ class BudgetedLLM(LLM):
             request["max_completion_tokens"] = self.evalium_output_cap
         return request
 
-    def _reserve(self, messages, tools, choice):
+    def _reserve(self, messages, tools, choice, *, chat=None):
         with self._dispatch_lock:
             if self._blocked_reason:
                 raise DispatchLimitError(self._blocked_reason)
@@ -181,6 +205,10 @@ class BudgetedLLM(LLM):
                 raise DispatchLimitError(self._blocked_reason)
             self._dispatches.append(estimate)
             attempt = _attempt.get()
+            if chat is not None:
+                self._chat_dispatches.append(chat)
+                if attempt is not None:
+                    attempt["chat_dispatch"] = chat
             if attempt is not None:
                 attempt.update(dispatched=True, estimated_input_tokens=estimate)
                 update_active(dispatched=True, estimated_input_tokens=estimate)
@@ -224,6 +252,7 @@ def save_model_usage(llm, provider, output, sdk_turns):
     write_json(output / "usage.json", {
         "model": provider.model, "catalog_pricing": provider.pricing,
         "sdk_turns": sdk_turns,
+        "writer_thinking": provider.writer_thinking, "chat_dispatches": getattr(llm, "_chat_dispatches", []),
         "calls": [row.model_dump(mode="json") for row in usage],
         "reported_token_totals": totals, "usage_complete": complete,
         "dispatch_limit": llm._call_limit, "dispatch_count": len(llm._dispatches),

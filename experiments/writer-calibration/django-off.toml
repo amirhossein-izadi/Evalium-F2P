@@ -1,0 +1,18 @@
+version = 1
+instances = ["django__django-11477"]
+refinement_protocol = "matched"
+judge = false
+contrast = "off"
+compare_originals = true
+image_source = "published"
+image_policy = "cached"
+
+[[models]]
+label = "deepseek"
+model = "opencode-go/deepseek-v4.1-flash"
+budget_usd = 0.55
+
+[models.writer_settings]
+writer_thinking = "disabled"
+input_cap = 32768
+output_cap = 1800

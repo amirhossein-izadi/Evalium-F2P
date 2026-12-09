@@ -61,9 +61,21 @@ class Provider:
     catalog_input: int | None = None
     catalog_output: int | None = None
     effort: str | None = None
+    writer_thinking: str = "default"
+
+    def __post_init__(self):
+        if self.writer_thinking not in {"default", "disabled"}:
+            raise ValueError("writer_thinking must be default or disabled")
+        if self.writer_thinking == "disabled":
+            if (self.model != "opencode-go/deepseek-v4.1-flash" or self.api_mode != "chat"
+                    or self.endpoint != f"{GO}/openai/v1"):
+                raise ValueError("Disabling writer thinking requires the OpenCode Go DeepSeek V4.1 Flash chat endpoint")
+            if self.effort not in {None, "none"}:
+                raise ValueError("Disabled writer thinking conflicts with the requested reasoning effort")
 
     def runtime_settings(self):
-        return {"input_cap": self.input_cap, "output_cap": self.output_cap, "reasoning_effort": self.effort}
+        return {"input_cap": self.input_cap, "output_cap": self.output_cap, "reasoning_effort": self.effort,
+                "writer_thinking": self.writer_thinking}
 
 
     @property
@@ -100,7 +112,7 @@ class Provider:
         return calls * per_call * self.pricing.get("reservation_multiplier", 1)
 
     @classmethod
-    def load(cls, model: str, secrets: Path | None):
+    def load(cls, model: str, secrets: Path | None, *, writer_settings: dict | None = None):
         go = model.startswith("opencode-go/")
         key = credential("OPENCODE_API_KEY" if go else "HORMOUS_API_KEY", secrets)
         catalog = f"{GO}/v1/models" if go else f"{ENDPOINT}/models"
@@ -114,30 +126,50 @@ class Provider:
         item = next((row for row in models if row["id"] == wire_id), None)
         if not item:
             raise ValueError(f"Model missing from selected catalog: {model}")
-        settings = {**dotenv_values(secrets or LOCAL_KEYS, interpolate=False), **os.environ}
-        def optional_cap(key):
-            value = settings.get(key)
-            if not value or value.lower() == "none":
-                return None
-            number = int(value)
-            if number < 1:
-                raise ValueError(f"{key} must be positive or none")
-            return number
-
-        overrides = json.loads(settings.get("EVALIUM_REASONING_BY_MODEL") or "{}")
-        if not isinstance(overrides, dict):
-            raise ValueError("EVALIUM_REASONING_BY_MODEL must map model IDs to effort levels")
-        effort = overrides.get(model, settings.get("EVALIUM_REASONING_EFFORT")) or None
-        supported = item.get("capabilities", {}).get("reasoning", {}).get("effort")
-        if effort and effort not in (supported or ["none", "minimal", "low", "medium", "high", "xhigh", "max"]):
-            raise ValueError(f"Unsupported reasoning effort {effort!r} for {model}")
         limits = item.get("limit") or {}
         context = limits.get("context") or item.get("context_length")
-        options = dict(input_cap=optional_cap("EVALIUM_MAX_INPUT_TOKENS"),
-                       output_cap=optional_cap("EVALIUM_MAX_OUTPUT_TOKENS"),
-                       catalog_input=limits.get("input") or context,
-                       catalog_output=limits.get("output") or (item.get("top_provider") or {}).get("max_completion_tokens") or context,
-                       effort=effort)
+        catalog_input = limits.get("input") or context
+        catalog_output = limits.get("output") or (item.get("top_provider") or {}).get("max_completion_tokens") or context
+        if writer_settings is None:
+            settings = {**dotenv_values(secrets or LOCAL_KEYS, interpolate=False), **os.environ}
+
+            def optional_cap(key):
+                value = settings.get(key)
+                if not value or value.lower() == "none":
+                    return None
+                number = int(value)
+                if number < 1:
+                    raise ValueError(f"{key} must be positive or none")
+                return number
+
+            input_cap = optional_cap("EVALIUM_MAX_INPUT_TOKENS")
+            output_cap = optional_cap("EVALIUM_MAX_OUTPUT_TOKENS")
+            overrides = json.loads(settings.get("EVALIUM_REASONING_BY_MODEL") or "{}")
+            if not isinstance(overrides, dict):
+                raise ValueError("EVALIUM_REASONING_BY_MODEL must map model IDs to effort levels")
+            effort = overrides.get(model, settings.get("EVALIUM_REASONING_EFFORT")) or None
+            supported = item.get("capabilities", {}).get("reasoning", {}).get("effort")
+            if effort and effort not in (supported or ["none", "minimal", "low", "medium", "high", "xhigh", "max"]):
+                raise ValueError(f"Unsupported reasoning effort {effort!r} for {model}")
+            thinking = "default"
+        else:
+            if set(writer_settings) != {"input_cap", "output_cap", "writer_thinking"}:
+                raise ValueError("Pinned writer settings require input_cap, output_cap and writer_thinking")
+
+            def pinned_cap(name, catalog_cap):
+                value = writer_settings[name]
+                if value == "catalog":
+                    return None
+                if type(value) is not int or value < 1 or (catalog_cap is not None and value > catalog_cap):
+                    raise ValueError(f"Invalid pinned {name} for {model}: {value!r} (catalog maximum {catalog_cap!r})")
+                return value
+
+            input_cap = pinned_cap("input_cap", catalog_input)
+            output_cap = pinned_cap("output_cap", catalog_output)
+            effort = None
+            thinking = writer_settings["writer_thinking"]
+        options = dict(input_cap=input_cap, output_cap=output_cap, catalog_input=catalog_input,
+                       catalog_output=catalog_output, effort=effort, writer_thinking=thinking)
         if go:
             api = item.get("recommended_api")
             if api not in {"chat-completions", "responses"}:
