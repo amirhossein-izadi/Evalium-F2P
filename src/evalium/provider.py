@@ -16,7 +16,32 @@ INPUT_LIMIT = 32768
 OUTPUT_LIMIT = 1800
 ITERATIONS_PER_TURN = 10
 TURNS = 2
-THINKING_LEVELS = ("minimal", "low", "medium", "high", "xhigh", "max")
+
+
+def normalize_effort(value):
+    """Normalize an effort token: None/default = provider default (no override
+    sent), none/off = no thinking, anything else is the model's own effort
+    name, kept verbatim (vocabulary is per-model, e.g. ultra/xhigh/max)."""
+    if value is None:
+        return None
+    token = str(value).strip()
+    lowered = token.lower()
+    if lowered == "default":
+        return None
+    if lowered in {"none", "off"}:
+        return "none"
+    if not token or any(ch.isspace() for ch in token):
+        raise ValueError("effort must be default, none, or a single-token provider effort name")
+    return token
+
+
+def check_effort_supported(model, effort, supported, *, thinking_off_translation=False):
+    """Validate effort against the model's catalog vocabulary when it publishes
+    one; stay permissive (accept any token) when it does not."""
+    if effort is None or (effort == "none" and thinking_off_translation):
+        return
+    if supported and effort not in supported:
+        raise ValueError(f"Unsupported reasoning effort {effort!r} for {model}")
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -61,19 +86,19 @@ class Provider:
     output_cap: int | None = OUTPUT_LIMIT
     catalog_input: int | None = None
     catalog_output: int | None = None
+    # effort None means "default": no override is sent, the model decides.
+    # effort "none" means no thinking. Levels are provider effort names.
     effort: str | None = None
     writer_thinking: str = "default"
-    thinking_level: str | None = None
 
     def __post_init__(self):
         if self.writer_thinking not in {"default", "disabled"}:
             raise ValueError("writer_thinking must be default or disabled")
-        if self.thinking_level is not None:
-            if self.thinking_level not in THINKING_LEVELS:
-                raise ValueError(f"thinking_level must be one of {THINKING_LEVELS}")
-            if self.effort not in {None, self.thinking_level}:
-                raise ValueError("thinking_level conflicts with the requested reasoning effort")
-            object.__setattr__(self, "effort", self.thinking_level)
+        object.__setattr__(self, "effort", normalize_effort(self.effort))
+        if (self.effort == "none" and self.writer_thinking == "default"
+                and self.model == "opencode-go/deepseek-v4.1-flash" and self.api_mode == "chat"
+                and self.endpoint == f"{GO}/openai/v1"):
+            object.__setattr__(self, "writer_thinking", "disabled")
         if self.writer_thinking == "disabled":
             if (self.model != "opencode-go/deepseek-v4.1-flash" or self.api_mode != "chat"
                     or self.endpoint != f"{GO}/openai/v1"):
@@ -83,7 +108,7 @@ class Provider:
 
     def runtime_settings(self):
         return {"input_cap": self.input_cap, "output_cap": self.output_cap, "reasoning_effort": self.effort,
-                "writer_thinking": self.writer_thinking, "thinking_level": self.thinking_level}
+                "writer_thinking": self.writer_thinking}
 
 
     @property
@@ -155,17 +180,16 @@ class Provider:
             overrides = json.loads(settings.get("EVALIUM_REASONING_BY_MODEL") or "{}")
             if not isinstance(overrides, dict):
                 raise ValueError("EVALIUM_REASONING_BY_MODEL must map model IDs to effort levels")
-            effort = overrides.get(model, settings.get("EVALIUM_REASONING_EFFORT")) or None
+            effort = normalize_effort(overrides.get(model, settings.get("EVALIUM_REASONING_EFFORT")) or None)
             supported = item.get("capabilities", {}).get("reasoning", {}).get("effort")
-            if effort and effort not in (supported or ["none", "minimal", "low", "medium", "high", "xhigh", "max"]):
-                raise ValueError(f"Unsupported reasoning effort {effort!r} for {model}")
+            check_effort_supported(model, effort, supported,
+                                   thinking_off_translation=model == "opencode-go/deepseek-v4.1-flash")
             thinking = "default"
-            thinking_level = None
         else:
             keys = set(writer_settings)
-            if not {"input_cap", "output_cap", "writer_thinking"} <= keys <= {
-                    "input_cap", "output_cap", "writer_thinking", "thinking_level"}:
-                raise ValueError("Pinned writer settings require input_cap, output_cap and writer_thinking")
+            if not {"input_cap", "output_cap"} <= keys <= {
+                    "input_cap", "output_cap", "writer_thinking", "effort"}:
+                raise ValueError("Pinned writer settings require input_cap and output_cap")
 
             def pinned_cap(name, catalog_cap):
                 value = writer_settings[name]
@@ -177,16 +201,17 @@ class Provider:
 
             input_cap = pinned_cap("input_cap", catalog_input)
             output_cap = pinned_cap("output_cap", catalog_output)
-            thinking = writer_settings["writer_thinking"]
-            thinking_level = writer_settings.get("thinking_level")
-            if thinking_level is not None:
-                supported = item.get("capabilities", {}).get("reasoning", {}).get("effort")
-                if thinking_level not in (supported or ["none", *THINKING_LEVELS]):
-                    raise ValueError(f"Unsupported thinking_level {thinking_level!r} for {model}")
-            effort = thinking_level
+            # Legacy writer_thinking="disabled" maps to effort="none".
+            thinking = writer_settings.get("writer_thinking", "default")
+            effort = normalize_effort(
+                writer_settings.get("effort", "none" if thinking == "disabled" else "default"))
+            if thinking == "disabled" and effort is None:
+                effort = "none"
+            supported = item.get("capabilities", {}).get("reasoning", {}).get("effort")
+            check_effort_supported(model, effort, supported,
+                                   thinking_off_translation=model == "opencode-go/deepseek-v4.1-flash")
         options = dict(input_cap=input_cap, output_cap=output_cap, catalog_input=catalog_input,
-                       catalog_output=catalog_output, effort=effort, writer_thinking=thinking,
-                       thinking_level=thinking_level)
+                       catalog_output=catalog_output, effort=effort, writer_thinking=thinking)
         if go:
             api = item.get("recommended_api")
             if api not in {"chat-completions", "responses"}:

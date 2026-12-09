@@ -252,7 +252,7 @@ def save_model_usage(llm, provider, output, sdk_turns):
     write_json(output / "usage.json", {
         "model": provider.model, "catalog_pricing": provider.pricing,
         "sdk_turns": sdk_turns,
-        "writer_thinking": provider.writer_thinking, "thinking_level": provider.thinking_level,
+        "writer_thinking": provider.writer_thinking,
         "chat_dispatches": getattr(llm, "_chat_dispatches", []),
         "calls": [row.model_dump(mode="json") for row in usage],
         "reported_token_totals": totals, "usage_complete": complete,

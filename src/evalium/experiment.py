@@ -6,7 +6,7 @@ import tomllib
 from types import SimpleNamespace
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from .behavior_overlap import write_behavior_overlap
 from .observability import recording, span
@@ -19,26 +19,39 @@ from .verified import DATASET_REVISION, protocol_revision, verified
 
 
 TokenCeiling = Annotated[int, Field(strict=True, gt=0)] | Literal["catalog"]
-ThinkingLevel = Literal["minimal", "low", "medium", "high", "xhigh", "max"]
+# Reasoning effort, named as in the provider catalogs and OpenHands:
+# "default" sends no override (the model's own default), "none"/"off" is no
+# thinking. Any other single token is a per-model effort name (minimal, low,
+# ultra, max, ...); Provider.load validates it against that model's catalog.
+Effort = Annotated[str, Field(min_length=1, max_length=32)]
 
 
 class WriterSettings(BaseModel):
     """Pinned transport settings take precedence over the worker environment.
 
     Defaults are deliberately uncapped and provider-default: token ceilings
-    are "catalog" and thinking follows the provider unless a manifest
-    explicitly pins a level (or disables thinking where supported).
+    are "catalog" and effort is "default" (no override sent) unless a
+    manifest explicitly pins an effort level. The legacy writer_thinking
+    field ("default"/"disabled") is still accepted for older manifests.
     """
     model_config = ConfigDict(extra="forbid")
-    writer_thinking: Literal["default", "disabled"] = "default"
-    thinking_level: ThinkingLevel | None = None
+    writer_thinking: Literal["default", "disabled"] | None = None
+    effort: Effort = "default"
     input_cap: TokenCeiling = "catalog"
     output_cap: TokenCeiling = "catalog"
 
+    @field_validator("effort")
+    @classmethod
+    def _effort_token(cls, value):
+        token = value.strip()
+        if not token or any(ch.isspace() for ch in token):
+            raise ValueError("effort must be a single token")
+        return token
+
     @model_validator(mode="after")
-    def check_thinking_level(self):
-        if self.writer_thinking == "disabled" and self.thinking_level is not None:
-            raise ValueError("thinking_level conflicts with disabled writer thinking")
+    def check_effort(self):
+        if self.writer_thinking == "disabled" and self.effort.strip().lower() not in {"default", "none", "off"}:
+            raise ValueError("effort conflicts with disabled writer thinking")
         return self
 
 

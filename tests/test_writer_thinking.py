@@ -56,38 +56,85 @@ class WriterThinkingTests(unittest.TestCase):
                              ("reviewer", "disabled", ["record_probe"]))
             self.assertIsNone(judge["completion_tokens"])
 
-    def test_thinking_level_defaults_and_conflicts(self):
+    def test_effort_defaults_conflicts_and_none_mapping(self):
         from evalium.experiment import WriterSettings
 
+        # Manifest defaults: effort "default" (no override sent), caps "catalog".
         defaults = WriterSettings()
-        self.assertEqual((defaults.writer_thinking, defaults.thinking_level), ("default", None))
+        self.assertEqual((defaults.effort, defaults.writer_thinking), ("default", None))
         self.assertEqual((defaults.input_cap, defaults.output_cap), ("catalog", "catalog"))
-        with self.assertRaisesRegex(ValueError, "thinking_level"):
-            WriterSettings(writer_thinking="disabled", thinking_level="high")
-        # Direct provider construction: disabled + level is a thinking conflict.
+        with self.assertRaisesRegex(ValueError, "effort conflicts"):
+            WriterSettings(writer_thinking="disabled", effort="high")
+        # Provider level: "default" normalizes to no effort; "none" is no thinking.
+        self.assertIsNone(replace(self.provider, writer_thinking="default", effort="default").effort)
+        none_provider = replace(self.provider, writer_thinking="default", effort="none")
+        self.assertEqual((none_provider.effort, none_provider.writer_thinking), ("none", "disabled"))
         with self.assertRaisesRegex(ValueError, "thinking"):
-            replace(self.provider, thinking_level="high")
-        # A level alone becomes the reasoning effort.
-        leveled = replace(self.provider, writer_thinking="default", thinking_level="high")
-        self.assertEqual((leveled.effort, leveled.thinking_level), ("high", "high"))
-        self.assertEqual(leveled.runtime_settings()["thinking_level"], "high")
+            replace(self.provider, effort="high")
 
-    def test_pinned_thinking_level_validated_against_catalog(self):
+    def test_pinned_effort_validated_against_catalog(self):
         item = {"id": self.provider.wire_model, "limit": {"input": 20000, "output": 10000},
                 "recommended_api": "chat-completions",
                 "capabilities": {"reasoning": {"effort": ["low"]}}}
         payload = json.dumps({"data": [item]}).encode()
-        pinned = {"writer_thinking": "default", "thinking_level": "high",
-                  "input_cap": "catalog", "output_cap": "catalog"}
+        pinned = {"effort": "high", "input_cap": "catalog", "output_cap": "catalog"}
         with (patch("evalium.provider.build_opener") as opener,
               patch.dict("os.environ", {"OPENCODE_API_KEY": "fixture"}),
               patch("evalium.provider.dotenv_values", return_value={})):
             opener.return_value.open.side_effect = lambda *args, **kwargs: BytesIO(payload)
-            with self.assertRaisesRegex(ValueError, "Unsupported thinking_level"):
+            with self.assertRaisesRegex(ValueError, "Unsupported reasoning effort"):
                 Provider.load(self.provider.model, None, writer_settings=pinned)
-            pinned["thinking_level"] = "low"
+            pinned["effort"] = "low"
             actual = Provider.load(self.provider.model, None, writer_settings=pinned)
-            self.assertEqual((actual.thinking_level, actual.effort), ("low", "low"))
+            self.assertEqual(actual.effort, "low")
+            # Legacy writer_thinking="disabled" without effort means no thinking.
+            legacy = Provider.load(self.provider.model, None, writer_settings={
+                "writer_thinking": "disabled", "input_cap": "catalog", "output_cap": "catalog"})
+            self.assertEqual((legacy.effort, legacy.writer_thinking), ("none", "disabled"))
+
+    def test_effort_vocabulary_is_per_model_flexible(self):
+        from evalium.experiment import WriterSettings
+
+        # Any single-token effort name is accepted at manifest level; the
+        # vocabulary is the model's own, not a fixed set.
+        self.assertEqual(WriterSettings(effort="ultra").effort, "ultra")
+        self.assertEqual(WriterSettings(effort="none").effort, "none")
+        with self.assertRaisesRegex(ValueError, "single token"):
+            WriterSettings(effort="very high")
+        # Provider level: unknown-to-us levels pass through verbatim as effort.
+        leveled = replace(self.provider, writer_thinking="default", effort="ultra")
+        self.assertEqual(leveled.effort, "ultra")
+        self.assertEqual(leveled.runtime_settings()["reasoning_effort"], "ultra")
+        # Off synonyms normalize to effort="none" (no thinking, not default).
+        off = replace(self.provider, writer_thinking="default", effort="OFF")
+        self.assertEqual((off.effort, off.writer_thinking), ("none", "disabled"))
+
+    def test_pinned_effort_catalog_vocabulary_is_per_model(self):
+        def load(item, pinned, model=None):
+            payload = json.dumps({"data": [item]}).encode()
+            with (patch("evalium.provider.build_opener") as opener,
+                  patch.dict("os.environ", {"OPENCODE_API_KEY": "fixture"}),
+                  patch("evalium.provider.dotenv_values", return_value={})):
+                opener.return_value.open.side_effect = lambda *args, **kwargs: BytesIO(payload)
+                return Provider.load(model or self.provider.model, None, writer_settings=pinned)
+
+        base = {"limit": {"input": 20000, "output": 10000}, "recommended_api": "chat-completions"}
+        ultra_item = {**base, "id": self.provider.wire_model,
+                      "capabilities": {"reasoning": {"effort": ["ultra", "none"]}}}
+        actual = load(ultra_item, {"effort": "ultra", "input_cap": "catalog", "output_cap": "catalog"})
+        self.assertEqual(actual.effort, "ultra")
+        # DeepSeek Go: effort none is translated to thinking-off, so it is
+        # accepted even when the catalog effort list does not mention none.
+        low_item = {**base, "id": self.provider.wire_model,
+                    "capabilities": {"reasoning": {"effort": ["low"]}}}
+        off = load(low_item, {"effort": "none", "input_cap": "catalog", "output_cap": "catalog"})
+        self.assertEqual((off.effort, off.writer_thinking), ("none", "disabled"))
+        # Another model whose catalog has no "none": off is unsupported.
+        hy4_item = {**base, "id": "hy4-flash",
+                    "capabilities": {"reasoning": {"effort": ["low"]}}}
+        with self.assertRaisesRegex(ValueError, "Unsupported reasoning effort"):
+            load(hy4_item, {"effort": "none", "input_cap": "catalog", "output_cap": "catalog"},
+                 model="opencode-go/hy4-flash")
 
     def test_unsupported_provider_or_effort_fails_before_dispatch(self):
         for overrides in ({"model": "opencode-go/hy4-flash"}, {"api_mode": "responses"},

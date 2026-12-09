@@ -39,7 +39,8 @@ class CalibrationPolicyTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "reservation requires"):
                 run_experiment(PLANS / "sympy.toml", Path(tmp) / "run", Path(tmp), None, False)
             self.assertEqual(load.call_args.kwargs["writer_settings"],
-                             {"input_cap": 32768, "output_cap": 1800, "writer_thinking": "disabled"})
+                             {"input_cap": 32768, "output_cap": 1800, "writer_thinking": "disabled",
+                              "effort": "default"})
             provider.reserved_dispatch_cost_usd.assert_called_once_with(24)
             generate.assert_not_called()
 
