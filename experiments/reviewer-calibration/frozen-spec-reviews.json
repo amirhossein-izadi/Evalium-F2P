@@ -1,0 +1,60 @@
+{
+  "sympy__sympy-15345": {
+    "issue_sha256": "b4f90f0a60cc245efb58b06f492d4258e4294d809ef39cf896c3713d13ba2905",
+    "native_module": "sympy/printing/tests/test_mathematica.py",
+    "base_module_lines": 92,
+    "base_module_tail": [
+      "                     (y, -oo, oo))) == \\",
+      "        \"Hold[Sum[Exp[-x^2 - y^2], {x, -Infinity, Infinity}, \" \\",
+      "        \"{y, -Infinity, Infinity}]]\""
+    ],
+    "stcg_original": {
+      "scores": {
+        "claude": 2,
+        "gpt61": 4
+      },
+      "final": 2,
+      "uncertain": true,
+      "flagged": false
+    },
+    "reviews": {
+      "a78694af00a34320a483bfe6972dc439f9ed2d8d87ba3c59d26644505bdd4c1e": {
+        "rating": 3,
+        "basis": "The Max assertion pins operand order and whitespace. The issue's own valid output fails exact equality. The second assertion extends the public contract to Min, whose inclusion is disputed."
+      },
+      "15fe948b237978c84cae13933406819edd7d5e8d06e48af1e946a829b8d1010e": {
+        "rating": 3,
+        "basis": "The Max assertion pins operand order and whitespace. The issue's own valid output fails exact equality. The second assertion extends the public contract to Min, whose inclusion is disputed."
+      }
+    }
+  },
+  "sympy__sympy-24661": {
+    "issue_sha256": "6d2fd3a85268058e45ba93bb541d2addc5f70c2995aacea9c9193cfffbb51d4f",
+    "native_module": "sympy/parsing/tests/test_sympy_parser.py",
+    "base_module_lines": 361,
+    "base_module_tail": [
+      "    raises(ValueError, lambda: parse_expr('x', {'': 1}))",
+      "    data = {'some_parameter': None}",
+      "    assert parse_expr('some_parameter is None', data) is True"
+    ],
+    "stcg_original": {
+      "scores": {
+        "claude": 2,
+        "gpt61": 2
+      },
+      "final": 2,
+      "uncertain": false,
+      "flagged": false
+    },
+    "reviews": {
+      "d2229202188653140673125bd6fccf054145628ca3983edd1d9d6a37e50c343d": {
+        "rating": 2,
+        "basis": "Relation type and arguments match the requested Lt expression. The string assertion follows its displayed output and adds a rendering dependency. No contrary accepted behavior was established here."
+      },
+      "d06992437754d88a43faa621074ad71fc59346f2c9c10bae45dd85508e29a875": {
+        "rating": 2,
+        "basis": "Relation type, ordered arguments and inequality to eager True describe the result shown in the issue. Additional operators are untested."
+      }
+    }
+  }
+}
