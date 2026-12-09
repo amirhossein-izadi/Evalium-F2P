@@ -71,10 +71,12 @@ def parse_gap(arguments, issue_lines, gap_type=Gap):
     }
 
 
-def review_draft(llm, issue, patch, candidate, *, rivals=None):
+def review_draft(llm, issue, patch, candidate, *, rivals=None, contract=False):
+    if contract:
+        from .contract_review import RecordContractTool, parse_contract
     instructions = (
         files("evalium.generation.prompts").joinpath(
-            "behavior_judge.md" if rivals is None else "executable_review.md"
+            "contract_review.md" if contract else ("behavior_judge.md" if rivals is None else "executable_review.md")
         ).read_text()
     )
     issue_lines = issue.splitlines()
@@ -89,7 +91,7 @@ def review_draft(llm, issue, patch, candidate, *, rivals=None):
     )
     before = len(llm._dispatches)
     with span("agent.behavior_judge", arm="judge") as fields:
-        (tool,) = (RecordReviewTool if rivals is None else RecordProbeTool).create()
+        (tool,) = (RecordContractTool if contract else (RecordReviewTool if rivals is None else RecordProbeTool)).create()
         response = llm.generate(
             messages=[
                 Message(role="system", content=instructions),
@@ -101,7 +103,8 @@ def review_draft(llm, issue, patch, candidate, *, rivals=None):
         calls = response.message.tool_calls or []
         result = {"status": "invalid_response"}
         if len(calls) == 1 and calls[0].name == tool.name:
-            result = parse_gap(calls[0].arguments, issue_lines, Gap if rivals is None else ProbeGap)
+            result = (parse_contract(calls[0].arguments, issue_lines, candidate) if contract else
+                      parse_gap(calls[0].arguments, issue_lines, Gap if rivals is None else ProbeGap))
         fields["outcome"] = result["status"]
     return {
         **result,
@@ -117,6 +120,10 @@ def review_draft(llm, issue, patch, candidate, *, rivals=None):
 def feedback(review):
     if review["status"] != "gap":
         return ""
+    if "change" in review:
+        keys = ("change", "issue_quote", "draft_quote", "input", "expected", "predicate", "allowed_variation")
+        return "\n" + files("evalium.generation.prompts").joinpath("contract_feedback.md").read_text() + json.dumps(
+            {key: review[key] for key in keys}, ensure_ascii=False)
     evidence = {key: review[key] for key in ("evidence", *Gap.model_fields)}
     return (
         "\n"

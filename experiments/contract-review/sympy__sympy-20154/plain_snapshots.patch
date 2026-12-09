@@ -1,0 +1,20 @@
+--- a/sympy/utilities/iterables.py
++++ b/sympy/utilities/iterables.py
+@@ -1787,7 +1787,7 @@
+         keys.append(r)
+     room = m - q - bool(r)
+     if size:
+-        yield sum(ms.values()), ms.copy()
++        yield sum(ms.values()), ms
+     else:
+         yield ms.copy()
+ 
+@@ -1827,7 +1827,7 @@
+             break
+         room -= need
+         if size:
+-            yield sum(ms.values()), ms.copy()
++            yield sum(ms.values()), ms
+         else:
+             yield ms.copy()
+ 

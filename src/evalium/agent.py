@@ -187,7 +187,7 @@ def generate_pair(
                                 review = review_with_probe(judge_llm, sandbox, draft, files)
                             else:
                                 review = review_draft(judge_llm, sandbox.case.instance.issue,
-                                                      sandbox.case.patch, files.decode())
+                                                      sandbox.case.patch, files.decode(), contract=refinement_protocol == "contract")
                         finally:
                             if judge_provider:
                                 review_dir = branch_dir / "reviewer"

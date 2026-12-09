@@ -1,0 +1,20 @@
+--- a/sympy/polys/monomials.py
++++ b/sympy/polys/monomials.py
+@@ -129,7 +129,7 @@
+                         powers[variable] += 1
+                 if sum(powers.values()) >= min_degree:
+                     monomials_list_comm.append(Mul(*item))
+-            yield from set(monomials_list_comm)
++            yield from reversed(tuple(set(monomials_list_comm)))
+         else:
+             monomials_list_non_comm = []
+             for item in product(variables, repeat=max_degree):
+@@ -141,7 +141,7 @@
+                         powers[variable] += 1
+                 if sum(powers.values()) >= min_degree:
+                     monomials_list_non_comm.append(Mul(*item))
+-            yield from set(monomials_list_non_comm)
++            yield from reversed(tuple(set(monomials_list_non_comm)))
+     else:
+         if any(min_degrees[i] > max_degrees[i] for i in range(n)):
+             raise ValueError('min_degrees[i] must be <= max_degrees[i] for all i')

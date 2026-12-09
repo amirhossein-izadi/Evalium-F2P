@@ -1,0 +1,27 @@
+{
+  "instance": "sympy__sympy-20154",
+  "base_commit": "bdb49c4abfb35554a3c8ce761696ffff3bb837fe",
+  "patch_sha256": "af9701694b221266b83758b2209e9494b7f2c52388c0f80c3ea07965279feec1",
+  "witness": "witness.py",
+  "witness_sha256": "faecbf028a7e1eaa076faf3ed591b1bc9c89aaf0d96dbd16c29cca7ccccbf803",
+  "variants": [
+    {
+      "id": "plain_snapshots",
+      "role": "partial_fix",
+      "patch": "plain_snapshots.patch",
+      "sha256": "ae2e3693a87dad0369276d86996ff8e88051f67ac30fe20ae62bd5457bf5b445"
+    },
+    {
+      "id": "sized_snapshots",
+      "role": "partial_fix",
+      "patch": "sized_snapshots.patch",
+      "sha256": "9c49583b192361f697412fc21eedd18f41f8e26c3bf2ea5bcf4f99266542fa00"
+    },
+    {
+      "id": "dict_constructor",
+      "role": "accepted_control",
+      "patch": "dict_constructor.patch",
+      "sha256": "5e3a1635cb0d1c62355f60fb52f4a6cc8e993d6b3635442b0202acfb1bbbbdaf"
+    }
+  ]
+}

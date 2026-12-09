@@ -1,0 +1,20 @@
+--- a/sympy/utilities/iterables.py
++++ b/sympy/utilities/iterables.py
+@@ -1789,7 +1789,7 @@
+     if size:
+         yield sum(ms.values()), ms.copy()
+     else:
+-        yield ms.copy()
++        yield ms
+ 
+     while keys != [1]:
+         # Reuse any 1's.
+@@ -1829,7 +1829,7 @@
+         if size:
+             yield sum(ms.values()), ms.copy()
+         else:
+-            yield ms.copy()
++            yield ms
+ 
+ 
+ def ordered_partitions(n, m=None, sort=True):

@@ -1,0 +1,1 @@
+Check this reviewer proposal against the issue and actual API. For add_case, retain existing valid checks and add the missing assertion. For relax_oracle, replace the quoted brittle assertion: retain the specified behavior and allow the stated valid variation. Run the test on both snapshots. Keep the result executable and submit once.
