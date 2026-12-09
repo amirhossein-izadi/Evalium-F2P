@@ -1,0 +1,119 @@
+{
+  "evaluator": {
+    "name": "SWT-Bench official evaluation harness",
+    "repo": "https://github.com/logic-star-ai/swt-bench",
+    "commit": "be12d4c8e7a5315a6bd60b0cad72736e96a4af3e",
+    "dataset_name": "princeton-nlp/SWE-bench_Verified",
+    "dataset_revision": "c104f840cc67f8b6eec6f759ebc8b2693d585d4a",
+    "split": "test",
+    "filter_swt": true,
+    "compute_coverage": true,
+    "max_workers": 1,
+    "run_ids": {
+      "baseline": "evalium-frozen-v1-baseline",
+      "guided": "evalium-frozen-v1-guided",
+      "judge": "evalium-frozen-v1-judge"
+    },
+    "predictions_source": "experiments/reviewer-calibration/results/spec-audit/{arm}.jsonl (commit f25cc29)",
+    "server_root": "/srv/evalium/releases/swt-f25cc29/SWT-Bench",
+    "model_calls": 0
+  },
+  "environment_deviations": [
+    "Upstream `python -m src.main` fails to import `run_evaluation` (it lives in src/); run with PYTHONPATH=<swt>/src:<swt>:<pylibs> using the Evalium workspace venv (Python 3.12.15, swebench 4.1.0, datasets 5.2.0).",
+    "Missing small deps installed isolated: pip install --target pylibs fire editdistance tabulate.",
+    "Docker Hub (registry-1.docker.io) returns 403 from this host. ubuntu:22.04 was pulled from registry.docker.ir and tagged locally as ubuntu:22.04.",
+    "exec.base.x86_64 base image built from the harness-generated Dockerfile with only the Miniconda URL replaced by the TUNA mirror (repo.anaconda.com returns 403 from this host); a TUNA-channels condarc layer was then added to exec.base.x86_64:latest so instance env builds (conda create) resolve through mirrors.",
+    "Official SWE-bench instance images for both PRs were already cached locally and reused; no instance image was rebuilt from scratch."
+  ],
+  "arms": {
+    "baseline": {
+      "report": "evaluation_results/evalium-baseline.evalium-frozen-v1-baseline.json",
+      "instances": {
+        "sympy__sympy-15345": {
+          "resolved": true,
+          "added_f2p": 1,
+          "coverage_delta_pred": 0.6666666666666666,
+          "coverage_pred": 1.0,
+          "coverage_gold": 1.0,
+          "coverage_base": 1.0,
+          "patch_successfully_applied": true,
+          "pred_fail_to_pass": ["test_evalium_frozen_regression"],
+          "log_verification": "pred_pre test_output.txt: test_evalium_frozen_regression F [FAIL]; pred_post test_output.txt: test_evalium_frozen_regression ok [OK]"
+        },
+        "sympy__sympy-24661": {
+          "resolved": true,
+          "added_f2p": 1,
+          "coverage_delta_pred": 0.55,
+          "coverage_pred": 0.95,
+          "coverage_gold": 0.95,
+          "coverage_base": 0.4,
+          "patch_successfully_applied": true,
+          "pred_fail_to_pass": ["test_evalium_frozen_regression"],
+          "log_verification": "pred_pre test_output.txt: test_evalium_frozen_regression F [FAIL]; pred_post test_output.txt: test_evalium_frozen_regression ok [OK]"
+        }
+      }
+    },
+    "guided": {
+      "report": "evaluation_results/evalium-guided.evalium-frozen-v1-guided.json",
+      "instances": {
+        "sympy__sympy-15345": {
+          "resolved": true,
+          "added_f2p": 1,
+          "coverage_delta_pred": 0.6666666666666666,
+          "coverage_pred": 1.0,
+          "coverage_gold": 1.0,
+          "coverage_base": 1.0,
+          "patch_successfully_applied": true,
+          "pred_fail_to_pass": ["test_evalium_frozen_regression"],
+          "log_verification": "pred_pre test_output.txt: test_evalium_frozen_regression F [FAIL]; pred_post test_output.txt: test_evalium_frozen_regression ok [OK]"
+        },
+        "sympy__sympy-24661": {
+          "resolved": true,
+          "added_f2p": 1,
+          "coverage_delta_pred": 0.55,
+          "coverage_pred": 0.95,
+          "coverage_gold": 0.95,
+          "coverage_base": 0.4,
+          "patch_successfully_applied": true,
+          "pred_fail_to_pass": ["test_evalium_frozen_regression"],
+          "log_verification": "pred_pre test_output.txt: test_evalium_frozen_regression F [FAIL]; pred_post test_output.txt: test_evalium_frozen_regression ok [OK]"
+        }
+      }
+    },
+    "judge": {
+      "report": "evaluation_results/evalium-judge.evalium-frozen-v1-judge.json",
+      "instances": {
+        "sympy__sympy-15345": {
+          "resolved": true,
+          "added_f2p": 1,
+          "coverage_delta_pred": 0.6666666666666666,
+          "coverage_pred": 1.0,
+          "coverage_gold": 1.0,
+          "coverage_base": 1.0,
+          "patch_successfully_applied": true,
+          "pred_fail_to_pass": ["test_evalium_frozen_regression"],
+          "log_verification": "pred_pre test_output.txt: test_evalium_frozen_regression F [FAIL]; pred_post test_output.txt: test_evalium_frozen_regression ok [OK]"
+        },
+        "sympy__sympy-24661": {
+          "resolved": true,
+          "added_f2p": 1,
+          "coverage_delta_pred": 0.55,
+          "coverage_pred": 0.95,
+          "coverage_gold": 0.95,
+          "coverage_base": 0.4,
+          "patch_successfully_applied": true,
+          "pred_fail_to_pass": ["test_evalium_frozen_regression"],
+          "log_verification": "pred_pre test_output.txt: test_evalium_frozen_regression F [FAIL]; pred_post test_output.txt: test_evalium_frozen_regression ok [OK]"
+        }
+      }
+    }
+  },
+  "summary": {
+    "resolved": "6/6 (2/2 per arm)",
+    "added_f2p": "1 per case, all arms",
+    "mean_coverage_pred": 0.975,
+    "mean_coverage_delta_pred": 0.6083333333333334,
+    "errors": 0,
+    "note": "Identical SWT fields across arms are expected: the frozen tests are behaviorally identical on these two PRs (guided selects the baseline candidate on #15345; guided and judge select the shared draft on #24661; judge differs only in test-method name on #15345). SWT resolved/coverage do not measure partial-fix discrimination; see the panel results in paired.json."
+  }
+}
