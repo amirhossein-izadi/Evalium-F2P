@@ -8,6 +8,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from .behavior_overlap import write_behavior_overlap
 from .observability import recording, span
 from .generation.prompts import PromptProfile, prompt_manifest
 from .case import sha
@@ -126,6 +127,8 @@ def execute_models(plan, panels, output, cache, secrets_file):
     report["paired_model_comparisons"] = compare_models(report["models"])
     if not candidates:
         report["stage"] = "no_candidates"
+        if panels and plan.compare_originals:
+            report["behavior_overlap"] = write_behavior_overlap(plan, panels, output, [])
         write_json(report_path, report)
         return report
     frozen = output / "frozen"
@@ -176,6 +179,8 @@ def evaluate_frozen(plan, panels, output, cache, report, complete):
         status = json.loads((dest / "discrimination.json").read_text())["status"]
         report["panels"][instance] = status
         complete = complete and status == "complete"
+    if panels and plan.compare_originals:
+        report["behavior_overlap"] = write_behavior_overlap(plan, panels, output, entries)
     from .leakage import audit_experiment
 
     leakage = audit_experiment(output)

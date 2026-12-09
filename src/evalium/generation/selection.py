@@ -22,20 +22,51 @@ def _scope_points(heads, metric):
     return points("eligible"), points("hit")
 
 
+def coverage_targets(draft, preflight_head=None):
+    """Prefer gaps shared with the selected pre-PR control, within a common coverage scope."""
+    heads = [ob for ob in draft["observations"] if ob["revision"] == "head"]
+    result = {}
+    for kind, limit in (("lines", 3), ("branches", 2)):
+        metric = "changed_" + kind
+        if any("test_body_" + metric in ob or "test_body_coverage_measured" in ob for ob in heads):
+            metric = "test_body_" + metric
+        points = _scope_points(heads, metric) if draft["behavioral_candidate"] else None
+        row = {"scope": metric, "basis": "draft_unavailable", "targets": [], "also_missed_by_control": None}
+        result[kind] = row
+        if points is None:
+            continue
+        eligible, hit = points
+        gaps = sorted(eligible - hit)
+        row["basis"] = "draft_only"
+        panel = None
+        if preflight_head and preflight_head.get("revision") == "head":
+            panel = _scope_points([preflight_head], metric)
+        common = None
+        if panel is not None and panel[0] == eligible:
+            row["basis"] = "draft_and_preexisting_control"
+            common = eligible - hit - panel[1]
+            # Stable ordering within each priority group makes paired targets reproducible.
+            gaps.sort(key=lambda point: point not in common)
+
+        def target(point):
+            path, value = point
+            if kind == "branches":
+                return {"file": path, "from": value[0], "to": value[1]}
+            return {"file": path, "line": value}
+
+        row["targets"] = [target(point) for point in gaps[:limit]]
+        if common is not None:
+            row["also_missed_by_control"] = [target(point) for point in gaps[:limit] if point in common]
+    return result
+
+
 def branch_feedback(attempt):
-    coverage = head_coverage(attempt, branches=True)
-    if not attempt["behavioral_candidate"] or coverage is None:
-        return []
-    eligible, hit = coverage
-    return [{"file": p, "from": a, "to": b} for p, (a, b) in sorted(eligible - hit)[:2]]
+    return coverage_targets(attempt)["branches"]["targets"]
 
 
 def coverage_feedback(attempt):
-    coverage = head_coverage(attempt)
-    if not attempt["behavioral_candidate"] or coverage is None:
-        return None
-    eligible, hit = coverage
-    return [{"file": path, "line": line} for path, line in sorted(eligible - hit)[:3]]
+    row = coverage_targets(attempt)["lines"]
+    return None if row["basis"] == "draft_unavailable" else row["targets"]
 
 
 def select_candidate(attempts, *, prefer_revision_on_tie=False):
@@ -65,11 +96,10 @@ def select_candidate(attempts, *, prefer_revision_on_tie=False):
 def target_recovery(draft, final, protocol):
     """Score common draft holes on independent replays, including the blind baseline."""
     result = {}
-    for kind, field, candidates in (
-        ("lines", "uncovered_changed_lines_shown", coverage_feedback(draft)),
-        ("branches", "uncovered_changed_branches_shown", branch_feedback(draft)),
-    ):
-        targets = candidates or []
+    registered = protocol.get("common_coverage_targets") or coverage_targets(draft)
+    for kind in ("lines", "branches"):
+        field = "uncovered_changed_" + kind + "_shown"
+        targets = registered[kind]["targets"]
         before = [r for r in draft["observations"] if r["revision"] == "head"]
         after = [r for r in final["observations"] if r["revision"] == "head"]
         metric = "changed_" + kind

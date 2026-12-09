@@ -11,7 +11,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 INCLUDE = ("pyproject.toml", "uv.lock", "README.md", "src/evalium", "tests", "examples",
-           "docker", "experiments", "docs/reproduce.md", "results", ".env.example", "tools/build_release.py", "tools/replay_requests.py")
+           "docker", "experiments", "docs/reproduce.md", "docs/verified-study.md", "results", ".env.example", "tools/build_release.py", "tools/replay_requests.py")
 
 
 def build(target):
@@ -35,6 +35,12 @@ def build(target):
                     if compressed_result:
                         with gzip.open(path, "rt", encoding="utf-8") as result:
                             json.load(result)
+                    elif (path.parent == ROOT / "experiments/reviewer-calibration/results/spec-audit"
+                          and path.name in {"baseline.jsonl", "guided.jsonl", "judge.jsonl"}):
+                        with path.open() as predictions:
+                            for line in predictions:
+                                if set(json.loads(line)) != {"instance_id", "model_name_or_path", "model_patch"}:
+                                    raise ValueError(f"Unexpected prediction fields: {path.name}")
                     elif path != ROOT / ".env.example" and path.suffix not in {".toml", ".lock", ".md", ".py", ".json", ".patch", ".Dockerfile"}:
                         raise ValueError(f"Unrecognized release file: {path.name}")
                     entry = archive.gettarinfo(str(path), arcname=str(Path("evalium") / path.relative_to(ROOT)))

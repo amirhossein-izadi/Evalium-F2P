@@ -53,6 +53,12 @@ def main():
     batch_parser.add_argument("--secrets-file", type=Path)
     batch_parser.add_argument("--max-runs", type=int, help="Enable model calls with an explicit session cap")
     batch_parser.add_argument("--budget-usd", type=float, help="Approved estimated budget for the paired cohort")
+    sample = sub.add_parser("sample", help="Preregister a fresh repo-stratified cohort from pinned Verified metadata")
+    sample.add_argument("--quota", required=True, action="append", metavar="REPO=COUNT")
+    sample.add_argument("--seed", required=True)
+    sample.add_argument("--prior", required=True, action="extend", nargs="+", type=Path,
+                        help="Previous TOML plans or JSON manifests with assigned instance IDs")
+    sample.add_argument("--exclude-id", action="append", default=[], help="Also exclude a known Verified instance")
     summary = sub.add_parser("summarize", help="Summarize a completed or interrupted Verified cohort")
     summary.add_argument("cohort", type=Path)
     review = sub.add_parser("review-score", help="Score issue-grounded ratings of the frozen, label-masked packet")
@@ -113,6 +119,17 @@ def main():
 
     if getattr(args, "evidence_router", None) and not args.base_examples:
         parser.error("--evidence-router requires base-example search")
+
+    if args.command == "sample":
+        from .sampling import sample_verified
+        if not args.output:
+            parser.error("sample requires --output for the preregistration JSON file")
+        try:
+            selection = sample_verified(args.cache, args.output, args.quota, args.seed, args.prior, args.exclude_id)
+        except (ValueError, OSError) as exc:
+            parser.error(str(exc))
+        print(json.dumps({"output": str(args.output), "instances": selection["instances"]}))
+        return 0
 
     if args.command == "doctor":
         from .observability.readiness import readiness

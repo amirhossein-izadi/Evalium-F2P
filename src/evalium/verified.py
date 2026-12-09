@@ -29,7 +29,7 @@ DATASET_URL = (
     "https://huggingface.co/datasets/princeton-nlp/SWE-bench_Verified/resolve/"
     + DATASET_REVISION + "/data/test-00000-of-00001.parquet"
 )
-PROTOCOL_REVISION = 7
+PROTOCOL_REVISION = 8
 PUBLIC_COLUMNS = ["instance_id", "repo", "version", "base_commit", "problem_statement", "patch"]
 
 
@@ -179,7 +179,8 @@ def evaluate_instance(args, row, case_dir, provider, control):
                     key: record[key] for key in (
                         "instance", "dataset_revision", "base_commit", "patch_sha256", "image", "image_id", "image_source"
                     )
-                }, contrast=args.contrast, contrast_mode=args.contrast_mode, judge=getattr(args, "judge", False),
+                }, preflight_head=next(ob for ob in record["preflight"] if ob["revision"] == "head"),
+                   contrast=args.contrast, contrast_mode=args.contrast_mode, judge=getattr(args, "judge", False),
                    refinement_protocol=getattr(args, "refinement_protocol", "legacy"), base_examples=args.base_examples,
                    prompt_profile=args.prompt_profile, evidence_router=getattr(args, "evidence_router", None))
                 record["solved_by_arm"] = {

@@ -25,3 +25,30 @@ class RecoveryTests(unittest.TestCase):
         self.assertEqual(blind["branches"]["reached"], [{"file": "calc.py", "from": 2, "to": 9}])
         final["observations"] = []
         self.assertIsNone(target_recovery(draft, final, {})["lines"]["reached"])
+
+    def test_preflight_prioritizes_shared_gaps_for_every_arm(self):
+        from evalium.generation.selection import coverage_targets
+
+        draft = self.attempt([[]], [])
+        panel = self.attempt([[1, 2]], [[2, 3]])["observations"][0]
+        targets = coverage_targets(draft, panel)
+        self.assertEqual([item["line"] for item in targets["lines"]["targets"]], [3, 1, 2])
+        self.assertEqual(targets["branches"]["targets"][0], {"file": "calc.py", "from": 2, "to": 9})
+        self.assertEqual(targets["lines"]["also_missed_by_control"], [{"file": "calc.py", "line": 3}])
+        final = self.attempt([[3]], [])
+        record = target_recovery(draft, final, {"common_coverage_targets": targets})
+        self.assertEqual(record["lines"]["shown"], [])
+        self.assertEqual(record["lines"]["targets"], targets["lines"]["targets"])
+        self.assertEqual(record["lines"]["reached"], targets["lines"]["also_missed_by_control"])
+
+    def test_control_with_incompatible_or_missing_body_coverage_cannot_rank_targets(self):
+        from evalium.generation.selection import coverage_targets
+
+        draft = self.attempt([[]], [])
+        control = self.attempt([[1]], [])["observations"][0]
+        for override in ({"revision": "base"}, {"status": "timeout"}, {"test_body_coverage_measured": False},
+                         {"test_body_changed_lines": {"other.py": {"eligible": [1, 2, 3], "hit": []}}}):
+            row = coverage_targets(draft, {**control, **override})["lines"]
+            self.assertEqual(row["basis"], "draft_only")
+            self.assertIsNone(row["also_missed_by_control"])
+            self.assertEqual([item["line"] for item in row["targets"]], [1, 2, 3])

@@ -54,6 +54,7 @@ class HistoricalReview(unittest.TestCase):
         from evalium.provider import Provider
 
         reviewer_inputs = []
+        writer_inputs = []
         source = "from arrays import snapshots\nsnapshots()"
         def answer(**request):
             tool = "submit_test"
@@ -61,6 +62,8 @@ class HistoricalReview(unittest.TestCase):
             if request["tools"][0]["function"]["name"] == "record_contract":
                 tool, args = "record_contract", {"gap": None}
                 reviewer_inputs.append(str(request["messages"]))
+            else:
+                writer_inputs.append(str(request["messages"]))
             message = {"role": "assistant", "content": None, "tool_calls": [
                 {"id": "call", "type": "function", "function": {"name": tool, "arguments": json.dumps(args)}}]}
             return ModelResponse(id="response", choices=[{"message": message, "finish_reason": "tool_calls"}],
@@ -69,7 +72,7 @@ class HistoricalReview(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "test_arrays.py").write_text("from arrays import snapshots\nsnapshots()\n")
-            task = SimpleNamespace(instance_id="new", issue="An iterator reuses mutable values", context=[])
+            task = SimpleNamespace(instance_id="new", issue="The snapshots() iterator reuses mutable values", context=[])
             sandbox = SimpleNamespace(case=SimpleNamespace(instance=task, head=root, base=root,
                                                            patch="+    yield value.copy()"),
                                       changed={"arrays.py": [1]},
@@ -83,12 +86,43 @@ class HistoricalReview(unittest.TestCase):
             self.assertEqual(len(reviewer_inputs), 2)
             self.assertNotIn("historical_hypotheses_to_check_against_issue", reviewer_inputs[0])
             self.assertIn("retained value", reviewer_inputs[1])
+            from hashlib import sha256
+            artifact = (root / "draft" / "base-usage.json").read_bytes()
+            self.assertEqual(json.loads(artifact)["example"]["path"], "test_arrays.py")
+            self.assertIn("Pre-PR test usage for the shared draft", writer_inputs[0])
+            self.assertIn("test_arrays.py", writer_inputs[0])
+            self.assertEqual(json.loads((root / "draft" / "usage.json").read_bytes())["dispatch_count"], 1)
             drafts = set()
             for arm in arms:
                 protocol = json.loads((root / arm / "protocol.json").read_bytes())
                 drafts.add(protocol["draft_sha256"])
+                self.assertEqual(protocol["draft_base_usage_sha256"], sha256(artifact).hexdigest())
+                self.assertIn("draft_usage.md", protocol["prompts"]["asset_sha256"])
                 self.assertEqual("test_arrays.py" in protocol["revision_prompt"], arm in {"repair","review","judge"})
                 usage = json.loads((root / arm / "usage.json").read_bytes())
                 self.assertEqual(usage["dispatch_limit"], 6)
                 self.assertEqual(usage["dispatch_count"], 2 if arm in {"review","judge"} else 1)
             self.assertEqual(len(drafts), 1)
+
+
+class DraftContextAudit(unittest.TestCase):
+    def test_every_fork_is_bound_to_the_scanned_draft_context(self):
+        import json
+        from hashlib import sha256
+        from evalium.leakage import _draft_context_errors, _scan_files
+
+        with tempfile.TemporaryDirectory() as tmp:
+            case = Path(tmp) / "pr"
+            (case / "draft").mkdir(parents=True)
+            (case / "guided").mkdir()
+            source = case / "draft" / "base-usage.json"
+            branches = ["guided"]
+            self.assertTrue(_draft_context_errors(case, branches))
+            raw = b'{"revision":"base","status":"no_cited_call","queries":[]}'
+            source.write_bytes(raw)
+            (case / "guided" / "protocol.json").write_text(json.dumps({
+                "draft_base_usage_sha256": sha256(raw).hexdigest()}))
+            self.assertIn(source, _scan_files(case))
+            self.assertEqual(_draft_context_errors(case, branches), [])
+            source.write_bytes(raw + b" ")
+            self.assertTrue(_draft_context_errors(case, branches))

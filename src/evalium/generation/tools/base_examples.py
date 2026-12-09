@@ -1,7 +1,9 @@
 """Read-only evidence retrieval from the exported base commit."""
+import ast
 from functools import cached_property
 import json
 import os
+import tokenize
 from pathlib import Path
 from typing import Annotated, Literal
 
@@ -63,6 +65,89 @@ class BaseExamples(ToolExecutor):
             files["tests"].sort(key=rank)
         return files
 
+    def is_call_example(self, match, symbol):
+        """Reject comments, definitions and substring hits from the literal search."""
+        relative = Path(match["path"])
+        if relative.as_posix() not in self.files["tests"]:
+            return False
+        parsed = self._setup_module(relative)
+        if parsed is None:
+            return False
+        for node in ast.walk(parsed[0]):
+            if not isinstance(node, ast.Call) or node.func.end_lineno != match["line"]:
+                continue
+            func = node.func
+            if ((isinstance(func, ast.Name) and func.id == symbol)
+                    or (isinstance(func, ast.Attribute) and func.attr == symbol)):
+                return True
+        return False
+
+    def setup_evidence(self, match):
+        """Cite setup for one matched line without importing repository code."""
+        relative = Path(match["path"])
+        if relative.as_posix() not in self.files["tests"]:
+            return []
+        parsed = self._setup_module(relative)
+        if parsed is None:
+            return []
+        module, lines = parsed
+        number = match["line"]
+        # Use the smallest statement at the hit, so a function header cannot
+        # pull in the imports and fixtures of an unrelated test further down.
+        statements = [n for n in ast.walk(module) if isinstance(n, ast.stmt)
+                      and n.lineno <= number <= n.end_lineno
+                      and not isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))]
+        if not statements:
+            return []
+        statement = min(statements, key=lambda n: n.end_lineno - n.lineno)
+        names = {n.id for n in ast.walk(statement) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load)}
+        enclosing = [n for n in ast.walk(module) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
+                     and n.lineno <= number <= n.end_lineno]
+        fixtures = set()
+        if enclosing:
+            test = min(enclosing, key=lambda n: n.end_lineno - n.lineno)
+            if test.name.startswith("test"):
+                fixtures = {a.arg for a in (*test.args.args, *test.args.kwonlyargs)} & names
+
+        evidence = []
+        if fixtures:
+            # Nearest definitions win. Never follow imports, plugins, symlinks
+            # or conftests outside the base tree to discover more fixtures.
+            parents = list(relative.parents)[:4]
+            for source in [relative, *(parent / "conftest.py" for parent in parents)]:
+                scope = parsed if source == relative else self._setup_module(source)
+                if scope is None:
+                    continue
+                for name, definition, decorator in _fixture_defs(scope[0]):
+                    if name in fixtures:
+                        evidence.append(_citation("fixture", source, scope[1], decorator.lineno, definition.end_lineno))
+                        fixtures.remove(name)
+                        if len(evidence) == 3:
+                            return evidence
+                if not fixtures:
+                    break
+        for node in module.body:
+            if isinstance(node, (ast.Import, ast.ImportFrom)) and any(
+                (item.asname or item.name.split(".")[0]) in names for item in node.names
+            ):
+                evidence.append(_citation("import", relative, lines, node.lineno, node.end_lineno))
+                if len(evidence) == 3:
+                    break
+        return evidence
+
+    def _setup_module(self, relative):
+        path = self.base / relative
+        try:
+            if not path.is_relative_to(self.base) or path.resolve(strict=True) != path:
+                return None
+            if not path.is_file() or path.stat().st_size > 192 * 1024:
+                return None
+            with tokenize.open(path) as stream:
+                source = stream.read()
+            return ast.parse(source), source.splitlines()
+        except (OSError, RuntimeError, SyntaxError, UnicodeError, ValueError):
+            return None
+
     @span("tool.find_base_examples")
     def __call__(self, action: FindBaseExamples, conversation=None):
         paths = self.files[action.corpus]
@@ -113,6 +198,34 @@ class BaseExamples(ToolExecutor):
                 break
         return Feedback(payload=json.dumps({"revision": "base", "corpus": action.corpus, "status": status,
                                             "skipped_files": skipped, "matches": matches}, ensure_ascii=False))
+
+
+def _fixture_defs(module):
+    imports = {alias.asname or alias.name: alias.name for node in module.body if isinstance(node, ast.Import)
+               for alias in node.names}
+    direct = {alias.asname or alias.name for node in module.body if isinstance(node, ast.ImportFrom)
+              and node.module == "pytest" for alias in node.names if alias.name == "fixture"}
+    for node in module.body:
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        for decorator in node.decorator_list:
+            func = decorator.func if isinstance(decorator, ast.Call) else decorator
+            if not ((isinstance(func, ast.Name) and func.id in direct) or
+                    (isinstance(func, ast.Attribute) and func.attr == "fixture" and
+                     isinstance(func.value, ast.Name) and imports.get(func.value.id) == "pytest")):
+                continue
+            name = node.name
+            if isinstance(decorator, ast.Call):
+                alias = next((kw.value for kw in decorator.keywords if kw.arg == "name"), None)
+                if alias is not None:
+                    name = alias.value if isinstance(alias, ast.Constant) and isinstance(alias.value, str) else None
+            yield name, node, decorator
+
+
+def _citation(kind, path, lines, first, last):
+    end = min(first + 2, last)
+    return {"kind": kind, "path": path.as_posix(), "start_line": first, "end_line": end,
+            "lines": [line[:160] for line in lines[first - 1:end]]}
 
 
 class FindBaseExamplesTool(ToolDefinition[FindBaseExamples, Feedback]):

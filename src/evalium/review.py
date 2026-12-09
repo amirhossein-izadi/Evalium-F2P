@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 from statistics import mean
 
+from .assertion_profile import assertion_profile
 from .developer_selectors import django_source_selector
 from .results import write_json
 from .review_calibration import calibrate, export_promptfoo_tests
@@ -123,6 +124,11 @@ def prepare_packet(frozen, public, comparisons, target):
         "problems": problems, "items": dict(sorted(items.items()))}
     packet_id = fingerprint(packet)
     write_json(target / "packet.json", packet)
+    write_json(target / "assertion-profiles.json", {
+        "packet_id": packet_id, "scope": "Syntactic assertion sites in each eligible review excerpt",
+        "items": {code: assertion_profile(item["source"]) for code, item in packet["items"].items()},
+        "unavailable_developer_excerpts": len(unavailable),
+    })
     write_json(target / "ratings-template.json", {"packet_id": packet_id, "reviewer": "",
         "ratings": {code: {"relation": None, "expectation_basis": None, "failure_cause": None,
                            "behaviors": [], "rationale": ""} for code in sorted(items)}})

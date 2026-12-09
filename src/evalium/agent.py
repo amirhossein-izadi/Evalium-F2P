@@ -4,14 +4,16 @@ import json
 from contextlib import closing
 from pathlib import Path
 
+from .case import sha
 from .contrast import changed_predicates, disagreement_examples
 from .generation.behavior_judge import feedback as judge_feedback, judge_guidance, review_draft
 from .generation.model import BudgetedLLM, save_model_usage, save_usage
-from .generation.prompts import PromptProfile, prompt_manifest, refinement, render
+from .generation.prompts import PromptProfile, draft_usage_guidance, prompt_manifest, refinement, render
 from .generation.runtime import create_conversation, create_model, run_turn, source_context
 from .generation.selection import (
     branch_feedback,
     coverage_feedback,
+    coverage_targets,
     head_coverage,
     select_candidate,
 )
@@ -42,9 +44,10 @@ __all__ = [
 ]
 
 
-def propose_draft(conversation, sandbox, reviewer, *, direct=False):
+def propose_draft(conversation, sandbox, reviewer, *, direct=False, usage_context=None):
     conversation.send_message(
         render("draft", issue=sandbox.case.instance.issue, patch=sandbox.case.patch)
+        + ("\n" + draft_usage_guidance(usage_context) if usage_context is not None else "")
         + ("\n" + judge_guidance()["draft_submission"] if direct else "")
     )
     if not run_turn(conversation):
@@ -104,6 +107,7 @@ def generate_pair(
     no_provider_reasoning: bool = False,
     judge_provider: Provider | None = None,
     calibration_draft: SubmitTest | None = None,
+    preflight_head: dict | None = None,
     refinement_protocol: str = "legacy",
 ):
     """Fork a single observed draft into the requested refinement conditions."""
@@ -135,12 +139,22 @@ def generate_pair(
     ) as source:
         source.agent.llm._no_provider_reasoning = no_provider_reasoning
         source.agent.llm._call_limit = draft_dispatch_limit
+        draft_usage_digest = None
         try:
             with span("agent.draft", arm="draft"):
                 source.agent.llm._submit_only = direct_draft
                 try:
                     if calibration_draft is None:
-                        propose_draft(source, sandbox, initial, direct=direct_draft)
+                        draft_options = {}
+                        if refinement_protocol == "historical" and base_examples:
+                            from .generation.writer_context import draft_context
+                            usage = draft_context(sandbox.case.base, sandbox.case.instance.issue,
+                                                  sandbox.case.patch, sandbox.changed)
+                            payload = (json.dumps(usage, indent=2, ensure_ascii=False) + "\n").encode()
+                            (draft_dir / "base-usage.json").write_bytes(payload)
+                            draft_usage_digest = sha(payload)
+                            draft_options["usage_context"] = usage
+                        propose_draft(source, sandbox, initial, direct=direct_draft, **draft_options)
                     else:
                         source.send_message(render("draft", issue=sandbox.case.instance.issue, patch=sandbox.case.patch)
                                             + "\nFixed calibration draft:\n" + calibration_draft.source)
@@ -153,6 +167,7 @@ def generate_pair(
         if not initial.attempts:
             return histories
         draft = initial.attempts[0]
+        targets = coverage_targets(draft, preflight_head)
         files = (draft_dir / draft["artifact"]).read_bytes()
         repair = None
         challenges = []
@@ -170,8 +185,9 @@ def generate_pair(
             (branch_dir / draft["artifact"]).write_bytes(files)
             reviewer.attempts.append(draft)
             reviewer.save_screening()
-            holes = coverage_feedback(draft) if arm in {"guided", "contrast", "judge", "repair", "review"} else None
-            missing_arcs = branch_feedback(draft) if arm in {"guided", "contrast", "judge", "repair", "review"} else []
+            guided = arm in {"guided", "contrast", "judge", "repair", "review"}
+            holes = targets["lines"]["targets"] if guided else []
+            missing_arcs = targets["branches"]["targets"] if guided else []
             predicates = (
                 changed_predicates(sandbox.case.head, sandbox.changed) if arm == "contrast" else []
             )
@@ -218,10 +234,12 @@ def generate_pair(
                             {
                                 "draft_sha256": draft["sha256"],
                                 "draft_conversation": source.id.hex,
+                                "draft_base_usage_sha256": draft_usage_digest,
                                 "revision_conversation": branch.id.hex,
                                 "base_examples": base_examples,
                                 "evidence_router": evidence_router,
                                 "prompts": manifest,
+                                "common_coverage_targets": targets,
                                 "uncovered_changed_lines_shown": holes or [],
                                 "uncovered_changed_branches_shown": missing_arcs,
                                 "arm": arm,

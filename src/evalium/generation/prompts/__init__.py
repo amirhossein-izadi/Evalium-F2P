@@ -30,10 +30,16 @@ def testing_guidance() -> str:
     return _assets("testing.md").decode().strip()
 
 
+def draft_usage_guidance(evidence: dict) -> str:
+    return _assets("draft_usage.md").decode().strip() + "\n" + json.dumps(evidence, ensure_ascii=False)
+
+
 def prompt_manifest(profile: PromptProfile, refinement_protocol="legacy", judge=False) -> dict:
     if profile not in {"core", "testing"}:
         raise ValueError(f"Unknown prompt profile: {profile}")
     names = ["messages.toml", "testing.md"] if profile == "testing" else ["messages.toml"]
+    if refinement_protocol == "historical":
+        names.append("draft_usage.md")
     if refinement_protocol != "legacy":
         names.append("judge_protocol.toml")
         if judge:

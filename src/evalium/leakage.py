@@ -45,7 +45,8 @@ def _tokens(experiment_dir, study_panels=()):
 
 def _scan_files(experiment_dir):
     patterns = ("trajectory/**/event-*.json", "trajectory/**/base_state.json",
-                "screening.json", "candidate-*.py", "selected.py", "protocol.json", "behavior-review.json")
+                "screening.json", "candidate-*.py", "selected.py", "protocol.json", "behavior-review.json",
+                "base-usage.json")
     files = []
     seen = set()
     for pattern in patterns:
@@ -116,8 +117,27 @@ def _inventory(root):
             if result["instance"] != instance or not cohort["arms"] or set(statuses) != set(cohort["arms"]):
                 problems.append(f"{instance}: incomplete arm ledger")
             stages = ["draft", *(arm for arm in cohort["arms"] if statuses.get(arm) != "no_shared_draft")]
+            if (manifest.get("protocol_revision", 0) >= 8
+                    and manifest.get("refinement_protocol") == "historical" and manifest.get("base_examples", True)):
+                problems.extend(_draft_context_errors(case, stages[1:]))
             problems.extend(_stage_errors(root, case, stages, all(v == "no_shared_draft" for v in statuses.values())))
     return problems
+
+
+def _draft_context_errors(case, arms):
+    from .case import sha
+
+    path = case / "draft" / "base-usage.json"
+    try:
+        raw = path.read_bytes()
+        evidence = json.loads(raw)
+        if evidence.get("revision") != "base" or evidence.get("status") not in {"found", "no_public_api", "no_cited_call"}:
+            return [f"{case.name}: invalid base-test context"]
+        digest = sha(raw)
+        return [f"{case.name}/{arm}: base-test context digest mismatch" for arm in arms
+                if _json(case / arm / "protocol.json").get("draft_base_usage_sha256") != digest]
+    except (OSError, ValueError, AttributeError):
+        return [f"{case.name}: missing or unreadable base-test context evidence"]
 
 
 def _stage_errors(root, case, stages, no_draft):

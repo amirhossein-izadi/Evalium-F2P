@@ -25,7 +25,8 @@ def generation_arms(*, contrast=False, judge=False, refinement_protocol="legacy"
 
 
 def run_paired(sandbox, provider, output, provenance, *, contrast=False, contrast_mode="condition", judge=False,
-               base_examples=True, prompt_profile="testing", evidence_router=None, refinement_protocol="legacy"):
+               base_examples=True, prompt_profile="testing", evidence_router=None, refinement_protocol="legacy",
+               preflight_head=None):
     from .agent import generate_pair, select_candidate
     from .evaluation import final_score
     from .generation.selection import target_recovery
@@ -35,7 +36,7 @@ def run_paired(sandbox, provider, output, provenance, *, contrast=False, contras
     study = {"dispatch_limit": 6, "draft_dispatch_limit": 6, "direct_draft": True} if matched else {}
     if refinement_protocol != "legacy":
         study["refinement_protocol"] = refinement_protocol
-    histories = generate_pair(sandbox, provider, output, arms, contrast_mode,
+    histories = generate_pair(sandbox, provider, output, arms, contrast_mode, preflight_head=preflight_head,
                               base_examples=base_examples, prompt_profile=prompt_profile, evidence_router=evidence_router, **study)
     rows = []
     for arm in arms:

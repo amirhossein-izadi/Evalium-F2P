@@ -54,7 +54,9 @@ class ExperimentTests(unittest.TestCase):
             events.append(("environment", pinned))
             yield "synthetic:latest", Adapter(), [{"target": "old_test"}]
 
-        def agent(sandbox, provider, output, arms, contrast_mode, *, base_examples, prompt_profile, evidence_router):
+        def agent(sandbox, provider, output, arms, contrast_mode, *, base_examples, prompt_profile, evidence_router,
+                  preflight_head):
+            self.assertEqual(preflight_head, sandbox.observe("head", b"", "panel"))
             self.assertTrue(base_examples)
             self.assertEqual(prompt_profile, "core")
             self.assertEqual(evidence_router, "decision-fixture")

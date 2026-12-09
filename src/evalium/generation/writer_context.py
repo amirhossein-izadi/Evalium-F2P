@@ -1,10 +1,47 @@
 """Bounded repair evidence from the submitted draft and pre-PR tests."""
 import ast
+import builtins
+import keyword
 import json
 import re
 
 from ..evaluation import screening_verdict
 from .tools.base_examples import BaseExamples, FindBaseExamples
+
+
+def draft_context(base, issue, patch, changed_paths):
+    """Select one cited base-test call before the shared draft's first dispatch."""
+    search = BaseExamples(base, changed_paths)
+    # Prefer an API identified independently by the issue and changed source.
+    issue_calls = re.findall(r"(?<!\w)([A-Za-z]\w{1,79})[ \t]*\(", issue)
+    declarations = []
+    for line in patch.splitlines():
+        if line.startswith("@@"):
+            fragment = line.rsplit("@@", 1)[-1]
+        elif line.startswith(("+", " ")):
+            fragment = line[1:]
+        else:
+            continue
+        declaration = re.match(r"\s*(?:async\s+def|def|class)\s+([A-Za-z]\w{1,79})\b", fragment)
+        if declaration:
+            declarations.append(declaration[1])
+    shared = [name for name in declarations if re.search(rf"\b{re.escape(name)}\b", issue)]
+    symbols = dict.fromkeys([*shared, *issue_calls, *declarations])
+    generic = {"get", "set", "run", "main", "call", "test", "setup", "update", "copy", "append"}
+    queries = [name for name in symbols if name not in generic and not hasattr(builtins, name)
+               and not keyword.iskeyword(name) and not name.startswith("test_")][:2]
+    evidence = {"revision": "base", "status": "no_public_api" if not queries else "no_cited_call",
+                "queries": []}
+    for name in queries:
+        query = FindBaseExamples(query=name + "(", corpus="tests", context_lines=1)
+        result = json.loads(search(query).payload)
+        evidence["queries"].append({"symbol": name, "status": result["status"]})
+        for match in result["matches"]:
+            if not search.is_call_example(match, name):
+                continue
+            match["base_setup"] = search.setup_evidence(match)[:1]
+            return {**evidence, "status": "found", "example": match}
+    return evidence
 
 
 def repair_context(base, source, draft, *, retrieve=True, changed_paths=()):
@@ -46,6 +83,12 @@ def repair_context(base, source, draft, *, retrieve=True, changed_paths=()):
         seen = {(match["path"], match["line"]) for match in info["examples"]}
         match = next((m for m in result["matches"] if (m["path"], m["line"]) not in seen), None)
         if match:
+            setup = search.setup_evidence(match)
+            if setup:
+                match["base_setup"] = setup
+                info["setup_guidance"] = ("Use cited imports or fixture setup as pre-PR usage evidence. "
+                                          "A standalone unittest must construct its own inputs; "
+                                          "keep the expected behavior grounded in the issue.")
             info["examples"].append(match)
         if len(info["examples"]) == 2:
             break
