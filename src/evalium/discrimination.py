@@ -1,4 +1,5 @@
 """Evaluate frozen regression tests against an independent, calibrated panel."""
+from collections import Counter
 from dataclasses import replace
 import json
 from pathlib import Path
@@ -136,7 +137,19 @@ def measure(sandbox, panel_path, frozen, entries, developer=None):
             for source, row in candidates:
                 obs = [replay.observe("head", source) for _ in range(3)]
                 reference_test = row["reference"]["observations"][0].get("test")
-                row["variants"][variant["id"]] = {"outcome": outcome(obs, reference_test), "observations": obs}
+                kinds = Counter(
+                    (o.get("status"), o.get("exception"), bool(o.get("in_test_body"))) for o in obs
+                )
+                row["variants"][variant["id"]] = {
+                    "outcome": outcome(obs, reference_test),
+                    "observations": obs,
+                    # A product exception before the assertion is evidence the variant
+                    # changed behavior, but it is not credited as an assertion rejection.
+                    "failure_summary": [
+                        {"status": status, "exception": exception, "in_test_body": in_body, "count": count}
+                        for (status, exception, in_body), count in sorted(kinds.items(), key=lambda item: str(item[0]))
+                    ],
+                }
             if selectors:
                 result["developer"] = developer_profile(replay, developer["test_patch"].encode(), selectors, native, work)
     calibrated = all(v["status"] == "calibrated" for v in report["variants"])

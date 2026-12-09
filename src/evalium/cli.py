@@ -58,6 +58,13 @@ def main():
     review.add_argument("ratings", nargs="*", type=Path, help="Omit to inspect pending reviews")
     review.add_argument("--promptfoo-tests", type=Path,
                         help="Export consensus-labelled generated examples as local Promptfoo test cases")
+    judge = sub.add_parser("judge", help="Judge a frozen review packet with an isolated LLM")
+    judge.add_argument("experiment_dir", type=Path)
+    judge.add_argument("--model", default="opencode-go/deepseek-v4.1-flash")
+    judge.add_argument("--secrets-file", type=Path)
+    judge.add_argument("--reviewer", default="deepseek-judge")
+    leak = sub.add_parser("leakage-audit", help="Grep generator-visible artifacts for evaluator-only material")
+    leak.add_argument("experiment_dir", type=Path)
     experiment = sub.add_parser("experiment", help="Validate a study manifest or execute its full pipeline")
     experiment.add_argument("manifest", type=Path)
     experiment.add_argument("--execute", action="store_true")
@@ -133,6 +140,22 @@ def main():
         else:
             print(json.dumps(report, indent=2))
         return 0
+    if args.command == "judge":
+        from .provider import Provider as JudgeProvider
+        from .semantic_judge import judge_experiment
+
+        provider = JudgeProvider.load(args.model, args.secrets_file)
+        print(json.dumps(judge_experiment(args.experiment_dir, provider, args.reviewer), indent=2))
+        return 0
+    if args.command == "leakage-audit":
+        from .leakage import audit_experiment
+        from .results import write_json
+
+        report = audit_experiment(args.experiment_dir)
+        write_json(args.experiment_dir / "leakage-audit.json", report)
+        print(json.dumps({"status": report["status"], "hits": len(report["hits"]),
+                          "scanned_files": report["scanned_files"]}, indent=2))
+        return 0 if report["status"] == "clean" else 1
     if args.command == "evaluate":
         from .verified import evaluate_submission
         if not args.output:

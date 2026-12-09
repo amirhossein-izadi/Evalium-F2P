@@ -72,6 +72,7 @@ def paired_case(spec, public, plan, provider, root, cache, judge_provider=None):
             arms=arms,
             judge_provider=judge_provider,
             dispatch_limit=plan["dispatch_limit"],
+            draft_dispatch_limit=plan["dispatch_limit"],
             direct_draft=plan["direct_draft"],
             no_provider_reasoning=plan["disable_provider_reasoning"],
         )

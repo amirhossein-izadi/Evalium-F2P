@@ -18,7 +18,7 @@ from .generation.selection import (
 from .generation.tools.source import ReadSource, SourceReader
 from .generation.tools.submission import CandidateReviewer, SubmitTest
 from .observability import span
-from .provider import ITERATIONS_PER_TURN, Provider
+from .provider import ITERATIONS_PER_TURN, TURNS, Provider
 from .sandbox import Sandbox
 
 # Retain the published imports while the implementations live in generation/.
@@ -99,6 +99,7 @@ def generate_pair(
     evidence_router=None,
     prompt_profile: PromptProfile = "testing",
     dispatch_limit: int = ITERATIONS_PER_TURN,
+    draft_dispatch_limit: int | None = None,
     direct_draft: bool = False,
     no_provider_reasoning: bool = False,
     judge_provider: Provider | None = None,
@@ -106,6 +107,12 @@ def generate_pair(
     """Fork a single observed draft into the requested refinement conditions."""
     if not 2 <= dispatch_limit <= ITERATIONS_PER_TURN:
         raise ValueError("Shared per-stage dispatch limit must be between 2 and the SDK limit")
+    if draft_dispatch_limit is None:
+        # The draft has two SDK turns (explore, then a forced resubmit). Sharing one
+        # turn's dispatch budget across both lets exploration starve submission.
+        draft_dispatch_limit = TURNS * ITERATIONS_PER_TURN
+    if draft_dispatch_limit < 1:
+        raise ValueError("Draft dispatch limit must be positive")
     draft_dir = output / "draft"
     draft_dir.mkdir()
     initial = CandidateReviewer(sandbox, draft_dir, guided=False)
@@ -123,7 +130,7 @@ def generate_pair(
         )
     ) as source:
         source.agent.llm._no_provider_reasoning = no_provider_reasoning
-        source.agent.llm._call_limit = dispatch_limit
+        source.agent.llm._call_limit = draft_dispatch_limit
         try:
             with span("agent.draft", arm="draft"):
                 source.agent.llm._submit_only = direct_draft

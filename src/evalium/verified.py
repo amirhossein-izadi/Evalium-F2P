@@ -3,7 +3,9 @@ from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 import json
 import math
+import os
 from pathlib import Path
+import platform
 import re
 import shutil
 import subprocess
@@ -27,7 +29,7 @@ DATASET_URL = (
     "https://huggingface.co/datasets/princeton-nlp/SWE-bench_Verified/resolve/"
     + DATASET_REVISION + "/data/test-00000-of-00001.parquet"
 )
-PROTOCOL_REVISION = 5
+PROTOCOL_REVISION = 6
 PUBLIC_COLUMNS = ["instance_id", "repo", "version", "base_commit", "problem_statement", "patch"]
 
 
@@ -206,6 +208,11 @@ def verified(args, output):
             "model": args.model if args.generate else None, "budget_usd": args.budget_usd,
             "control_sha256": sha(control) if control is not None else None}
     spec["image_source"] = getattr(args, "image_source", "published")
+    spec["sandbox"] = {"network": "none", "read_only": True, "user": "65534:65534",
+                       "memory_limit": "256m", "cpus": 1, "pids_limit": 64,
+                       "timeout_seconds": 60, "tmpfs_mb": 16}
+    spec["host"] = {"platform": platform.platform(), "machine": platform.machine(),
+                    "cpu_count": os.cpu_count(), "python": platform.python_version()}
     output = output.resolve()
     with cohort_directory(output, args.resume):
         manifest_path = output / "cohort.json"

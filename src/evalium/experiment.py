@@ -90,7 +90,7 @@ def run_experiment(path, output, cache, secrets_file, resume):
         with recording(output, resumed=resume, assigned=len(plan.instances)) as trace:
             result = execute_models(plan, panels, output, cache, secrets_file)
             trace["outcome"] = result["stage"]
-            return 0 if result["stage"] == "complete" else 1
+            return 0 if result.get("machine_stage") == "complete" else 1
 
 
 def execute_models(plan, panels, output, cache, secrets_file):
@@ -163,6 +163,18 @@ def execute_models(plan, panels, output, cache, secrets_file):
         status = json.loads((dest / "discrimination.json").read_text())["status"]
         report["panels"][instance] = status
         complete = complete and status == "complete"
-    report["stage"] = "complete" if complete else "complete_with_gaps"
+    from .leakage import audit_experiment
+
+    leakage = audit_experiment(output)
+    write_json(output / "leakage-audit.json", leakage)
+    report["leakage_audit"] = {"status": leakage["status"], "hits": len(leakage["hits"]),
+                              "scanned_files": leakage["scanned_files"]}
+    if leakage["status"] != "clean":
+        complete = False
+    report["machine_stage"] = "complete" if complete else "complete_with_gaps"
+    report["stage"] = (
+        "awaiting_review" if report.get("semantic_review", {}).get("status") == "awaiting_review"
+        else report["machine_stage"]
+    )
     write_json(report_path, report)
     return report

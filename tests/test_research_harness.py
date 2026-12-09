@@ -23,6 +23,22 @@ class ResearchHarnessTests(unittest.TestCase):
             compare_models({"a": {"cohort": {"protocol_revision": 4, "base_examples": True}},
                             "b": {"cohort": {"protocol_revision": 4, "base_examples": False}}})
 
+    def test_model_comparison_rejects_different_contrast_mode_and_settings(self):
+        def study(**overrides):
+            cohort = {"protocol_revision": 6, "instances": ["a"], "arms": ["baseline"],
+                      "contrast_mode": "disagreement",
+                      "model_settings": {"input_cap": 32768, "output_cap": 1800, "reasoning_effort": None}}
+            cohort.update(overrides)
+            return {"cohort": cohort,
+                    "instances": [{"instance": "a", "image_id": "img",
+                                   "arms": {"baseline": {"status": "evaluated", "candidate_passed": True,
+                                                         "covered_fraction": None, "eligible": None}}}]}
+        compare_models({"a": study(), "b": study()})
+        with self.assertRaisesRegex(ValueError, "contrast modes"):
+            compare_models({"a": study(), "b": study(contrast_mode="condition")})
+        with self.assertRaisesRegex(ValueError, "model settings"):
+            compare_models({"a": study(), "b": study(model_settings={"input_cap": None})})
+
     def test_same_profile_name_is_insufficient_when_prompt_bytes_differ(self):
         def study(digest):
             return {"cohort": {"protocol_revision": 5, "prompts": {

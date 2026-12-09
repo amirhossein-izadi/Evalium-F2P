@@ -211,6 +211,12 @@ def compare_models(models):
             raise ValueError("Model comparison requires matching auxiliary decision models")
         if first["cohort"].get("prompts") != second["cohort"].get("prompts"):
             raise ValueError("Model comparison requires matching prompt profiles and asset digests")
+        if first["cohort"].get("contrast_mode") != second["cohort"].get("contrast_mode"):
+            raise ValueError("Model comparison requires matching contrast modes")
+        if first["cohort"].get("model_settings") != second["cohort"].get("model_settings"):
+            raise ValueError("Model comparison requires matching model settings")
+        if first["cohort"].get("dataset_revision") != second["cohort"].get("dataset_revision"):
+            raise ValueError("Model comparison requires matching dataset revisions")
         if (first["cohort"]["instances"] != second["cohort"]["instances"] or
                 first["cohort"]["arms"] != second["cohort"]["arms"]):
             raise ValueError("Model comparison requires identical cohorts and interventions")
