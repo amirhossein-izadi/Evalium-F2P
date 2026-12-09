@@ -5,16 +5,18 @@ import re
 from typing import Literal
 
 from openhands.sdk import Action, ToolDefinition
-from pydantic import Field
+from pydantic import BaseModel, ConfigDict, Field
 
-from .behavior_judge import Gap, parse_gap
+from .behavior_judge import parse_gap
 from .tools.feedback import Feedback
 
 
-class ContractGap(Gap):
+class ContractGap(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     change: Literal["add_case", "relax_oracle"]
-    issue_quote: str = Field(min_length=3, max_length=400)
-    draft_quote: str = Field(min_length=3, max_length=500)
+    evidence_line: int = Field(ge=1, strict=True)
+    draft_line: int = Field(ge=1, strict=True)
+    input: str = Field(min_length=3, max_length=450)
     allowed_variation: str = Field(min_length=4, max_length=450)
     predicate: str = Field(min_length=3, max_length=650, description="Python boolean expression using actual")
     oracle: Literal["semantic", "specified_text"]
@@ -35,10 +37,11 @@ def parse_contract(arguments, issue_lines, source):
     review = parse_gap(arguments, issue_lines, ContractGap)
     if review["status"] != "gap":
         return review
-    if review["issue_quote"] not in review["evidence"]:
-        return {"status": "unsupported_quote"}
-    if not any(review["draft_quote"] in line for line in source.splitlines()):
+    lines = source.splitlines()
+    index = review["draft_line"] - 1
+    if index >= len(lines) or not lines[index].strip():
         return {"status": "unsupported_draft"}
+    review.update(issue_quote=review["evidence"], draft_quote=lines[index].strip())
     try:
         expression = ast.parse(review["predicate"], mode="eval")
     except (SyntaxError, ValueError):

@@ -11,9 +11,9 @@ class ContractReviewTests(unittest.TestCase):
 
     def parse(self, **updates):
         gap = {
-            "change": "add_case", "evidence_line": 1, "issue_quote": "relational expressions",
-            "draft_quote": self.draft, "input": "parse equality", "expected": "unevaluated equality",
-            "why_missed": "Only less-than is asserted", "allowed_variation": "different printed form",
+            "change": "add_case", "evidence_line": 1, "draft_line": 1,
+            "input": "parse equality",
+            "allowed_variation": "different printed form",
             "predicate": "actual == unevaluated_eq", "oracle": "semantic",
             **updates,
         }
@@ -25,7 +25,7 @@ class ContractReviewTests(unittest.TestCase):
         self.assertIn("actual == unevaluated_eq", feedback(proposal))
 
     def test_speculative_quotes_or_unobserved_predicates_stay_out_of_feedback(self):
-        for fields in ({"issue_quote": "display order"}, {"draft_quote": "print(x)"},
+        for fields in ({"evidence_line": 3}, {"draft_line": 7},
                        {"predicate": "True"}, {"predicate": "actual = 5"},
                        {"predicate": "str(actual) == 'expected text'"},
                        {"predicate": "actual == 'other'", "oracle": "specified_text"}):

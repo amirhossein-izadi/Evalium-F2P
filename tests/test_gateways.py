@@ -59,13 +59,13 @@ class GatewayTests(unittest.TestCase):
         provider = Provider("opencode-go/deepseek-v4.1-flash", SecretStr("fixture"), {},
                             GO + "/openai/v1", effort="low")
         llm = create_model(provider)
-        for name in ("record_review", "submit_test"):
+        for name in ("record_review", "record_probe", "record_contract", "submit_test"):
             request = {"messages": [], "tools": [{"function": {"name": name}}],
                        "extra_body": {"fixture": True}}
             with patch.object(LLM, "_prepare_transport_kwargs", return_value=request):
                 actual = llm._prepare_transport_kwargs()
             self.assertTrue(actual["extra_body"]["fixture"])
-            if name == "record_review":
+            if name != "submit_test":
                 self.assertEqual(actual["extra_body"]["thinking"], {"type": "disabled"})
                 self.assertNotIn("reasoning_effort", actual)
             else:

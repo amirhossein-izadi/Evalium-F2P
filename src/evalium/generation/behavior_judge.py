@@ -84,7 +84,7 @@ def review_draft(llm, issue, patch, candidate, *, rivals=None, contract=False):
         {
             "issue_lines": dict(enumerate(issue_lines, 1)),
             "production_diff": patch,
-            "draft": candidate,
+            **({"draft_lines": dict(enumerate(candidate.splitlines(), 1))} if contract else {"draft": candidate}),
             **({"review_hints": draft_signals(patch, candidate)} if contract else {}),
             **({"possible_edits": rivals} if rivals is not None else {}),
         },
@@ -122,7 +122,7 @@ def feedback(review):
     if review["status"] != "gap":
         return ""
     if "change" in review:
-        keys = ("change", "issue_quote", "draft_quote", "input", "expected", "predicate", "allowed_variation")
+        keys = ("change", "issue_quote", "draft_quote", "input", "predicate", "allowed_variation")
         return "\n" + files("evalium.generation.prompts").joinpath("contract_feedback.md").read_text() + json.dumps(
             {key: review[key] for key in keys}, ensure_ascii=False)
     evidence = {key: review[key] for key in ("evidence", *Gap.model_fields)}
