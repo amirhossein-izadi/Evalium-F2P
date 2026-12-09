@@ -36,6 +36,14 @@ class BaseExampleTests(unittest.TestCase):
         for path in ["../head/test_new.py", "test_link.py", "tests/test_new.py", "docs/usage.rst"]:
             self.assertEqual(self.search(corpus="tests", path=path)["status"], "path_outside_corpus")
 
+    def test_context_lines_up_to_ten_validate(self):
+        # Writers legitimately request wider context; the schema must accept
+        # what the prompt encourages instead of rejecting the whole call.
+        action = FindBaseExamples(query="PUBLIC", corpus="tests", context_lines=10)
+        self.assertEqual(action.context_lines, 10)
+        with self.assertRaises(Exception):
+            FindBaseExamples(query="PUBLIC", corpus="tests", context_lines=11)
+
     def test_result_and_byte_limits_are_visible(self):
         (self.docs / "extra.md").write_text("public\n" * 8)
         response = self.search(corpus="docs", context_lines=0)

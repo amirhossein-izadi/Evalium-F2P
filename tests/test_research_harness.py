@@ -173,6 +173,15 @@ class CausalOutcomeTests(unittest.TestCase):
         for other in ("", delta.replace("abc abc", "abc def"), delta.replace("100755", "120000")):
             self.assertFalse(mode_only_changes(other))
 
+    def test_coverage_wheel_selected_by_python_version(self):
+        from evalium.case import coverage_wheel_spec
+        self.assertEqual(coverage_wheel_spec((3, 9))[0], "coverage-7.6.12.whl")
+        self.assertEqual(coverage_wheel_spec((3, 8))[0], "coverage-7.6.12.whl")
+        self.assertEqual(coverage_wheel_spec((3, 7))[0], "coverage-6.2-cp37.whl")
+        self.assertEqual(coverage_wheel_spec((3, 6))[0], "coverage-6.2-cp36.whl")
+        with self.assertRaisesRegex(ValueError, "No coverage wheel"):
+            coverage_wheel_spec((3, 5))
+
     def test_rescore_rejects_foreign_candidate_on_same_arm(self):
         from evalium.discrimination import score_panel
 

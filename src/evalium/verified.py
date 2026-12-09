@@ -16,7 +16,7 @@ import time
 from .observability import span
 from .cache import materialize
 from .images import PLATFORM, recipe, resolve
-from .case import Case, COVERAGE_HASH, COVERAGE_URL, fetch, sha
+from .case import Case, coverage_wheel, fetch, sha
 from .panels import proposals
 from .sandbox import Sandbox, added_lines
 from .study import VERIFIED_PARQUET_SHA256
@@ -87,11 +87,26 @@ def prepare_verified(cache, row, pull=False, *, source="published", policy="miss
         f"{revision}^{{tree}}", capture_output=True, text=True,
     ).stdout.splitlines()
     if image_tree != base_tree:
-        # Some published images chmod the checkout during environment setup.
-        # Always export the benchmark commit, including its original file modes.
-        delta = image_run(image_id, "git", "-C", "/testbed", "diff", "--raw", "--no-abbrev",
-                          "--no-renames", revision, checkout, capture_output=True, text=True).stdout
-        if not mode_only_changes(delta):
+        # Some published images check out a later environment-setup commit (or
+        # chmod the checkout during setup). The evaluated trees always come from
+        # `git archive <revision>` below, so provenance is established by the
+        # revision object itself: it must be present in the image repository and
+        # be the checkout's ancestor (or differ only by file modes).
+        def _present(*args):
+            try:
+                image_run(image_id, *args, capture_output=True, text=True)
+            except subprocess.CalledProcessError:
+                return False
+            return True
+
+        present = _present("git", "-C", "/testbed", "cat-file", "-e", f"{revision}^{{tree}}")
+        ancestor = present and _present("git", "-C", "/testbed", "merge-base", "--is-ancestor", revision, checkout)
+        mode_only = False
+        if present and not ancestor:
+            delta = image_run(image_id, "git", "-C", "/testbed", "diff", "--raw", "--no-abbrev",
+                              "--no-renames", revision, checkout, capture_output=True, text=True).stdout
+            mode_only = mode_only_changes(delta)
+        if not (present and (ancestor or mode_only)):
             raise ValueError(f"Image source tree differs from the dataset base: {checkout}")
     with tempfile.TemporaryDirectory(prefix="evalium-verified-") as tmp:
         root = Path(tmp)
@@ -107,7 +122,11 @@ def prepare_verified(cache, row, pull=False, *, source="published", policy="miss
         patch = row["patch"]
         subprocess.run(["git", "apply", "-"], input=patch.encode(), cwd=head, check=True)
         library = root / "coverage"
-        wheel = fetch(cache, "coverage-7.6.12.whl", COVERAGE_URL, COVERAGE_HASH)
+        version = image_run(image_id, PYTHON, "-c",
+                            "import sys; print(f'{sys.version_info.major}.{sys.version_info.minor}')",
+                            capture_output=True, text=True).stdout.strip()
+        major, minor = (int(part) for part in version.split(".")[:2])
+        wheel = coverage_wheel(cache, (major, minor))
         with zipfile.ZipFile(wheel) as dist:
             dist.extractall(library)
         changed = added_lines(patch)

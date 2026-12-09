@@ -60,6 +60,25 @@ def coverage_init(reg, options):
 def load_candidate(path="/candidate.py"):
     spec = importlib.util.spec_from_file_location("test_candidate", path)
     module = importlib.util.module_from_spec(spec)
+    # Candidates that set ROOT_URLCONF=__name__ resolve it through sys.modules.
+    sys.modules.setdefault("test_candidate", module)
+    source = Path(path).read_text(errors="ignore")
+    if "django" in source:
+        # Django TestCase subclasses cannot run under a bare unittest loader:
+        # settings must exist before override_settings/decorators apply. Use a
+        # throwaway in-memory configuration; candidates needing the project's
+        # own test settings still fail as errors, as they would without it.
+        try:
+            from django.conf import settings as django_settings
+            if not django_settings.configured:
+                django_settings.configure(
+                    DATABASES={"default": {"ENGINE": "django.db.backends.sqlite3", "NAME": ":memory:"}},
+                    INSTALLED_APPS=["django.contrib.contenttypes"],
+                    LANGUAGE_CODE="en-us", USE_I18N=True, SECRET_KEY="evalium-screening")
+                import django
+                django.setup()
+        except Exception:
+            pass
     spec.loader.exec_module(module)
     return unittest.defaultTestLoader.loadTestsFromModule(module)
 
@@ -150,6 +169,10 @@ def run_panel(selectors):
     if isinstance(selectors, dict) and "command" in selectors:
         env = dict(os.environ, **selectors.get("env", {}))
         env["PATH"] = str(Path(sys.executable).parent) + os.pathsep + env.get("PATH", "")
+        if selectors.get("family") == "tox":
+            # The sandbox mounts the repository read-only; tox must keep its
+            # work directory on the writable tmpfs instead of /repo/.tox.
+            env.setdefault("TOX_WORK_DIR", "/tmp/toxwork")
         proc = subprocess.run(selectors["command"], stdout=subprocess.PIPE, env=env,
                               stderr=subprocess.STDOUT, universal_newlines=True)
         if "django_selectors" in selectors:

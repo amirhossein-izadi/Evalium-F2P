@@ -20,7 +20,7 @@ class FindBaseExamples(Action):
         description="Literal API name, assertion fragment or phrase to find, ignoring case")
     corpus: Literal["tests", "docs"]
     path: str | None = Field(default=None, max_length=500, description="Optionally restrict to one exact repository path")
-    context_lines: int = Field(default=2, ge=0, le=4, description="Lines of context on either side")
+    context_lines: int = Field(default=2, ge=0, le=10, description="Lines of context on either side")
 
 
 def corpus_for(path):

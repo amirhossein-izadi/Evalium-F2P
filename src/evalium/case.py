@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tarfile
 import tempfile
 from urllib.request import urlopen
@@ -17,6 +18,20 @@ INSTANCE = "psf__requests-1142"
 MANIFESTS = Path(__file__).with_name("cases")
 COVERAGE_URL = "https://files.pythonhosted.org/packages/fb/b2/f655700e1024dec98b10ebaafd0cedbc25e40e4abe62a3c8e2ceef4f8f0a/coverage-7.6.12-py3-none-any.whl"
 COVERAGE_HASH = "eb8668cfbc279a536c633137deeb9435d2962caec279c3f8cf8b91fff6ff8953"
+# coverage 7.6.12 requires Python >= 3.8. Older Verified images (e.g. Django on
+# 3.6) need the last compatible 6.2 wheels; observe.py uses only APIs present there.
+COVERAGE_WHEELS = {
+    (3, 6): (
+        "coverage-6.2-cp36.whl",
+        "https://files.pythonhosted.org/packages/4c/0b/731e558a762ed89478e2badc388443b30ebb0a975c335ae60e24b52d5b00/coverage-6.2-cp36-cp36m-manylinux_2_5_x86_64.manylinux1_x86_64.manylinux_2_12_x86_64.manylinux2010_x86_64.whl",
+        "9a2b5b52be0a8626fcbffd7e689781bf8c2ac01613e77feda93d96184949a98e",
+    ),
+    (3, 7): (
+        "coverage-6.2-cp37.whl",
+        "https://files.pythonhosted.org/packages/e2/78/e7f9f4e28c237f3909ed184939cae5bf19e6507459185286afcacb730578/coverage-6.2-cp37-cp37m-manylinux_2_5_x86_64.manylinux1_x86_64.manylinux_2_12_x86_64.manylinux2010_x86_64.whl",
+        "cfd9386c1d6f13b37e05a91a8583e802f8059bebfccde61a418c5808dea6bbfa",
+    ),
+}
 
 
 @dataclass(frozen=True)
@@ -56,6 +71,21 @@ def fetch(cache: Path, name: str, url: str, expected: str) -> Path:
     return target
 
 
+def coverage_wheel_spec(python_version):
+    """(filename, url, sha256) for a coverage wheel supporting the target Python."""
+    version = tuple(python_version[:2])
+    if version >= (3, 8):
+        return "coverage-7.6.12.whl", COVERAGE_URL, COVERAGE_HASH
+    if version in COVERAGE_WHEELS:
+        return COVERAGE_WHEELS[version]
+    raise ValueError(f"No coverage wheel for Python {version}")
+
+
+def coverage_wheel(cache: Path, python_version) -> Path:
+    name, url, digest = coverage_wheel_spec(python_version)
+    return fetch(cache, name, url, digest)
+
+
 
 @dataclass(frozen=True)
 class Case:
@@ -71,7 +101,7 @@ def prepare(cache: Path, instance: Instance, *, production_patch: bytes | None =
     base_commit = instance.base_commit
     source = f"https://codeload.github.com/{instance.repo}/tar.gz/{base_commit}"
     archive = fetch(cache, f"{base_commit}.tar.gz", source, instance.archive_sha256)
-    wheel = fetch(cache, "coverage-7.6.12.whl", COVERAGE_URL, COVERAGE_HASH)
+    wheel = coverage_wheel(cache, sys.version_info[:2])
     patch = production_patch if production_patch is not None else (MANIFESTS / f"{instance.instance_id}.patch").read_bytes()
     if sha(patch) != instance.patch_sha256:
         raise ValueError("Unexpected production patch")
