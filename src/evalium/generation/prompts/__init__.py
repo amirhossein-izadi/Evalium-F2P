@@ -37,7 +37,9 @@ def prompt_manifest(profile: PromptProfile, refinement_protocol="legacy", judge=
     if refinement_protocol != "legacy":
         names.append("judge_protocol.toml")
         if judge:
-            if refinement_protocol == "contract":
+            if refinement_protocol == "historical":
+                names.append("bug_patterns.toml")
+            if refinement_protocol in {"historical", "contract"}:
                 names.extend(["contract_review.md", "contract_feedback.md"])
             else:
                 names.append("executable_review.md" if refinement_protocol == "probe" else "behavior_judge.md")

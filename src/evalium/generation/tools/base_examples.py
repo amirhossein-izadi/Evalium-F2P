@@ -38,8 +38,9 @@ class BaseExamples(ToolExecutor):
     MAX_SCAN_BYTES = 32 * 1024 * 1024
     MAX_RESULTS = 4
 
-    def __init__(self, base):
+    def __init__(self, base, preferred_modules=()):
         self.base = Path(base).resolve(strict=True)
+        self.preferred_modules = tuple(Path(name) for name in preferred_modules if str(name).endswith(".py"))
 
     @cached_property
     def files(self):
@@ -53,6 +54,13 @@ class BaseExamples(ToolExecutor):
                 corpus = corpus_for(relative)
                 if corpus and not name.startswith(".") and not path.is_symlink() and path.is_file():
                     files[corpus].append(relative.as_posix())
+        if self.preferred_modules:
+            def rank(name):
+                test = Path(name)
+                return min((test.stem != "test_" + module.stem,
+                            -len(set(test.parent.parts) & set(module.parent.parts)), name)
+                           for module in self.preferred_modules)
+            files["tests"].sort(key=rank)
         return files
 
     @span("tool.find_base_examples")

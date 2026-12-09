@@ -154,6 +154,15 @@ def generate_pair(
             return histories
         draft = initial.attempts[0]
         files = (draft_dir / draft["artifact"]).read_bytes()
+        repair = None
+        challenges = []
+        if refinement_protocol == "historical":
+            from .generation.contract_review import historical_challenges
+            from .generation.writer_context import repair_context
+            task = sandbox.case.instance
+            repair = repair_context(sandbox.case.base, files.decode(), draft, retrieve=base_examples,
+                                    changed_paths=sandbox.changed)
+            challenges = historical_challenges(task.instance_id, task.issue, sandbox.case.patch)
         for arm in arms:
             branch_dir = output / arm
             branch_dir.mkdir()
@@ -161,8 +170,8 @@ def generate_pair(
             (branch_dir / draft["artifact"]).write_bytes(files)
             reviewer.attempts.append(draft)
             reviewer.save_screening()
-            holes = coverage_feedback(draft) if arm in {"guided", "contrast", "judge"} else None
-            missing_arcs = branch_feedback(draft) if arm in {"guided", "contrast", "judge"} else []
+            holes = coverage_feedback(draft) if arm in {"guided", "contrast", "judge", "repair", "review"} else None
+            missing_arcs = branch_feedback(draft) if arm in {"guided", "contrast", "judge", "repair", "review"} else []
             predicates = (
                 changed_predicates(sandbox.case.head, sandbox.changed) if arm == "contrast" else []
             )
@@ -172,12 +181,14 @@ def generate_pair(
                 else []
             )
             prompt = refinement(arm, holes, missing_arcs, predicates, examples)
+            if repair is not None and arm in {"repair", "review", "judge"}:
+                prompt += "\nBase-revision usage and draft diagnosis:\n" + json.dumps(repair, ensure_ascii=False)
             with closing(source.fork()) as branch:
                 branch.agent.llm._no_provider_reasoning = no_provider_reasoning
                 branch.agent.llm._call_limit = dispatch_limit
                 branch.agent._candidate_reviewer = reviewer
                 try:
-                    if arm == "judge":
+                    if arm in {"judge", "review"}:
                         judge_llm = create_model(judge_provider) if judge_provider else branch.agent.llm
                         if judge_provider:
                             judge_llm._call_limit = 1
@@ -187,13 +198,16 @@ def generate_pair(
                                 review = review_with_probe(judge_llm, sandbox, draft, files)
                             else:
                                 review = review_draft(judge_llm, sandbox.case.instance.issue,
-                                                      sandbox.case.patch, files.decode(), contract=refinement_protocol == "contract")
+                                                      sandbox.case.patch, files.decode(), contract=refinement_protocol in {"contract", "historical"},
+                                                      challenges=challenges if arm == "judge" else ())
                         finally:
                             if judge_provider:
                                 review_dir = branch_dir / "reviewer"
                                 review_dir.mkdir()
                                 save_model_usage(judge_llm, judge_provider, review_dir, [])
                                 branch.agent.llm._call_limit -= len(judge_llm._dispatches)
+                        if refinement_protocol == "historical":
+                            review["historical_hypotheses"] = challenges if arm == "judge" else []
                         review["model"] = (judge_provider or provider).model
                         (branch_dir / "behavior-review.json").write_text(json.dumps(review, indent=2) + "\n")
                         prompt += judge_feedback(review)

@@ -20,11 +20,11 @@ def _by_id(rows, key):
     return result
 
 
-def compare_panel(panel, report, model):
+def compare_panel(panel, report, model, arm_pair=ARMS):
     """Preserve every assigned partial fix, including unmeasured variants."""
     rows = [] if report is None else report["candidates"]
     observed = _by_id([] if report is None else report["variants"], "id")
-    candidates = _by_id([r for r in rows if r["model"] == model and r["arm"] in ARMS], "arm")
+    candidates = _by_id([r for r in rows if r["model"] == model and r["arm"] in arm_pair], "arm")
     variants = _by_id(panel["variants"], "id")
     if set(observed) - variants.keys():
         raise ValueError("Unknown variant in measured panel")
@@ -61,7 +61,7 @@ def compare_panel(panel, report, model):
         return variant_outcome(observations, references[0].get("test"), witness)
 
     arms = {}
-    for arm in ARMS:
+    for arm in arm_pair:
         row = candidates.get(arm)
         reference = row and row["reference"]
         trusted = bool(reference and reference["behavioral_candidate"] and reference["p2p"]["passed"])
@@ -82,42 +82,44 @@ def compare_panel(panel, report, model):
     counts = Counter()
     lo = hi = 0
     for name in faults:
-        pair = tuple(arms[a]["partial_fixes"][name] for a in ARMS)
+        pair = tuple(arms[a]["partial_fixes"][name] for a in arm_pair)
         if "inconclusive" in pair:
             counts["unknown"] += 1
         else:
             counts[{("rejected", "rejected"): "both", ("accepted", "accepted"): "neither",
-                    ("accepted", "rejected"): "judge_only", ("rejected", "accepted"): "guided_only"}[pair]] += 1
-        guided, judge = pair
-        lo += int(judge == "rejected") - int(guided != "accepted")
-        hi += int(judge != "accepted") - int(guided == "rejected")
+                    ("accepted", "rejected"): f"{arm_pair[1]}_only", ("rejected", "accepted"): f"{arm_pair[0]}_only"}[pair]] += 1
+        left, right = pair
+        lo += int(right == "rejected") - int(left != "accepted")
+        hi += int(right != "accepted") - int(left == "rejected")
     total = len(faults)
     direction = "uncertain"
     if lo > 0:
-        direction = "judge"
+        direction = arm_pair[1]
     elif hi < 0:
-        direction = "guided"
+        direction = arm_pair[0]
     elif lo == hi == 0:
         direction = "tie"
     return {"instance": panel["instance"], "arms": arms, "assigned_partial_fixes": total,
-            "variant_pairs": {k: counts[k] for k in ("both", "neither", "judge_only", "guided_only", "unknown")},
+            "variant_pairs": {k: counts[k] for k in ("both", "neither", f"{arm_pair[1]}_only", f"{arm_pair[0]}_only", "unknown")},
             "delta_kill_count_bounds": [lo, hi], "delta_fraction_bounds": [lo / total, hi / total],
             "direction": direction}
 
 
-def summarize(pairs):
+def summarize(pairs, arm_pair=ARMS):
     if not pairs or len({p["instance"] for p in pairs}) != len(pairs):
         raise ValueError("Expected a nonempty set of distinct assigned PRs")
     bounds = [sum(Fraction(p["delta_kill_count_bounds"][side], p["assigned_partial_fixes"]) for p in pairs) / len(pairs)
               for side in (0, 1)]
     return {"assigned_prs": len(pairs), "directions": {k: sum(p["direction"] == k for p in pairs)
-            for k in ("judge", "guided", "tie", "uncertain")},
+            for k in (*reversed(arm_pair), "tie", "uncertain")},
             "macro_delta_fraction_bounds": list(map(float, bounds)), "instances": pairs}
 
 
-def compare_experiment(root: Path, plan_path: Path, model_label: str):
+def compare_experiment(root: Path, plan_path: Path, model_label: str, arm_pair=ARMS):
     from .experiment import load_experiment
 
+    if len(arm_pair) != 2 or len(set(arm_pair)) != 2:
+        raise ValueError("Choose two distinct arms")
     plan, panels, manifest = load_experiment(plan_path)
     recorded = json.loads((root / "experiment.json").read_text())
     if recorded != manifest or set(panels) != set(plan.instances):
@@ -126,7 +128,7 @@ def compare_experiment(root: Path, plan_path: Path, model_label: str):
     store = root / "models" / model_label
     cohort = json.loads((store / "cohort.json").read_text())
     protocol = cohort.get("review_protocol", {})
-    if (cohort["model"] != model or cohort["instances"] != plan.instances or not set(ARMS) <= set(cohort["arms"])
+    if (cohort["model"] != model or cohort["instances"] != plan.instances or not set(arm_pair) <= set(cohort["arms"])
             or not protocol.get("reviewer_shares_writer_budget") or not protocol.get("stage_call_limit")
             or not protocol.get("draft_call_limit")):
         raise ValueError("Missing matched review budget or assigned cohort differs")
@@ -145,7 +147,7 @@ def compare_experiment(root: Path, plan_path: Path, model_label: str):
                 raise ValueError("Wrong panel hash in paired evidence")
             drafts = set()
             for row in report["candidates"]:
-                if row["model"] != model or row["arm"] not in ARMS:
+                if row["model"] != model or row["arm"] not in arm_pair:
                     continue
                 entry = frozen_rows.get((instance, model, row["arm"]))
                 if not entry or any(row[k] != entry[k] for k in ("candidate_sha256", "report_sha256")):
@@ -156,15 +158,15 @@ def compare_experiment(root: Path, plan_path: Path, model_label: str):
                 drafts.add(source["generation"]["protocol"]["draft_sha256"])
             if len(drafts) > 1:
                 raise ValueError("Arms used different drafts")
-        pair = compare_panel(json.loads(panel_bytes), report, model)
+        pair = compare_panel(json.loads(panel_bytes), report, model, arm_pair)
         instance_usage = usage.get(instance, {})
         pair["execution"] = {
             "infrastructure_status": instance_usage.get("infrastructure_status", "unobserved"),
             "phase": instance_usage.get("phase"), "error_type": instance_usage.get("error_type"),
-            "arms": {a: instance_usage.get("arms", {}).get(a, {}).get("status", "unobserved") for a in ARMS},
+            "arms": {a: instance_usage.get("arms", {}).get(a, {}).get("status", "unobserved") for a in arm_pair},
         }
         stage_usage = instance_usage.get("stage_usage", {})
-        pair["usage"] = {k: stage_usage.get(k) for k in ("draft", *ARMS)}
+        pair["usage"] = {k: stage_usage.get(k) for k in ("draft", *arm_pair)}
         verified_stages = 0
         for stage, telemetry in pair["usage"].items():
             if telemetry is None:
@@ -176,7 +178,7 @@ def compare_experiment(root: Path, plan_path: Path, model_label: str):
             if calls is not None and telemetry.get("usage_complete") is True:
                 verified_stages += 1
         pair["complete_stage_usage"] = verified_stages == len(pair["usage"])
-        pair["changed_line_fraction"] = {a: instance_usage.get("arms", {}).get(a, {}).get("covered_fraction") for a in ARMS}
+        pair["changed_line_fraction"] = {a: instance_usage.get("arms", {}).get(a, {}).get("covered_fraction") for a in arm_pair}
         pairs.append(pair)
     audit = root / "leakage-audit.json"
     audit_status = json.loads(audit.read_text())["status"] if audit.exists() else "unavailable"
@@ -184,4 +186,4 @@ def compare_experiment(root: Path, plan_path: Path, model_label: str):
             "leakage_audit": audit_status,
             "all_pairs_fully_observed": all(p["variant_pairs"]["unknown"] == 0 for p in pairs),
             "all_stage_usage_complete": all(p["complete_stage_usage"] for p in pairs),
-            **summarize(pairs)}
+            **summarize(pairs, arm_pair)}

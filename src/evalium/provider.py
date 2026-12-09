@@ -82,6 +82,9 @@ class Provider:
         return rate
 
     def reserved_cost_usd(self, sessions: int) -> float:
+        return self.reserved_dispatch_cost_usd(sessions * TURNS * ITERATIONS_PER_TURN)
+
+    def reserved_dispatch_cost_usd(self, calls: int) -> float:
         prompt = self.token_rate("prompt")
         completion = self.token_rate("completion")
         if prompt is None or completion is None:
@@ -94,7 +97,7 @@ class Provider:
         if (max_input_rate and not max_input) or (completion and not max_output):
             raise ValueError("The catalog has no token ceiling for this budget reservation. Configure an explicit token cap.")
         per_call = (max_input or 0) * max_input_rate + (max_output or 0) * completion
-        return sessions * TURNS * ITERATIONS_PER_TURN * per_call * self.pricing.get("reservation_multiplier", 1)
+        return calls * per_call * self.pricing.get("reservation_multiplier", 1)
 
     @classmethod
     def load(cls, model: str, secrets: Path | None):

@@ -1,0 +1,13 @@
+--- a/sympy/combinatorics/permutations.py
++++ b/sympy/combinatorics/permutations.py
+@@ -908,7 +908,9 @@
+             # it's not necessarily canonical so we won't store
+             # it -- use the array form instead
+             c = Cycle()
+-            for ci in args:
++            for pos, ci in enumerate(args):
++                if ci in args[:pos]:
++                    continue
+                 c = c(*ci)
+             aform = c.list()
+         else:

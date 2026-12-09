@@ -71,7 +71,7 @@ def parse_gap(arguments, issue_lines, gap_type=Gap):
     }
 
 
-def review_draft(llm, issue, patch, candidate, *, rivals=None, contract=False):
+def review_draft(llm, issue, patch, candidate, *, rivals=None, contract=False, challenges=()):
     if contract:
         from .contract_review import RecordContractTool, draft_signals, parse_contract
     instructions = (
@@ -84,6 +84,7 @@ def review_draft(llm, issue, patch, candidate, *, rivals=None, contract=False):
         {
             "issue_lines": dict(enumerate(issue_lines, 1)),
             "production_diff": patch,
+            **({"historical_hypotheses_to_check_against_issue": challenges} if challenges else {}),
             **({"draft_lines": dict(enumerate(candidate.splitlines(), 1))} if contract else {"draft": candidate}),
             **({"review_hints": draft_signals(patch, candidate)} if contract else {}),
             **({"possible_edits": rivals} if rivals is not None else {}),

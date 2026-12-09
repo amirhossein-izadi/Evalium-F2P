@@ -30,7 +30,7 @@ class Experiment(BaseModel):
     instances: list[str] = Field(min_length=1)
     models: list[ModelRun] = Field(min_length=1)
     judge: bool = False
-    refinement_protocol: Literal["legacy", "matched", "probe", "contract"] = "legacy"
+    refinement_protocol: Literal["legacy", "matched", "probe", "contract", "historical"] = "legacy"
     contrast: Literal["off", "condition", "disagreement"] = "disagreement"
     image_source: Literal["published", "build"] = "published"
     image_policy: Literal["missing", "cached"] = "missing"
@@ -42,7 +42,7 @@ class Experiment(BaseModel):
 
     @model_validator(mode="after")
     def check_inputs(self):
-        if self.refinement_protocol in {"probe", "contract"} and not self.judge:
+        if self.refinement_protocol in {"probe", "contract", "historical"} and not self.judge:
             raise ValueError("Reviewer protocols require judge = true")
         if self.evidence_router and not self.base_examples:
             raise ValueError("Evidence routing requires base examples")

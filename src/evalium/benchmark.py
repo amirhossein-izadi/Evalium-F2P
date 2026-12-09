@@ -13,8 +13,15 @@ from .results import write_json
 ARMS = ("baseline", "guided")
 
 
-def generation_arms(*, contrast=False, judge=False):
-    return [*ARMS, *(["contrast"] if contrast else []), *(["judge"] if judge else [])]
+def generation_arms(*, contrast=False, judge=False, refinement_protocol="legacy"):
+    arms = list(ARMS)
+    if refinement_protocol == "historical":
+        arms.extend(("repair", "review"))
+    if contrast:
+        arms.append("contrast")
+    if judge:
+        arms.append("judge")
+    return arms
 
 
 def run_paired(sandbox, provider, output, provenance, *, contrast=False, contrast_mode="condition", judge=False,
@@ -23,7 +30,7 @@ def run_paired(sandbox, provider, output, provenance, *, contrast=False, contras
     from .evaluation import final_score
     from .generation.selection import target_recovery
 
-    arms = generation_arms(contrast=contrast, judge=judge)
+    arms = generation_arms(contrast=contrast, judge=judge, refinement_protocol=refinement_protocol)
     matched = judge or refinement_protocol != "legacy"
     study = {"dispatch_limit": 6, "draft_dispatch_limit": 6, "direct_draft": True} if matched else {}
     if refinement_protocol != "legacy":

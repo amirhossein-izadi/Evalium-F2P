@@ -104,7 +104,8 @@ def _inventory(root):
         folder = root / "models" / model["label"]
         cohort = _json(folder / "cohort.json")
         from .benchmark import generation_arms
-        arms = generation_arms(contrast=manifest["contrast"] != "off", judge=manifest.get("judge", False))
+        arms = generation_arms(contrast=manifest["contrast"] != "off", judge=manifest.get("judge", False),
+                               refinement_protocol=manifest.get("refinement_protocol", "legacy"))
         if (cohort["model"] != model["model"] or cohort["instances"] != instances
                 or set(cohort["arms"]) != set(arms)):
             problems.append(f"{folder.name}: inconsistent cohort")
@@ -132,7 +133,7 @@ def _stage_errors(root, case, stages, no_draft):
                         usage["sdk_turns"][-1]["conversation_id"] != protocol["revision_conversation"]):
                     raise ValueError("arm and conversation disagree")
                 (stage / "selected.py").stat()
-                if name == "judge":
+                if name in {"judge", "review"}:
                     _json(stage / "behavior-review.json")
             if name != "draft" or not no_draft:
                 entries = _json(stage / "screening.json")

@@ -1,0 +1,18 @@
+# Examples from public problem statements. Only abstract challenges are shown to the reviewer.
+[[patterns]]
+source = "sympy__sympy-20154"
+issue = '(?i)iterator|yield|mutable|snapshot|reus'
+diff = '(?i)yield|\.copy\(|deepcopy'
+challenge = "Keep one returned value, advance or mutate the producer, then inspect the retained value. Does the public contract require independence?"
+
+[[patterns]]
+source = "sympy__sympy-24661"
+issue = '(?i)parameter|flag|option|\w+\s*=\s*(true|false)'
+diff = '[(,]\s*\w+\s*=\s*\w+\s*[,)]'
+challenge = "Exercise the option on a second supported execution path. Compare observable values under the documented option settings."
+
+[[patterns]]
+source = "sympy__sympy-23824"
+issue = '(?i)order|revers|left.to.right'
+diff = '(?i)for |revers|sort|cycle|index|permut'
+challenge = "Choose distinguishable inputs where reversing their relative order changes the observable result. Assert only ordering supported by the issue."

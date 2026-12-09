@@ -212,7 +212,8 @@ def verified(args, output):
         rows = load_public(args.cache, args.instances)
     control = args.control.read_bytes() if args.control else None
     from .benchmark import generation_arms
-    arms = generation_arms(contrast=args.contrast, judge=getattr(args, "judge", False)) if args.generate else []
+    arms = generation_arms(contrast=args.contrast, judge=getattr(args, "judge", False),
+                           refinement_protocol=getattr(args, "refinement_protocol", "legacy")) if args.generate else []
     spec = {"protocol_revision": PROTOCOL_REVISION, "instances": args.instances, "dataset_revision": DATASET_REVISION, "arms": arms,
             "base_examples": args.base_examples if args.generate else None,
             **({"evidence_router": args.evidence_router} if args.generate and getattr(args, "evidence_router", None) else {}),
@@ -254,7 +255,12 @@ def verified(args, output):
             if args.resume and previous.get("model_settings") != settings:
                 raise ValueError("Resume requires the original recorded token limits and reasoning settings")
             spec["model_settings"] = settings
-            rate = provider.reserved_cost_usd(len(arms))
+            if refinement == "historical":
+                limits = spec["review_protocol"]
+                calls = limits["draft_call_limit"] + len(arms) * limits["stage_call_limit"]
+                rate = provider.reserved_dispatch_cost_usd(calls)
+            else:
+                rate = provider.reserved_cost_usd(len(arms))
             if not args.resume:
                 reservation = rate * len(rows)
             if reservation is None or not math.isfinite(reservation) or reservation < 0:

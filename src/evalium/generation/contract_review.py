@@ -98,3 +98,15 @@ def draft_signals(patch, source):
                 literals.append(snippet[:300])
     return {"patch_operator_families_absent_from_literal_draft_inputs": missing,
             "draft_literal_equalities_to_check_against_issue": literals[:4]}
+
+
+def historical_challenges(instance_id, issue, patch):
+    from importlib.resources import files
+    import tomllib
+
+    catalog = files("evalium.generation.prompts").joinpath("bug_patterns.toml")
+    changes = "\n".join(line[1:] for line in patch.splitlines()
+                        if line.startswith(("+", "-")) and not line.startswith(("+++", "---")))
+    return [item["challenge"] for item in tomllib.loads(catalog.read_text())["patterns"]
+            if item["source"] != instance_id and re.search(item["issue"], issue)
+            and re.search(item["diff"], changes)][:2]
