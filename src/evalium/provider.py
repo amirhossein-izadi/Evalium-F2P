@@ -16,6 +16,7 @@ INPUT_LIMIT = 32768
 OUTPUT_LIMIT = 1800
 ITERATIONS_PER_TURN = 10
 TURNS = 2
+DEFAULT_REQUEST_TIMEOUT_SECONDS = 75
 
 
 def normalize_effort(value):
@@ -90,8 +91,11 @@ class Provider:
     # effort "none" means no thinking. Levels are provider effort names.
     effort: str | None = None
     writer_thinking: str = "default"
+    request_timeout_seconds: int = DEFAULT_REQUEST_TIMEOUT_SECONDS
 
     def __post_init__(self):
+        if type(self.request_timeout_seconds) is not int or self.request_timeout_seconds < 1:
+            raise ValueError("request_timeout_seconds must be a positive integer")
         if self.writer_thinking not in {"default", "disabled"}:
             raise ValueError("writer_thinking must be default or disabled")
         object.__setattr__(self, "effort", normalize_effort(self.effort))
@@ -108,7 +112,9 @@ class Provider:
 
     def runtime_settings(self):
         return {"input_cap": self.input_cap, "output_cap": self.output_cap, "reasoning_effort": self.effort,
-                "writer_thinking": self.writer_thinking, "transport_policy": 2}
+                "writer_thinking": self.writer_thinking, "transport_policy": 2,
+                **({"request_timeout_seconds": self.request_timeout_seconds}
+                   if self.request_timeout_seconds != DEFAULT_REQUEST_TIMEOUT_SECONDS else {})}
 
 
     @property
@@ -190,7 +196,7 @@ class Provider:
         else:
             keys = set(writer_settings)
             if not {"input_cap", "output_cap"} <= keys <= {
-                    "input_cap", "output_cap", "writer_thinking", "effort"}:
+                    "input_cap", "output_cap", "writer_thinking", "effort", "request_timeout_seconds"}:
                 raise ValueError("Pinned writer settings require input_cap and output_cap")
 
             def pinned_cap(name, catalog_cap):
@@ -214,6 +220,8 @@ class Provider:
                                    thinking_off_translation=model == "opencode-go/deepseek-v4.1-flash")
         options = dict(input_cap=input_cap, output_cap=output_cap, catalog_input=catalog_input,
                        catalog_output=catalog_output, effort=effort, writer_thinking=thinking)
+        if writer_settings and "request_timeout_seconds" in writer_settings:
+            options["request_timeout_seconds"] = writer_settings["request_timeout_seconds"]
         if route == GO_ROUTE:
             api = item.get("recommended_api")
             if api not in {"chat-completions", "responses"}:

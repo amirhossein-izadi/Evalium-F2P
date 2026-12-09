@@ -68,7 +68,7 @@ def create_model(provider: Provider):
         request_fee=provider.token_rate("request") or 0,
         max_input_tokens=provider.input_cap or provider.catalog_input,
         max_output_tokens=provider.output_cap or provider.catalog_output,
-        timeout=75,
+        timeout=provider.request_timeout_seconds,
         num_retries=1,
         native_tool_calling=True,
     )

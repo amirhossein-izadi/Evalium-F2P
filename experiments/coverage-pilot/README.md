@@ -27,3 +27,13 @@ Held-out panel replays flag a variant that matches the path and complete changed
 The [local replay on SymPy #24661](probe-smoke-24661.json) used its public patch, an archived model-written draft and revision, and a **handwritten** equality probe. Deleting the equality entry still let the draft pass twice. The probe failed twice on base, passed twice on head and rejected the partial fix twice. The archived revision also rejected it. This exercises the execution and attribution path. The frequency with which a live reviewer finds such a gap remains unmeasured. Reproduce with [replay_probe.py](replay_probe.py), the indicated base commit exported using `git archive --format=tar.gz`, the pinned Verified cache, the archived case directory, and the local development image.
 
 ChaCo motivates using coverage of PR-modified code as writer feedback. Just et al. motivate measuring fault detection separately after accounting for coverage. Here the feedback variants are synthetic opportunities to challenge an assertion. The primary comparison uses independently held-out behavioral faults and reports correct-control acceptance. [Change And Cover](https://arxiv.org/abs/2601.10942) · [Are Mutants a Valid Substitute for Real Faults?](https://www.cs.ubc.ca/~rtholmes/papers/fse_2014_just.pdf)
+
+### Django writer development run
+
+Use `django-roomy.toml` for a fresh delivery check on Django #11477. It gives the writer 16,384 output tokens per call, including reasoning, and a 300-second request timeout. The input allowance is 98,304 tokens. The shared draft, baseline and coverage-guided revision each have twelve dispatches. All three stages share the model's $2 experiment budget. The verified runner recalculates its conservative reservation from the catalog before starting generation. Choose a fresh output directory. This case was used during development and is ineligible for a new-PR performance claim.
+
+```sh
+uv run evalium experiment experiments/coverage-pilot/django-roomy.toml
+```
+
+The command above validates and prints the manifest. On the prepared worker, put `--cache` and `--output` before `experiment` and add `--execute` after the manifest to run it.

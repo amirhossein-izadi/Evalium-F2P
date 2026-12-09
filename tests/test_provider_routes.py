@@ -100,3 +100,30 @@ def test_larger_matched_allowance_reserves_the_same_number_of_calls_as_the_study
         run_experiment(manifest, tmp_path / "out", tmp_path, None, False)
     provider.reserved_dispatch_cost_usd.assert_called_once_with(128)
     generate.assert_not_called()
+
+
+def test_django_development_limits_reach_transport_and_fit_reservation(monkeypatch):
+    from pathlib import Path
+
+    from evalium.experiment import load_experiment
+
+    manifest = Path(__file__).resolve().parents[1] / "experiments/coverage-pilot/django-roomy.toml"
+    plan, _, _ = load_experiment(manifest)
+    model, = plan.models
+    item = {"id": "deepseek-v4.1-flash", "recommended_api": "chat-completions",
+            "limit": {"context": 1_000_000, "output": 384_000},
+            "cost": {"text": {"input": {"price": 0.15}, "output": {"price": 0.6}},
+                     "multipliers": [{"factor": 2}]}}
+    monkeypatch.setenv("OPENCODE_API_KEY", "fixture")
+    monkeypatch.setenv("EVALIUM_MAX_OUTPUT_TOKENS", "1800")
+    with patch("evalium.provider.build_opener") as opener:
+        opener.return_value.open.return_value = BytesIO(json.dumps({"data": [item]}).encode())
+        provider = Provider.load(model.model, None, writer_settings=model.writer_settings.model_dump(exclude_none=True))
+    assert provider.runtime_settings()["request_timeout_seconds"] == 300
+    llm = create_model(provider)
+    request = llm._prepare_transport_kwargs(messages=[{"role": "user", "content": "test"}], enable_streaming=False)
+    assert (llm.evalium_input_cap, request["max_completion_tokens"], request["timeout"]) == (98_304, 16_384, 300)
+    assert "thinking" not in request.get("extra_body", {}) and "reasoning_effort" not in request
+    assert plan.calls_per_stage == 12 and not plan.judge and plan.contrast == "off"
+    assert provider.reserved_dispatch_cost_usd(3 * plan.calls_per_stage) == pytest.approx(1.769472)
+    assert model.budget_usd == 2.0

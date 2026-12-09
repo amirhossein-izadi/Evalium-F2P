@@ -1,0 +1,21 @@
+# Single development PR previously affected by output truncation.
+version = 1
+instances = ["django__django-11477"]
+refinement_protocol = "matched"
+calls_per_stage = 12
+judge = false
+contrast = "off"
+compare_originals = true
+image_source = "published"
+image_policy = "missing"
+
+[[models]]
+label = "deepseek"
+model = "opencode-go/deepseek-v4.1-flash"
+budget_usd = 2.0
+
+[models.writer_settings]
+effort = "default"
+input_cap = 98304
+output_cap = 16384
+request_timeout_seconds = 300

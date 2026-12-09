@@ -39,6 +39,7 @@ class WriterSettings(BaseModel):
     effort: Effort = "default"
     input_cap: TokenCeiling = "catalog"
     output_cap: TokenCeiling = "catalog"
+    request_timeout_seconds: Annotated[int, Field(strict=True, gt=0)] | None = None
 
     @field_validator("effort")
     @classmethod
