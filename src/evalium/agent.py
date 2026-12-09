@@ -103,6 +103,7 @@ def generate_pair(
     direct_draft: bool = False,
     no_provider_reasoning: bool = False,
     judge_provider: Provider | None = None,
+    calibration_draft: SubmitTest | None = None,
 ):
     """Fork a single observed draft into the requested refinement conditions."""
     if not 2 <= dispatch_limit <= ITERATIONS_PER_TURN:
@@ -135,7 +136,13 @@ def generate_pair(
             with span("agent.draft", arm="draft"):
                 source.agent.llm._submit_only = direct_draft
                 try:
-                    propose_draft(source, sandbox, initial, direct=direct_draft)
+                    if calibration_draft is None:
+                        propose_draft(source, sandbox, initial, direct=direct_draft)
+                    else:
+                        source.send_message(render("draft", issue=sandbox.case.instance.issue, patch=sandbox.case.patch)
+                                            + "\nFixed calibration draft:\n" + calibration_draft.source)
+                        initial(calibration_draft)
+
                 finally:
                     source.agent.llm._submit_only = False
         finally:

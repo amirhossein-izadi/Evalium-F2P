@@ -1,0 +1,11 @@
+--- a/sympy/parsing/sympy_parser.py
++++ b/sympy/parsing/sympy_parser.py
+@@ -1128,7 +1128,7 @@
+         ast.Eq: 'Eq'
+     }
+     def visit_Compare(self, node):
+-        if node.ops[0].__class__ in self.relational_operators:
++        if self.relational_operators.get(type(node.ops[0])) is not None:
+             sympy_class = self.relational_operators[node.ops[0].__class__]
+             right = self.visit(node.comparators[0])
+             left = self.visit(node.left)

@@ -29,6 +29,7 @@ class Experiment(BaseModel):
     version: Literal[1]
     instances: list[str] = Field(min_length=1)
     models: list[ModelRun] = Field(min_length=1)
+    judge: bool = False
     contrast: Literal["off", "condition", "disagreement"] = "disagreement"
     image_source: Literal["published", "build"] = "published"
     image_policy: Literal["missing", "cached"] = "missing"
@@ -102,7 +103,7 @@ def execute_models(plan, panels, output, cache, secrets_file):
     for model in plan.models:
         destination = output / "models" / model.label
         args = SimpleNamespace(instances=plan.instances, cache=cache, model=model.model, control=None,
-            contrast=plan.contrast != "off", contrast_mode=plan.contrast, base_examples=plan.base_examples,
+            judge=plan.judge, contrast=plan.contrast != "off", contrast_mode=plan.contrast, base_examples=plan.base_examples,
             prompt_profile=plan.prompt_profile, evidence_router=plan.evidence_router, generate=True, pull=False,
             image_source=plan.image_source, image_policy=plan.image_policy, image_pins=output / "images.json",
             secrets_file=secrets_file, budget_usd=model.budget_usd, resume=(destination / "cohort.json").exists())
@@ -124,6 +125,13 @@ def execute_models(plan, panels, output, cache, secrets_file):
         return report
     frozen = output / "frozen"
     publish_stage(frozen, lambda stage: freeze(candidates, stage, cache))
+    return evaluate_frozen(plan, panels, output, cache, report, complete)
+
+
+def evaluate_frozen(plan, panels, output, cache, report, complete):
+    """Run post-generation measurements against already sealed candidates."""
+    frozen = output / "frozen"
+    report_path = output / "results.json"
     entries = read_frozen(frozen)
     report.update(stage="post_freeze", frozen_candidates=len(entries))
     write_json(report_path, report)

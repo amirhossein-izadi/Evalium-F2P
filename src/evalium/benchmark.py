@@ -13,22 +13,27 @@ from .results import write_json
 ARMS = ("baseline", "guided")
 
 
-def run_paired(sandbox, provider, output, provenance, *, contrast=False, contrast_mode="condition",
+def generation_arms(*, contrast=False, judge=False):
+    return [*ARMS, *(["contrast"] if contrast else []), *(["judge"] if judge else [])]
+
+
+def run_paired(sandbox, provider, output, provenance, *, contrast=False, contrast_mode="condition", judge=False,
                base_examples=True, prompt_profile="testing", evidence_router=None):
     from .agent import generate_pair, select_candidate
     from .evaluation import final_score
     from .generation.selection import target_recovery
 
-    arms = (*ARMS, "contrast") if contrast else ARMS
+    arms = generation_arms(contrast=contrast, judge=judge)
+    study = {"dispatch_limit": 6, "draft_dispatch_limit": 6, "direct_draft": True} if judge else {}
     histories = generate_pair(sandbox, provider, output, arms, contrast_mode,
-                              base_examples=base_examples, prompt_profile=prompt_profile, evidence_router=evidence_router)
+                              base_examples=base_examples, prompt_profile=prompt_profile, evidence_router=evidence_router, **study)
     rows = []
     for arm in arms:
         run = output / arm
         if arm not in histories:
             rows.append({"arm": arm, "status": "no_shared_draft"})
             continue
-        selected, reason = select_candidate(histories[arm], prefer_revision_on_tie=contrast)
+        selected, reason = select_candidate(histories[arm], prefer_revision_on_tie=contrast or judge)
         candidate = (run / selected["artifact"]).read_bytes()
         if sha(candidate) != selected["sha256"]:
             raise ValueError(f"Screened candidate changed before scoring: {arm}")
@@ -44,7 +49,7 @@ def run_paired(sandbox, provider, output, provenance, *, contrast=False, contras
             "candidate_sha256": selected["sha256"],
             "generation": {"model": provider.model, "guided": arm != "baseline", "arm": arm,
                            "base_examples": base_examples, "evidence_router": evidence_router,
-                           "prefer_revision_on_equal_coverage": contrast,
+                           "prefer_revision_on_equal_coverage": contrast or judge,
                            "selected": selected["artifact"], "selection_reason": reason,
                            "behavior": selected["behavior"], "protocol": protocol},
             "score": score,

@@ -1,0 +1,211 @@
+{
+  "instance": "sympy__sympy-15809",
+  "model": "opencode-go/deepseek-v4.1-flash",
+  "settings": {
+    "input_cap": 32768,
+    "output_cap": 1800,
+    "reasoning_effort": null
+  },
+  "dispatch_cap_per_arm": 6,
+  "image": "sha256:106c6882b193223962fe6bf7ce76b14b3e395c7e0ffc64f5361b6a410a108ab7",
+  "cases": [
+    {
+      "missing": "Min",
+      "review": {
+        "status": "gap",
+        "evidence": "Zero-argument Min() and Max()",
+        "evidence_line": 1,
+        "input": "Min()",
+        "expected": "self.assertEqual(Min(), oo)",
+        "why_missed": "Draft only asserts Max() == -oo, never Min() == oo.",
+        "prompt_sha256": "fcf95ca6df263db4bc6867e9b7bfdf328e5a2c83822e45444a72b6464bdb1a35",
+        "input_sha256": "30d1153cc03eb87464f4e169a073dd86c2ff331d2ad94f9b13dad74241e530a0",
+        "finish_reason": "tool_calls",
+        "dispatches": 1,
+        "model": "opencode-go/deepseek-v4.1-flash"
+      },
+      "correct_suggestion": true,
+      "arms": {
+        "guided": {
+          "source": "import unittest\n\nfrom sympy import Max, Min, oo\n\n\nclass EmptyExtremaTest(unittest.TestCase):\n    def test_zero_argument_min_max_identities(self):\n        self.assertEqual(Max(), -oo)\n        self.assertEqual(Min(), oo)\n",
+          "selected_sha256": "11f0c2d55cf0491b3c0898b8cd790aa60d36c8bf35a306f81235b183c044804a",
+          "f2p": true,
+          "selection": "behavioral_revision_with_equal_changed_coverage",
+          "wrong_value_outcome": "rejected",
+          "value_substitutions": {
+            "Min": "rejected",
+            "Max": "rejected"
+          },
+          "usage": {
+            "dispatch_count": 3,
+            "dispatch_limit": 6,
+            "usage_complete": true,
+            "reported_token_totals": {
+              "prompt_tokens": 18945,
+              "completion_tokens": 925,
+              "cache_read_tokens": 11136,
+              "cache_write_tokens": 0,
+              "reasoning_tokens": 245
+            },
+            "estimated_cost_usd_without_cache_discount": 0.0033967499999999996
+          }
+        },
+        "judge": {
+          "source": "import unittest\n\nfrom sympy import Max, Min, oo\n\n\nclass TestEmptyMinMax(unittest.TestCase):\n    def test_zero_argument_extrema_return_identities(self):\n        self.assertEqual(Min(), oo)\n        self.assertEqual(Max(), -oo)\n",
+          "selected_sha256": "13bee6b961571adc8972637e9c7b61380a84ad52b2340e7c848df8b0848ab23a",
+          "f2p": true,
+          "selection": "behavioral_revision_with_equal_changed_coverage",
+          "wrong_value_outcome": "rejected",
+          "value_substitutions": {
+            "Min": "rejected",
+            "Max": "rejected"
+          },
+          "usage": {
+            "dispatch_count": 5,
+            "dispatch_limit": 6,
+            "usage_complete": true,
+            "reported_token_totals": {
+              "prompt_tokens": 29624,
+              "completion_tokens": 1607,
+              "cache_read_tokens": 19456,
+              "cache_write_tokens": 0,
+              "reasoning_tokens": 650
+            },
+            "estimated_cost_usd_without_cache_discount": 0.0054078
+          }
+        }
+      },
+      "draft_outcome": "accepted",
+      "converted": true
+    },
+    {
+      "missing": "Max",
+      "review": {
+        "status": "gap",
+        "evidence": "Right now `Min()` and `Max()` with no arguments raise `ValueError: The Max/Min functions must have arguments.`. It might be mathematically more convenient to have them return `oo` and `-oo`, respectively. See [link omitted] for why these are valid answers mathematically. ",
+        "evidence_line": 2,
+        "input": "Max()",
+        "expected": "Max() == -oo",
+        "why_missed": "Draft only asserts Min() and never checks the Max() identity.",
+        "prompt_sha256": "fcf95ca6df263db4bc6867e9b7bfdf328e5a2c83822e45444a72b6464bdb1a35",
+        "input_sha256": "f7b11f34bee1130dd14d9b45101ee76f1b651cb85bb608c503662921b32845a1",
+        "finish_reason": "tool_calls",
+        "dispatches": 1,
+        "model": "opencode-go/deepseek-v4.1-flash"
+      },
+      "correct_suggestion": true,
+      "arms": {
+        "guided": {
+          "source": "import unittest\n\nfrom sympy import Max, Min, oo\n\n\nclass EmptyExtrema(unittest.TestCase):\n    def test_zero_argument_min_max(self):\n        self.assertEqual(Min(), oo)\n        self.assertEqual(Max(), -oo)\n",
+          "selected_sha256": "78bd1fbf4b0312f2f31c866ad0db3ec3d38fc1a25298bbda5d35cdbfb0bc67f5",
+          "f2p": true,
+          "selection": "behavioral_revision_with_equal_changed_coverage",
+          "wrong_value_outcome": "rejected",
+          "value_substitutions": {
+            "Min": "rejected",
+            "Max": "rejected"
+          },
+          "usage": {
+            "dispatch_count": 4,
+            "dispatch_limit": 6,
+            "usage_complete": true,
+            "reported_token_totals": {
+              "prompt_tokens": 28435,
+              "completion_tokens": 1955,
+              "cache_read_tokens": 18816,
+              "cache_write_tokens": 0,
+              "reasoning_tokens": 1055
+            },
+            "estimated_cost_usd_without_cache_discount": 0.00543825
+          }
+        },
+        "judge": {
+          "source": "import unittest\n\nfrom sympy import Max, Min, oo\n\n\nclass EmptyExtrema(unittest.TestCase):\n    def test_empty_min_max_identities(self):\n        self.assertEqual(Min(), oo)\n        self.assertEqual(Max(), -oo)\n",
+          "selected_sha256": "393feae55fb7cc952434c5fb833be67483fdef59cd6b7030a3e1b61afba9bef6",
+          "f2p": true,
+          "selection": "behavioral_revision_with_equal_changed_coverage",
+          "wrong_value_outcome": "rejected",
+          "value_substitutions": {
+            "Min": "rejected",
+            "Max": "rejected"
+          },
+          "usage": {
+            "dispatch_count": 3,
+            "dispatch_limit": 6,
+            "usage_complete": true,
+            "reported_token_totals": {
+              "prompt_tokens": 13039,
+              "completion_tokens": 978,
+              "cache_read_tokens": 8448,
+              "cache_write_tokens": 0,
+              "reasoning_tokens": 396
+            },
+            "estimated_cost_usd_without_cache_discount": 0.0025426499999999996
+          }
+        }
+      },
+      "draft_outcome": "accepted",
+      "converted": true
+    },
+    {
+      "missing": null,
+      "review": {
+        "status": "abstain",
+        "prompt_sha256": "fcf95ca6df263db4bc6867e9b7bfdf328e5a2c83822e45444a72b6464bdb1a35",
+        "input_sha256": "46530b93fd9eeeef77e4cd8ac84e75a260c0842e37f5e394dd05e45968beb817",
+        "finish_reason": "tool_calls",
+        "dispatches": 1,
+        "model": "opencode-go/deepseek-v4.1-flash"
+      },
+      "correct_suggestion": false,
+      "arms": {
+        "guided": {
+          "source": "import unittest\nfrom sympy import Max, Min, oo\n\n\nclass EmptyExtrema(unittest.TestCase):\n    def test_identities(self):\n        self.assertEqual(Min(), oo)\n        self.assertEqual(Max(), -oo)\n",
+          "selected_sha256": "a6179fe23c976c39b62b70e6928e5318de7db5c5e554c14240d87183db2abbda",
+          "f2p": true,
+          "selection": "behavioral_revision_with_equal_changed_coverage",
+          "value_substitutions": {
+            "Min": "rejected",
+            "Max": "rejected"
+          },
+          "usage": {
+            "dispatch_count": 3,
+            "dispatch_limit": 6,
+            "usage_complete": true,
+            "reported_token_totals": {
+              "prompt_tokens": 20703,
+              "completion_tokens": 937,
+              "cache_read_tokens": 12288,
+              "cache_write_tokens": 0,
+              "reasoning_tokens": 443
+            },
+            "estimated_cost_usd_without_cache_discount": 0.00366765
+          }
+        },
+        "judge": {
+          "source": "import unittest\nfrom sympy import Max, Min, oo\n\n\nclass EmptyExtrema(unittest.TestCase):\n    def test_identities(self):\n        self.assertEqual(Min(), oo)\n        self.assertEqual(Max(), -oo)\n",
+          "selected_sha256": "a6179fe23c976c39b62b70e6928e5318de7db5c5e554c14240d87183db2abbda",
+          "f2p": true,
+          "selection": "behavioral_revision_with_equal_changed_coverage",
+          "value_substitutions": {
+            "Min": "rejected",
+            "Max": "rejected"
+          },
+          "usage": {
+            "dispatch_count": 4,
+            "dispatch_limit": 6,
+            "usage_complete": true,
+            "reported_token_totals": {
+              "prompt_tokens": 19418,
+              "completion_tokens": 1792,
+              "cache_read_tokens": 11264,
+              "cache_write_tokens": 0,
+              "reasoning_tokens": 1010
+            },
+            "estimated_cost_usd_without_cache_discount": 0.0039879
+          }
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,27 @@
+{
+  "instance": "sympy__sympy-15345",
+  "base_commit": "9ef28fba5b4d6d0168237c9c005a550e6dc27d81",
+  "patch_sha256": "01884b688700d11ed265c954ad158d868100ff81afd5955e7ead7ca25d5e8e35",
+  "witness": "witness.py",
+  "witness_sha256": "dca8ac03417601c771fced034beec95d11ffb3074f16b5859e116a702b9a3a0b",
+  "variants": [
+    {
+      "id": "max_only",
+      "role": "partial_fix",
+      "patch": "max_only.patch",
+      "sha256": "9d7038790523e7f8977ab1b422f2426bb8c622630bb8d9d947d4423d9b1d780c"
+    },
+    {
+      "id": "min_only",
+      "role": "partial_fix",
+      "patch": "min_only.patch",
+      "sha256": "08abf0996dba36848f3550ad4c8cbd3ede604d8e2919084a27341feef7a7906d"
+    },
+    {
+      "id": "delegate",
+      "role": "accepted_control",
+      "patch": "delegate.patch",
+      "sha256": "4237e6fd77582198c0f3828d1df0020e1a5194344d8f99ef2d207510c77647a4"
+    }
+  ]
+}

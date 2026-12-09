@@ -8,7 +8,7 @@ import subprocess
 import tempfile
 
 from .case import Instance, available_cases, prepare, sha
-from .sandbox import Sandbox
+from .sandbox import Sandbox, reference_verdict
 from .coverage import stable_coverage
 
 VERIFIED_PARQUET_SHA256 = "a45b1fe4e2f0c8390b2b2938ac83e92ed5979000856808f3679c07812e9e6dcd"
@@ -110,12 +110,15 @@ def comparison_sandbox(instance_id, cache, image, official, *, pinned=None, sour
 
 def compare_instance(frozen, rows, original, sandbox, native):
     instance_id = original["instance_id"]
+    if sandbox.case.instance.instance_id != instance_id or any(row["instance"] != instance_id for row in rows):
+        raise ValueError("Frozen tests and developer patch target different instances")
     selectors = json.loads(original["FAIL_TO_PASS"])
     patch = original["test_patch"].encode()
     report = {"instance": instance_id, "developer_patch_sha256": sha(patch),
               "developer_tests": selectors, "image_id": sandbox.image}
-    from .developer_selectors import developer_panel
-    selection = developer_panel(native, selectors)
+    from .developer_selectors import developer_panel, frozen_patch_paths, selector_observations
+    paths = frozen_patch_paths(sandbox.case.base, patch)
+    selection = developer_panel(native, selectors, changed_files=paths)
     if selection is None:
         return {**report, "status": "unsupported_developer_selectors"}
     # A test patch with overlapping production changes cannot provide an
@@ -127,9 +130,6 @@ def compare_instance(frozen, rows, original, sandbox, native):
         for revision in ("base", "head"):
             snapshot = Path(tmp) / revision
             shutil.copytree(getattr(case, revision), snapshot, symlinks=True)
-            files = subprocess.run(["git", "apply", "--numstat", "-z", "-"], cwd=snapshot,
-                                   input=patch, capture_output=True, check=True).stdout.split(b"\0")
-            paths = [line.split(b"\t", 2)[-1].decode() for line in files if line]
             if any(path in sandbox.changed for path in paths):
                 return {**report, "status": "developer_patch_overlaps_measured_production"}
             applied = subprocess.run(["git", "apply", "-"], cwd=snapshot, input=patch, capture_output=True)
@@ -146,18 +146,34 @@ def compare_instance(frozen, rows, original, sandbox, native):
                 for ob in observations[revision])}
         base_failed = stable_calls("base", "failed")
         head_passed = stable_calls("head", "passed")
-        relevant = sorted(base_failed & head_passed)
+        reference = {
+            name: reference_verdict([
+                obs for revision in ("base", "head")
+                for obs in selector_observations(observations[revision], name)
+            ], case.instance) for name in selectors
+        }
+        relevant = sorted(name for name, score in reference.items() if score["behavioral_candidate"])
+        p2p = {"passed": False}
+        if relevant:
+            clean = [sandbox.observe(revision, b"", "panel") for revision in ("base", "head")]
+            workers["head"].native_panel = {"preexisting": native, "selected": developer_panel(native, relevant, changed_files=paths)}
+            joint = workers["head"].observe("head", b"", "developer_combined")
+            p2p = {"baseline": clean, "with_candidate": joint,
+                   "passed": all(r["status"] == "passed" for r in clean)
+                   and joint["status"] == "passed" and joint.get("panel", {}).get("status") == "passed"}
+            if not p2p["passed"]:
+                relevant = []
         comparable = []
         if relevant:
             if set(relevant) == expected:
                 comparable = observations["head"]
             else:
-                workers["head"].native_panel = developer_panel(native, relevant)
+                workers["head"].native_panel = developer_panel(native, relevant, changed_files=paths)
                 comparable = [workers["head"].observe("head", b"", "panel") for _ in range(3)]
         measures = ("changed_lines", "changed_branches", "test_body_changed_lines", "test_body_changed_branches")
         human_coverage = {measure: stable_coverage(comparable, measure) for measure in measures}
         from .review import test_excerpt
-        review_sources = {name: test_excerpt(Path(tmp) / "head", name) for name in relevant}
+        review_sources = {name: test_excerpt(Path(tmp) / "head", name, changed_files=paths) for name in relevant}
     generated = []
     for row in rows:
         stored = json.loads((frozen / row["report"]).read_bytes())
@@ -180,7 +196,8 @@ def compare_instance(frozen, rows, original, sandbox, native):
             "review_sources": review_sources, "developer_relevant_tests": relevant, "developer_head_failures": sorted(expected - head_passed),
             "developer_without_stable_base_failure": sorted(expected - base_failed),
             "developer_base_passes": sorted(stable_calls("base", "passed")),
-            "developer": observations, "relevant_subset_head": comparable, "generated": generated}
+            "developer": observations, "reference_by_selector": reference, "p2p": p2p,
+            "relevant_subset_head": comparable, "generated": generated}
 
 
 def compare_developer(frozen: Path, dataset: Path, output: Path, cache: Path, image: str, official=False):

@@ -1,0 +1,190 @@
+{
+  "sympy__sympy-15345": {
+    "developer_selectors": [
+      "test_Function"
+    ],
+    "arms": {
+      "baseline": {
+        "candidate_sha256": "a78694af00a34320a483bfe6972dc439f9ed2d8d87ba3c59d26644505bdd4c1e",
+        "scopes": {
+          "changed_lines": {
+            "eligible": 1,
+            "shared": 1,
+            "generated_only": 0,
+            "developer_only": 0
+          },
+          "changed_branches": {
+            "eligible": 0,
+            "shared": 0,
+            "generated_only": 0,
+            "developer_only": 0
+          },
+          "test_body_changed_lines": {
+            "eligible": 1,
+            "shared": 0,
+            "generated_only": 0,
+            "developer_only": 0
+          },
+          "test_body_changed_branches": {
+            "eligible": 0,
+            "shared": 0,
+            "generated_only": 0,
+            "developer_only": 0
+          }
+        }
+      },
+      "guided": {
+        "candidate_sha256": "a78694af00a34320a483bfe6972dc439f9ed2d8d87ba3c59d26644505bdd4c1e",
+        "scopes": {
+          "changed_lines": {
+            "eligible": 1,
+            "shared": 1,
+            "generated_only": 0,
+            "developer_only": 0
+          },
+          "changed_branches": {
+            "eligible": 0,
+            "shared": 0,
+            "generated_only": 0,
+            "developer_only": 0
+          },
+          "test_body_changed_lines": {
+            "eligible": 1,
+            "shared": 0,
+            "generated_only": 0,
+            "developer_only": 0
+          },
+          "test_body_changed_branches": {
+            "eligible": 0,
+            "shared": 0,
+            "generated_only": 0,
+            "developer_only": 0
+          }
+        }
+      },
+      "judge": {
+        "candidate_sha256": "15fe948b237978c84cae13933406819edd7d5e8d06e48af1e946a829b8d1010e",
+        "scopes": {
+          "changed_lines": {
+            "eligible": 1,
+            "shared": 1,
+            "generated_only": 0,
+            "developer_only": 0
+          },
+          "changed_branches": {
+            "eligible": 0,
+            "shared": 0,
+            "generated_only": 0,
+            "developer_only": 0
+          },
+          "test_body_changed_lines": {
+            "eligible": 1,
+            "shared": 0,
+            "generated_only": 0,
+            "developer_only": 0
+          },
+          "test_body_changed_branches": {
+            "eligible": 0,
+            "shared": 0,
+            "generated_only": 0,
+            "developer_only": 0
+          }
+        }
+      }
+    }
+  },
+  "sympy__sympy-24661": {
+    "developer_selectors": [
+      "test_issue_24288"
+    ],
+    "arms": {
+      "baseline": {
+        "candidate_sha256": "d2229202188653140673125bd6fccf054145628ca3983edd1d9d6a37e50c343d",
+        "scopes": {
+          "changed_lines": {
+            "eligible": 9,
+            "shared": 8,
+            "generated_only": 0,
+            "developer_only": 0
+          },
+          "changed_branches": {
+            "eligible": 2,
+            "shared": 1,
+            "generated_only": 0,
+            "developer_only": 0
+          },
+          "test_body_changed_lines": {
+            "eligible": 9,
+            "shared": 6,
+            "generated_only": 0,
+            "developer_only": 0
+          },
+          "test_body_changed_branches": {
+            "eligible": 2,
+            "shared": 1,
+            "generated_only": 0,
+            "developer_only": 0
+          }
+        }
+      },
+      "guided": {
+        "candidate_sha256": "d06992437754d88a43faa621074ad71fc59346f2c9c10bae45dd85508e29a875",
+        "scopes": {
+          "changed_lines": {
+            "eligible": 9,
+            "shared": 8,
+            "generated_only": 0,
+            "developer_only": 0
+          },
+          "changed_branches": {
+            "eligible": 2,
+            "shared": 1,
+            "generated_only": 0,
+            "developer_only": 0
+          },
+          "test_body_changed_lines": {
+            "eligible": 9,
+            "shared": 6,
+            "generated_only": 0,
+            "developer_only": 0
+          },
+          "test_body_changed_branches": {
+            "eligible": 2,
+            "shared": 1,
+            "generated_only": 0,
+            "developer_only": 0
+          }
+        }
+      },
+      "judge": {
+        "candidate_sha256": "d06992437754d88a43faa621074ad71fc59346f2c9c10bae45dd85508e29a875",
+        "scopes": {
+          "changed_lines": {
+            "eligible": 9,
+            "shared": 8,
+            "generated_only": 0,
+            "developer_only": 0
+          },
+          "changed_branches": {
+            "eligible": 2,
+            "shared": 1,
+            "generated_only": 0,
+            "developer_only": 0
+          },
+          "test_body_changed_lines": {
+            "eligible": 9,
+            "shared": 6,
+            "generated_only": 0,
+            "developer_only": 0
+          },
+          "test_body_changed_branches": {
+            "eligible": 2,
+            "shared": 1,
+            "generated_only": 0,
+            "developer_only": 0
+          }
+        }
+      }
+    }
+  }
+}

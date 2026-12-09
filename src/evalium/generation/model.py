@@ -135,7 +135,12 @@ class BudgetedLLM(LLM):
         # OpenHands 1.66 calls this for each sync and async chat transport attempt.
         request = super()._prepare_transport_kwargs(**kwargs)
         self._go_headers(request)
-        if self.evalium_effort:
+        review_tools = [t.get("function", {}).get("name") for t in request.get("tools") or []]
+        if (review_tools == ["record_review"] and self.base_url == f"{GO}/openai/v1"
+                and self.model == "openai/deepseek-v4.1-flash"):
+            request.pop("reasoning_effort", None)
+            request["extra_body"] = {**(request.get("extra_body") or {}), "thinking": {"type": "disabled"}}
+        elif self.evalium_effort:
             request["reasoning_effort"] = self.evalium_effort
         elif self._no_provider_reasoning and self.base_url != f"{GO}/openai/v1":
             request["extra_body"] = {**(request.get("extra_body") or {}), "reasoning": {"effort": "none"},

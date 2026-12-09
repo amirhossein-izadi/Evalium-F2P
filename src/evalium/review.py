@@ -19,10 +19,17 @@ RUBRIC = {
 }
 
 
-def test_excerpt(root, selector):
+def test_excerpt(root, selector, changed_files=None):
     """Extract the selected developer function or method, including decorators."""
     if "::" not in selector:
-        selector = django_source_selector(root, selector)
+        from .sympy_selectors import resolve_sympy_selectors, sympy_selector
+        if sympy_selector(selector):
+            try:
+                selector = resolve_sympy_selectors(root, [selector], changed_files)[selector]
+            except (ValueError, SyntaxError, OSError):
+                return None
+        else:
+            selector = django_source_selector(root, selector)
         if selector is None:
             return None
     file, *names = selector.split("[", 1)[0].split("::")

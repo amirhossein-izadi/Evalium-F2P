@@ -3,6 +3,7 @@
 This standard-library-only module is also mounted in historical worker images.
 """
 import re
+import subprocess
 from pathlib import Path, PurePosixPath
 
 
@@ -40,7 +41,13 @@ def django_source_selector(root, display_selector):
     return "::".join([files[0], owner, method]) if len(files) == 1 else None
 
 
-def developer_panel(native, selectors):
+def frozen_patch_paths(root, patch):
+    rows = subprocess.run(["git", "apply", "--numstat", "-z", "-"], cwd=root, input=patch,
+                          capture_output=True, check=True).stdout.split(b"\0")
+    return [row.split(b"\t", 2)[-1].decode() for row in rows if row]
+
+
+def developer_panel(native, selectors, *, changed_files=None):
     """Build the existing testbed command with precisely the requested test IDs."""
     if (not selectors or any(not isinstance(s, str) or not s for s in selectors)
             or len(set(selectors)) != len(selectors)):
@@ -51,6 +58,14 @@ def developer_panel(native, selectors):
             if "::" not in selector or path.is_absolute() or ".." in path.parts or selector.startswith("-"):
                 return None
         return {**native, "pytest": list(selectors)}
+    if native.get("family") == "sympy":
+        from .sympy_selectors import sympy_selector
+        if not native.get("command") or not all(sympy_selector(s) for s in selectors):
+            return None
+        panel = {**native, "sympy_selectors": list(selectors)}
+        if changed_files is not None:
+            panel["changed_test_files"] = list(changed_files)
+        return panel
     if native.get("family") != "django":
         return None
     command = native.get("command", [])
@@ -62,6 +77,36 @@ def developer_panel(native, selectors):
     return {**native, "command": [*command[:-1], *labels.values()], "django_selectors": labels}
 
 
+def production_frames(frames):
+    result = []
+    for filename, line, function in frames:
+        path = PurePosixPath(filename)
+        if path.parts[:2] not in {("/", "repo"), ("/", "testbed")}:
+            continue
+        if ({"tests", "testing", "test"} & set(path.parts[2:]) or path.name.startswith("test_")
+                or path.name.endswith("_test.py") or path.name in {"test.py", "tests.py", "conftest.py"}):
+            continue
+        result.append({"path": "/".join(path.parts[2:]), "line": int(line), "function": function})
+    return result[-4:]
+
+
+def selector_observations(observations, selector):
+    """Adapt runner events into the same observation shape as a generated test."""
+    result = []
+    for run in observations:
+        status = run.get("calls", {}).get(selector, "unmeasured")
+        failure = run.get("call_failures", {}).get(selector, {})
+        if run.get("exit_code") not in (None, 0, 1):
+            status = "runner_error"
+        elif selector in run.get("setup_or_teardown_errors", []):
+            status = "setup_error"
+        elif status == "failed":
+            status = "assertion_failure" if failure.get("exception") == "AssertionError" else "error"
+        result.append({**failure, "status": status, "test": selector, "revision": run.get("revision"),
+                       "detail": failure.get("detail", failure.get("message", ""))})
+    return result
+
+
 def _failure_detail(label, block):
     # Use the final traceback, since errors during exception handling can replace
     # the original failure. Abstain on fixture errors and inherited test frames
@@ -71,14 +116,14 @@ def _failure_detail(label, block):
     trace = block.rsplit("Traceback (most recent call last):", 1)[-1]
     module, _, method = label.rsplit(".", 2)
     endings = tuple("/" + path for path in _source_paths(module))
-    frames = re.findall(r'^  File "([^"]+)", line \d+, in (\S+)\s*$', trace, re.M)
+    frames = re.findall(r'^  File "([^"]+)", line (\d+), in (\S+)\s*$', trace, re.M)
     in_body = any(name == method and ("/" + path).endswith(endings)
-                  for path, name in frames)
+                  for path, _, name in frames)
     exception = re.search(r"^([\w.]+)(?::([^\n]*))?$", trace, re.M)
     if not frames or not exception:
         return None
     return {"exception": exception[1].split(".")[-1], "in_test_body": in_body,
-            "message": exception[0][:1200]}
+            "message": exception[0][:1200], "detail": block[-3500:], "production_frames": production_frames(frames)}
 
 
 def django_result(output, exit_code, selectors):

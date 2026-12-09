@@ -1,4 +1,6 @@
 """Container entry point. Compatible with the historical CPython 3.9 snapshot."""
+from collections import Counter
+from hashlib import sha256
 import importlib.util
 import inspect
 import json
@@ -11,6 +13,10 @@ import traceback
 import unittest
 
 sys.path[:0] = ["/worker-lib", "/coverage-lib", "/repo"]
+if __package__:
+    from ..developer_selectors import production_frames
+else:
+    from developer_selectors import production_frames
 from coverage import Coverage, CoveragePlugin
 from coverage.python import PythonFileReporter
 
@@ -59,6 +65,12 @@ def load_candidate(path="/candidate.py"):
 
 
 class Result(unittest.TestResult):
+    def __init__(self, candidate):
+        super().__init__()
+        self.candidate = str(Path(candidate).resolve())
+        self.subtest_counts = Counter()
+        self.subtest_failures = []
+
     def startTest(self, test):
         super().startTest(test)
         self.test_id = test.id()
@@ -70,45 +82,71 @@ class Result(unittest.TestResult):
 
     def addFailure(self, test, err):
         super().addFailure(test, err)
-        self.record(test, err, "assertion_failure")
+        self.failure = self.failure_record(test, err, "assertion_failure")
 
     def addError(self, test, err):
         super().addError(test, err)
-        self.record(test, err, "error")
+        self.failure = self.failure_record(test, err, "error")
 
-    def record(self, test, err, status):
+    def addSubTest(self, test, subtest, err):
+        super().addSubTest(test, subtest, err)
+        identity = subtest.id()
+        self.subtest_counts[identity] += 1
+        if err is not None:
+            status = "assertion_failure" if err[0] is AssertionError else "error"
+            record = self.failure_record(test, err, status)
+            record.update(subtest=identity, occurrence=self.subtest_counts[identity], message=str(err[1]))
+            self.subtest_failures.append(record)
+
+    def failure_record(self, test, err, status):
         frames = traceback.extract_tb(err[2])
         method = getattr(test, "_testMethodName", None)
-        test_lines = [f.lineno for f in frames if f.filename == "/candidate.py" and f.name == method]
+        test_lines = [f.lineno for f in frames if f.filename == self.candidate and f.name == method]
         in_body = bool(test_lines)
-        production = []
-        for frame in frames:
-            path = Path(frame.filename)
-            if path.parts[:2] in {("/", "repo"), ("/", "testbed")} and not (
-                    {"tests", "testing", "test"} & set(path.parts[2:])
-                    or path.name.startswith("test_") or path.name.endswith("_test.py")):
-                production.append({"path": "/".join(path.parts[2:]), "line": frame.lineno, "function": frame.name})
-        self.failure = dict(status=status, test=test.id(), in_test_body=in_body, production_frames=production[-4:],
+        production = production_frames((frame.filename, frame.lineno, frame.name) for frame in frames)
+        return dict(status=status, test=test.id(), in_test_body=in_body, production_frames=production[-4:],
                             test_line=test_lines[-1] if test_lines else None,
                             exception_bases=[cls.__name__ for cls in err[0].__mro__],
                             exception=err[0].__name__, detail=self._exc_info_to_string(err, test)[-3500:])
 
 
-def run_suite(suite):
+def run_suite(suite, candidate="/candidate.py"):
     if suite.countTestCases() != 1:
         return {"status": "invalid_test_count"}
-    result = Result()
+    result = Result(candidate)
     suite.run(result)
-    if hasattr(result, "failure"):
-        return result.failure
-    if (result.errors or result.failures or result.skipped or result.expectedFailures
-            or result.unexpectedSuccesses or result.testsRun != 1):
-        return {"status": "nonstandard_outcome"}
+    unknown = {"status": "nonstandard_outcome"}
+    if result.skipped or result.expectedFailures or result.unexpectedSuccesses or result.testsRun != 1:
+        return unknown
+    if result.subtest_failures:
+        cases = result.subtest_failures
+        if (result.errors or len(result.failures) != len(cases) or hasattr(result, "failure")
+                or any(c["status"] != "assertion_failure" or not c["in_test_body"] for c in cases)):
+            return unknown
+        keys = sorted((c["subtest"], c["occurrence"], c["test_line"], c["message"]) for c in cases)
+        digest = sha256(json.dumps(keys, separators=(",", ":")).encode()).hexdigest()
+        # Store one readable representative trace and the exact identity of all
+        # failures. Replay matching compares the digest across base/variant runs.
+        failure = cases[0].copy()
+        lines = {case["test_line"] for case in cases}
+        failure.update(test_line=next(iter(lines)) if len(lines) == 1 else None,
+                       subtest_failure_digest=digest, subtest_failure_count=len(keys),
+                       subtest_failures=[{"id": key[0], "occurrence": key[1], "line": key[2],
+                                          "message": key[3][-500:]} for key in keys[:8]])
+        return failure
+    if result.errors or result.failures:
+        if hasattr(result, "failure") and len(result.errors) + len(result.failures) == 1:
+            return result.failure
+        return unknown
     return {"status": "passed", "test": result.test_id}
 
 
 def run_panel(selectors):
     options = []
+    if isinstance(selectors, dict) and "sympy_selectors" in selectors:
+        from developer_selectors import production_frames
+        from sympy_selectors import run_sympy_panel
+        return run_sympy_panel(selectors, body_context, production_frames)
     if isinstance(selectors, dict) and "command" in selectors:
         env = dict(os.environ, **selectors.get("env", {}))
         env["PATH"] = str(Path(sys.executable).parent) + os.pathsep + env.get("PATH", "")
@@ -148,8 +186,14 @@ def run_panel(selectors):
                 info = call.excinfo
                 name = getattr(item, "originalname", None) or item.name.split("[")[0]
                 body = any(str(frame.path) == str(item.fspath) and frame.name == name for frame in info.traceback)
-                self.failures[item.nodeid] = {"exception": info.type.__name__, "in_test_body": body,
-                                              "message": str(info.value)[-1200:]}
+                tb = info.value.__traceback__
+                frames = traceback.extract_tb(tb)
+                detail = "".join(traceback.format_exception(info.type, info.value, tb))[-3500:]
+                self.failures[item.nodeid] = {
+                    "production_frames": production_frames((f.filename, f.lineno, f.name) for f in frames),
+                    "exception": info.type.__name__, "exception_bases": [cls.__name__ for cls in info.type.__mro__],
+                    "in_test_body": body, "detail": detail, "message": str(info.value)[-1200:],
+                }
 
         def pytest_runtest_logreport(self, report):
             if report.when == "call":
@@ -220,10 +264,13 @@ def observe(mode, panel, changed, repo=Path("/repo"), candidate="/candidate.py")
     cov.set_option("run:plugins", [__name__])
     cov.start()
     try:
-        if mode == "panel":
+        if mode == "developer_combined":
+            result = run_panel(panel["selected"])
+            result["panel"] = run_panel(panel["preexisting"])
+        elif mode == "panel":
             result = run_panel(panel)
         else:
-            result = run_suite(load_candidate(candidate))
+            result = run_suite(load_candidate(candidate), candidate)
             if mode == "combined":
                 result["panel"] = run_panel(panel)
     except Exception as exc:

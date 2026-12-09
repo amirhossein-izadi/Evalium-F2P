@@ -36,6 +36,8 @@ class ResearchHarnessTests(unittest.TestCase):
         compare_models({"a": study(), "b": study()})
         with self.assertRaisesRegex(ValueError, "contrast modes"):
             compare_models({"a": study(), "b": study(contrast_mode="condition")})
+        with self.assertRaisesRegex(ValueError, "reviewer budgets"):
+            compare_models({"a": study(), "b": study(review_protocol={"stage_call_limit": 7})})
         with self.assertRaisesRegex(ValueError, "model settings"):
             compare_models({"a": study(), "b": study(model_settings={"input_cap": None})})
 

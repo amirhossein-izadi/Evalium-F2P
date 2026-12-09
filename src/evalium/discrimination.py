@@ -9,8 +9,11 @@ import subprocess
 import tempfile
 
 from .case import Instance, prepare, sha
-from .sandbox import Sandbox
+from .developer_selectors import selector_observations
+from .sandbox import Sandbox, failure_signature
 from .study import VERIFIED_PARQUET_SHA256, compare_instance, read_frozen
+
+PANEL_REPEATS = 3
 
 
 def outcome(observations, expected_test):
@@ -24,8 +27,10 @@ def outcome(observations, expected_test):
         if (r["status"] != "assertion_failure" or r.get("exception") != "AssertionError"
                 or not r.get("in_test_body")):
             return "inconclusive"
-        detail = r.get("detail", "").splitlines()
-        signatures.add((r["test"], detail[-1] if detail else ""))
+        signature = failure_signature(r)
+        if not signature[-1]:
+            return "inconclusive"
+        signatures.add(signature)
     return "rejected" if len(signatures) == 1 else "inconclusive"
 
 
@@ -90,27 +95,16 @@ def developer_profile(replay, patch, selectors, native, work):
     applied = subprocess.run(["git", "apply", "-"], cwd=snapshot, input=patch, capture_output=True)
     if applied.returncode:
         return {"status": "developer_patch_apply_failed"}
-    from .developer_selectors import developer_panel
-    selection = developer_panel(native, selectors)
+    from .developer_selectors import developer_panel, frozen_patch_paths
+    selection = developer_panel(native, selectors, changed_files=frozen_patch_paths(snapshot, patch))
     if selection is None:
         return {"status": "unsupported_developer_selectors"}
     worker = Sandbox(replace(replay.case, head=snapshot), replay.image, platform=replay.platform,
                      python=replay.python, native_panel=selection)
     worker.changed = {}
-    observations = [worker.observe("head", b"", "panel") for _ in range(3)]
-    verdicts = {}
-    for test in selectors:
-        normalized = []
-        for ob in observations:
-            status = ob.get("calls", {}).get(test)
-            failure = ob.get("call_failures", {}).get(test, {})
-            if test in ob.get("setup_or_teardown_errors", []):
-                status = "setup_error"
-            normalized.append({"status": "assertion_failure" if status == "failed" else status, "test": test,
-                               "exception": failure.get("exception"), "in_test_body": failure.get("in_test_body"),
-                               "detail": failure.get("message", "")})
-        verdicts[test] = outcome(normalized, test)
-    return {"status": "measured", "outcomes": verdicts, "observations": observations}
+    observations = [worker.observe("head", b"", "panel") for _ in range(PANEL_REPEATS)]
+    return {"status": "measured", "instance": replay.case.instance.instance_id,
+            "image_id": replay.image, "developer_patch_sha256": sha(patch), "observations": observations}
 
 
 def measure(sandbox, panel_path, frozen, entries, developer=None):
@@ -172,7 +166,7 @@ def measure(sandbox, panel_path, frozen, entries, developer=None):
             # Original head line coordinates do not describe a variant.
             replay.changed = {}
             panel_obs = replay.observe("head", b"", "panel")
-            witness_obs = [replay.observe("head", witness) for _ in range(3)]
+            witness_obs = [replay.observe("head", witness) for _ in range(PANEL_REPEATS)]
             result.update(preexisting_panel=panel_obs, witness=witness_obs)
             expected = "accepted" if variant["role"] == "accepted_control" else "rejected"
             witness_test = witness_reference["observations"][0].get("test")
@@ -181,7 +175,7 @@ def measure(sandbox, panel_path, frozen, entries, developer=None):
                 continue
             result["status"] = "calibrated"
             for source, row in candidates:
-                obs = [replay.observe("head", source) for _ in range(3)]
+                obs = [replay.observe("head", source) for _ in range(PANEL_REPEATS)]
                 kinds = Counter(
                     (o.get("status"), o.get("exception"), bool(o.get("in_test_body"))) for o in obs
                 )
@@ -193,44 +187,118 @@ def measure(sandbox, panel_path, frozen, entries, developer=None):
                     ],
                 }
             if selectors:
-                result["developer"] = developer_profile(replay, developer["test_patch"].encode(), selectors, native, work)
+                result["developer"] = {**developer_profile(replay, developer["test_patch"].encode(), selectors, native, work),
+                                       "variant_sha256": variant["sha256"]}
     return score_panel(report)
 
 
+def panel_metrics(variants, records, reference_eligible):
+    """Finite-panel identification bounds include all planned variants in each denominator."""
+    counts = {}
+    bounds = {}
+    for role, success in (("partial_fix", "rejected"), ("accepted_control", "accepted")):
+        values = Counter()
+        for name, variant in variants.items():
+            if variant["role"] == role:
+                record = records.get(name, {})
+                value = record.get("outcome", "unmeasured") if variant.get("status") == "calibrated" else "unmeasured"
+                values[value] += 1
+        counts[role] = {k: values[k] for k in ("accepted", "rejected", "inconclusive", "unmeasured")}
+        total = sum(values.values())
+        lower = values[success]
+        bounds[role] = {"minimum": lower, "maximum": lower + values["unmeasured"] + values["inconclusive"],
+                        "total": total}
+    controls = counts["accepted_control"]
+    accepts = False if controls["rejected"] else None
+    if controls["accepted"] == bounds["accepted_control"]["total"]:
+        accepts = True
+    faulty = bounds["partial_fix"]
+    score = None
+    if reference_eligible and accepts and faulty["minimum"] == faulty["maximum"]:
+        score = {"rejected": faulty["minimum"], "total": faulty["total"]}
+    return {"reference_eligible": reference_eligible, "accepts_controls": accepts,
+            "partial_fix_outcomes": counts["partial_fix"], "control_outcomes": controls,
+            "identification_bounds": bounds, "partial_fix_score": score}
+
+
+def grade_variant(record, test, variant):
+    observations = record.get("observations", [])
+    if variant.get("status") != "calibrated" or len(observations) != PANEL_REPEATS:
+        record.update(assertion_only_outcome="unmeasured", outcome="unmeasured")
+        return
+    record["assertion_only_outcome"] = outcome(observations, test)
+    record["outcome"] = variant_outcome(observations, test, variant.get("witness", []))
+
+
 def score_panel(report):
-    """Derive scores from recorded observations using the same rule as live replay."""
-    report["scoring_protocol"] = "witness-causal-exception-v2"
+    """Regrade both origins from raw observations. Never promote missing evidence to a kill."""
+    report["scoring_protocol"] = "shared-origin-witness-v3"
     if report.get("status") == "reference_control_failed":
         return report
     variants = {v["id"]: v for v in report["variants"]}
     if not variants or len(variants) != len(report["variants"]):
         raise ValueError("Missing or duplicate panel variant")
-    ids = set(variants)
     if {v["role"] for v in variants.values()} != {"accepted_control", "partial_fix"}:
         raise ValueError("Panel must include a partial fix and a correct control")
+    witness = report.get("witness_reference", {})
+    reference_obs = witness.get("observations", [])
+    witness_id = reference_obs[0].get("test") if reference_obs else None
+    for variant in variants.values():
+        if variant.get("status") != "calibrated":
+            continue
+        expected = "rejected" if variant["role"] == "partial_fix" else "accepted"
+        evidence = variant.get("witness", [])
+        if (not witness.get("behavioral_candidate") or not witness.get("p2p", {}).get("passed")
+                or variant.get("preexisting_panel", {}).get("status") != "passed"
+                or len(evidence) != PANEL_REPEATS or outcome(evidence, witness_id) != expected):
+            variant["status"] = "calibration_evidence_failed"
     for row in report["candidates"]:
         if row["instance"] != report["instance"]:
             raise ValueError("Candidate and calibration target different instances")
-        observations = row["reference"]["observations"]
-        ref_test = observations[0].get("test") if observations else None
+        reference = row["reference"]
+        observations = reference["observations"]
+        test = observations[0].get("test") if observations else None
         for name, record in row["variants"].items():
-            record["assertion_only_outcome"] = outcome(record["observations"], ref_test)
-            record["outcome"] = variant_outcome(record["observations"], ref_test, variants[name]["witness"])
-    calibrated = all(v["status"] == "calibrated" for v in report["variants"])
+            grade_variant(record, test, variants[name])
+        eligible = bool(reference.get("behavioral_candidate") and reference.get("p2p", {}).get("passed"))
+        row.update(panel_metrics(variants, row["variants"], eligible))
+    if "developer_reference" in report:
+        reference = report["developer_reference"]
+        if reference["instance"] != report["instance"]:
+            raise ValueError("Developer evidence and panel target different instances")
+        for variant in variants.values():
+            developer = variant.get("developer", {})
+            if not developer:
+                continue
+            expected = {"instance": report["instance"], "image_id": report.get("image_id"),
+                        "developer_patch_sha256": reference.get("developer_patch_sha256"),
+                        "variant_sha256": variant.get("sha256")}
+            if any(key in developer and value != developer[key] for key, value in expected.items()):
+                raise ValueError("Developer observation provenance does not match the measured variant")
+            # Old derived values must not survive if raw events or selectors have disappeared.
+            developer.pop("outcomes", None)
+        measured = {}
+        for test in reference.get("developer_tests", reference.get("developer_relevant_tests", [])):
+            records = {}
+            for name, variant in variants.items():
+                developer = variant.get("developer", {})
+                if developer.get("status") != "measured" or not developer.get("observations"):
+                    continue
+                record = {"observations": selector_observations(developer["observations"], test)}
+                grade_variant(record, test, variant)
+                records[name] = record
+                developer.setdefault("outcomes", {})[test] = record["outcome"]
+            # Historical reports with no shared reference gate retain diagnostic
+            # variant outcomes, but cannot acquire a qualified score by rescoring.
+            eligible = None
+            if "reference_by_selector" in reference and "p2p" in reference:
+                eligible = bool(reference["reference_by_selector"].get(test, {}).get("behavioral_candidate")
+                                and reference["p2p"].get("passed"))
+            measured[test] = {**panel_metrics(variants, records, eligible), "variants": {
+                key: {k: v for k, v in rec.items() if k != "observations"} for key, rec in records.items()}}
+        report["developer_scores"] = measured
+    calibrated = all(v.get("status") == "calibrated" for v in variants.values())
     report["status"] = "complete" if calibrated else "incomplete_panel"
-    for row in report["candidates"]:
-        outcomes = row["variants"]
-        row["partial_fix_score"] = None
-        row["accepts_controls"] = None
-        if not calibrated or set(outcomes) != set(ids):
-            continue
-        controls = [outcomes[v["id"]]["outcome"] for v in report["variants"] if v["role"] == "accepted_control"]
-        if "inconclusive" not in controls:
-            row["accepts_controls"] = all(o == "accepted" for o in controls)
-        faulty = [outcomes[v["id"]]["outcome"] for v in report["variants"] if v["role"] == "partial_fix"]
-        row["partial_fix_outcomes"] = {key: faulty.count(key) for key in ("rejected", "accepted", "inconclusive")}
-        if row["accepts_controls"] and "inconclusive" not in faulty:
-            row["partial_fix_score"] = {"rejected": faulty.count("rejected"), "total": len(faulty)}
     return report
 
 

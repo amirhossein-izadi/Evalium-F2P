@@ -122,10 +122,64 @@ def test_native(configured):
         self.assertFalse(result["coverage_measured"])
         self.assertIsNone(stable_coverage([result], "changed_branches"))
 
-    def test_failed_subtest_cannot_be_a_head_pass(self):
-        self.candidate.write_text(CANDIDATE.replace('self.assertEqual(answer(True), "yes")',
-                                                    'with self.subTest():\n            self.fail("wrong")'))
-        self.assertEqual(self.observe_file()["status"], "nonstandard_outcome")
+    def write_subtests(self, body, extra=""):
+        from textwrap import indent
+
+        self.candidate.write_text(
+            "import unittest\nclass Cases(unittest.TestCase):\n    def test_answer(self):\n" +
+            indent(body + "\n", "        ") + indent(extra, "    ")
+        )
+
+    def test_single_subtest_preserves_parent_id_and_actual_assertion_in_body(self):
+        self.write_subtests('with self.subTest():\n    self.fail("wrong")')
+        failure = self.observe_file()
+        self.assertEqual(failure["status"], "assertion_failure")
+        self.assertTrue(failure["in_test_body"])
+        self.assertEqual(failure["test"], "test_candidate.Cases.test_answer")
+        self.assertEqual(failure["subtest_failure_count"], 1)
+        self.assertEqual(failure["test_line"], 5)
+        self.assertIn("AssertionError: wrong", failure["detail"])
+
+    def test_multiple_subtests_require_matching_failed_parameters_across_replays(self):
+        from evalium.discrimination import outcome
+        from evalium.sandbox import reference_verdict
+
+        # Equal messages and source lines distinguish only the failing parameters.
+        body = ('from pathlib import Path\nfor value in ("a", "b", "c"):\n'
+                '    with self.subTest(value=value):\n'
+                '        self.assertTrue(value not in Path("failed").read_text(), "wrong")')
+        self.write_subtests(body)
+        chosen = self.root / "failed"
+        chosen.write_text("ab")
+        first, second = self.observe_file(), self.observe_file()
+        chosen.write_text("ac")
+        different = self.observe_file()
+        chosen.write_text("")
+        head = self.observe_file()
+        self.assertEqual(head["status"], "passed")
+        self.assertEqual(first["subtest_failure_count"], 2)
+        self.assertEqual(first["subtest_failures"][0]["message"], different["subtest_failures"][0]["message"])
+        self.assertEqual(first["subtest_failure_digest"], second["subtest_failure_digest"])
+        self.assertNotEqual(first["subtest_failure_digest"], different["subtest_failure_digest"])
+        for repeated, expected in ((second, True), (different, False)):
+            pair = [first, repeated]
+            verdict = reference_verdict([dict(r, revision="base") for r in pair] +
+                                        [dict(head, revision="head")] * 2, object())
+            self.assertEqual(verdict["behavioral_candidate"], expected)
+            self.assertEqual(outcome(pair, first["test"]), "rejected" if expected else "inconclusive")
+
+    def test_mixed_subtest_failures_skips_and_fixture_errors_remain_unattributed(self):
+        failure = 'with self.subTest(case=1):\n    self.fail("wrong")'
+        for body, extra in (
+            (failure + '\nwith self.subTest(case=2):\n    raise TypeError("bad fixture")', ""),
+            (failure + '\nwith self.subTest(case=2):\n    self.skipTest("skipped")', ""),
+            (failure, 'def tearDown(self):\n    self.fail("fixture")'),
+            ("pass", 'def setUp(self):\n    with self.subTest():\n        self.fail("fixture")'),
+            (failure + '\nself.fail("outside subtest")', ""),
+        ):
+            with self.subTest(body=body, extra=extra):
+                self.write_subtests(body, extra)
+                self.assertEqual(self.observe_file()["status"], "nonstandard_outcome")
 
 
 class PatchCoverageTests(unittest.TestCase):

@@ -1,0 +1,155 @@
+{
+  "instance": "psf__requests-2931",
+  "base_commit": "5f7a3a74aab1625c2bb65f643197ee885e3da576",
+  "panel_sha256": "652a13c548c8e65e280caf540cbea0773ada44a79e010ce50c292052f9ae1ef5",
+  "image_id": "sha256:852d3d1ddb3c859675e5bb7d9269cb27c1bf8a6e95965108ad8a38b3495fc1d0",
+  "status": "complete",
+  "scoring_protocol": "shared-origin-witness-v3",
+  "original_test_status": "evaluated",
+  "assigned_original_selectors": [
+    "test_requests.py::TestRequests::test_binary_put"
+  ],
+  "originals": {
+    "test_requests.py::TestRequests::test_binary_put": {
+      "reference_eligible": true,
+      "accepts_controls": true,
+      "partial_fix_score": {
+        "rejected": 1,
+        "total": 2
+      },
+      "identification_bounds": {
+        "partial_fix": {
+          "minimum": 1,
+          "maximum": 1,
+          "total": 2
+        },
+        "accepted_control": {
+          "minimum": 1,
+          "maximum": 1,
+          "total": 1
+        }
+      },
+      "variants": {
+        "body_fix_only": {
+          "outcome": "accepted",
+          "assertion_only_outcome": "accepted"
+        },
+        "query_fix_only": {
+          "outcome": "rejected",
+          "assertion_only_outcome": "inconclusive"
+        },
+        "alternative_type_check": {
+          "outcome": "accepted",
+          "assertion_only_outcome": "accepted"
+        }
+      }
+    }
+  },
+  "generated": {
+    "baseline": {
+      "reference_eligible": true,
+      "accepts_controls": true,
+      "partial_fix_score": {
+        "rejected": 1,
+        "total": 2
+      },
+      "identification_bounds": {
+        "partial_fix": {
+          "minimum": 1,
+          "maximum": 1,
+          "total": 2
+        },
+        "accepted_control": {
+          "minimum": 1,
+          "maximum": 1,
+          "total": 1
+        }
+      },
+      "variants": {
+        "body_fix_only": {
+          "outcome": "accepted",
+          "assertion_only_outcome": "accepted"
+        },
+        "query_fix_only": {
+          "outcome": "rejected",
+          "assertion_only_outcome": "inconclusive"
+        },
+        "alternative_type_check": {
+          "outcome": "accepted",
+          "assertion_only_outcome": "accepted"
+        }
+      },
+      "candidate_sha256": "b3b3d96090ee61b072219119667bcc0cfce2908d27ab19be3767e00795b30a8f"
+    },
+    "guided": {
+      "reference_eligible": true,
+      "accepts_controls": true,
+      "partial_fix_score": {
+        "rejected": 2,
+        "total": 2
+      },
+      "identification_bounds": {
+        "partial_fix": {
+          "minimum": 2,
+          "maximum": 2,
+          "total": 2
+        },
+        "accepted_control": {
+          "minimum": 1,
+          "maximum": 1,
+          "total": 1
+        }
+      },
+      "variants": {
+        "body_fix_only": {
+          "outcome": "rejected",
+          "assertion_only_outcome": "inconclusive"
+        },
+        "query_fix_only": {
+          "outcome": "rejected",
+          "assertion_only_outcome": "inconclusive"
+        },
+        "alternative_type_check": {
+          "outcome": "accepted",
+          "assertion_only_outcome": "accepted"
+        }
+      },
+      "candidate_sha256": "3d85b73e2116fa1ca6a4548985729f59c6aeed589958b8df515d7561ad3b5462"
+    },
+    "contrast": {
+      "reference_eligible": true,
+      "accepts_controls": true,
+      "partial_fix_score": {
+        "rejected": 2,
+        "total": 2
+      },
+      "identification_bounds": {
+        "partial_fix": {
+          "minimum": 2,
+          "maximum": 2,
+          "total": 2
+        },
+        "accepted_control": {
+          "minimum": 1,
+          "maximum": 1,
+          "total": 1
+        }
+      },
+      "variants": {
+        "body_fix_only": {
+          "outcome": "rejected",
+          "assertion_only_outcome": "inconclusive"
+        },
+        "query_fix_only": {
+          "outcome": "rejected",
+          "assertion_only_outcome": "inconclusive"
+        },
+        "alternative_type_check": {
+          "outcome": "accepted",
+          "assertion_only_outcome": "accepted"
+        }
+      },
+      "candidate_sha256": "182b522af25afbfb091d80f8e205a3abff9123eae73a46a8a3fbc11002fcd17b"
+    }
+  }
+}

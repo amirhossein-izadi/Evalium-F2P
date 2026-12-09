@@ -71,9 +71,8 @@ class Sandbox:
             test.write_bytes(candidate)
             mounts = [(snapshot, "/repo"), (worker, "/observe.py"),
                       (test, "/candidate.py"), (self.case.coverage_lib, "/coverage-lib")]
-            if self.native_panel and "django_selectors" in self.native_panel:
-                adapter = Path(__file__).with_name("developer_selectors.py")
-                mounts.append((adapter, "/worker-lib/developer_selectors.py"))
+            for module in ("developer_selectors.py", "sympy_selectors.py"):
+                mounts.append((Path(__file__).with_name(module), "/worker-lib/" + module))
             if self.platform:
                 mounts.append((snapshot, "/testbed"))
             for source, dest in mounts:
@@ -97,28 +96,43 @@ class Sandbox:
     def verify(self, candidate, repeats):
         observations = [self.observe(side, candidate)
                         for _ in range(repeats) for side in ("base", "head")]
-        before = [r for r in observations if r["revision"] == "base"]
-        after = [r for r in observations if r["revision"] == "head"]
-        signatures = set()
-        for r in before:
-            last = r.get("detail", "").splitlines()
-            signatures.add((r.get("test"), r.get("exception"), last[-1] if last else ""))
-        raw = after[0]["status"] == "passed" and before[0]["status"] in {
-            "assertion_failure", "error", "load_error"
-        }
-        stable = raw and all(r["status"] == "passed" for r in after)
-        stable = stable and len(signatures) == 1 and all(
-            r["status"] == before[0]["status"] for r in before
-        )
-        stable = stable and (not before[0].get("test") or all(r.get("test") == before[0]["test"] for r in after))
-        failure_kind = classify_base_failure(before[0], self.case.instance) if stable else None
-        behavioral = stable and failure_kind in {"assertion_in_test", "product_exception", "configured_exception"}
-        behavioral = behavioral and all(classify_base_failure(r, self.case.instance) == failure_kind for r in before)
-        return {
-            "raw_flip": raw, "stable_flip": stable, "behavioral_candidate": behavioral,
-            "failure_kind": failure_kind, "repeated_assertion_flip": behavioral and before[0]["status"] == "assertion_failure",
-            "observations": observations,
-        }
+        return reference_verdict(observations, self.case.instance)
+
+
+def failure_signature(observation):
+    """Keep the entire normalized exception message, including a multiline assertion diff."""
+    lines = (observation.get("detail") or "").rstrip().splitlines()
+    kind = observation.get("exception")
+    if kind:
+        for index in range(len(lines) - 1, -1, -1):
+            if lines[index] == kind or lines[index].startswith(kind + ":"):
+                lines = lines[index:]
+                break
+    return (observation.get("test"), kind, observation.get("test_line"),
+            observation.get("subtest_failure_digest"), "\n".join(lines))
+
+
+def reference_verdict(observations, instance):
+    """Apply the same repeated F2P attribution rule to either test origin."""
+    before = [r for r in observations if r["revision"] == "base"]
+    after = [r for r in observations if r["revision"] == "head"]
+    signatures = {failure_signature(r) for r in before}
+    raw = after[0]["status"] == "passed" and before[0]["status"] in {
+        "assertion_failure", "error", "load_error"
+    }
+    stable = raw and all(r["status"] == "passed" for r in after)
+    stable = stable and len(signatures) == 1 and all(
+        r["status"] == before[0]["status"] for r in before
+    )
+    stable = stable and (not before[0].get("test") or all(r.get("test") == before[0]["test"] for r in after))
+    failure_kind = classify_base_failure(before[0], instance) if stable else None
+    behavioral = stable and failure_kind in {"assertion_in_test", "product_exception", "configured_exception"}
+    behavioral = behavioral and all(classify_base_failure(r, instance) == failure_kind for r in before)
+    return {
+        "raw_flip": raw, "stable_flip": stable, "behavioral_candidate": behavioral,
+        "failure_kind": failure_kind, "repeated_assertion_flip": behavioral and before[0]["status"] == "assertion_failure",
+        "observations": observations,
+    }
 
 
 def classify_base_failure(observation, instance):

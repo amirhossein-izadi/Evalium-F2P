@@ -103,7 +103,8 @@ def _inventory(root):
     for model in models:
         folder = root / "models" / model["label"]
         cohort = _json(folder / "cohort.json")
-        arms = ["baseline", "guided"] + (["contrast"] if manifest["contrast"] != "off" else [])
+        from .benchmark import generation_arms
+        arms = generation_arms(contrast=manifest["contrast"] != "off", judge=manifest.get("judge", False))
         if (cohort["model"] != model["model"] or cohort["instances"] != instances
                 or set(cohort["arms"]) != set(arms)):
             problems.append(f"{folder.name}: inconsistent cohort")

@@ -23,6 +23,12 @@ class BehaviorJudgeTests(unittest.TestCase):
         "why_missed": "only the left side is asserted",
     }
 
+    def test_sdk_can_report_skipped_sibling_after_terminal_test_submission(self):
+        from evalium.generation.tools.feedback import Feedback
+        error = Feedback.from_text("Sibling tool call skipped", is_error=True)
+        self.assertIn("Sibling tool call skipped", [part.text for part in error.to_llm_content])
+        self.assertTrue(error.is_error)
+
     def test_ungrounded_and_malformed_reviews_abstain(self):
         for text in [
             "42",

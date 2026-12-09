@@ -213,6 +213,8 @@ def compare_models(models):
             raise ValueError("Model comparison requires matching prompt profiles and asset digests")
         if first["cohort"].get("contrast_mode") != second["cohort"].get("contrast_mode"):
             raise ValueError("Model comparison requires matching contrast modes")
+        if first["cohort"].get("review_protocol") != second["cohort"].get("review_protocol"):
+            raise ValueError("Model comparison requires matching reviewer budgets and draft settings")
         if first["cohort"].get("model_settings") != second["cohort"].get("model_settings"):
             raise ValueError("Model comparison requires matching model settings")
         if first["cohort"].get("dataset_revision") != second["cohort"].get("dataset_revision"):

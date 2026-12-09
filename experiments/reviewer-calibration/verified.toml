@@ -1,0 +1,12 @@
+version = 1
+instances = ["sympy__sympy-15345", "sympy__sympy-24661"]
+judge = true
+contrast = "off"
+compare_originals = true
+image_policy = "cached"
+panels = ["sympy__sympy-15345/panel.json", "sympy__sympy-24661/panel.json"]
+
+[[models]]
+label = "deepseek"
+model = "opencode-go/deepseek-v4.1-flash"
+budget_usd = 2.0
