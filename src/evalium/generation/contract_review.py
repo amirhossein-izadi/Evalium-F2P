@@ -1,6 +1,7 @@
 """Ground a proposed behavioral assertion in the issue and the actual draft."""
 
 import ast
+import re
 from typing import Literal
 
 from openhands.sdk import Action, ToolDefinition
@@ -57,3 +58,40 @@ def parse_contract(arguments, issue_lines, source):
                     if review["oracle"] != "specified_text" or operand.value not in review["issue_quote"]:
                         return {"status": "unsupported_exact_text"}
     return review
+
+
+def draft_signals(patch, source):
+    """Surface sibling comparison families in changed dispatch tables and literal oracles."""
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return {}
+    families = {"ordering": {"Lt", "LtE", "Gt", "GtE"}, "equality": {"Eq", "NotEq"},
+                "membership": {"In", "NotIn"}, "identity": {"Is", "IsNot"}}
+    added = "\n".join(line[1:] for line in patch.splitlines() if line.startswith("+") and not line.startswith("+++"))
+    patched = set(re.findall(r"\bast\.(\w+)\b", added))
+    exercised = set()
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        for arg in node.args:
+            if not isinstance(arg, ast.Constant) or not isinstance(arg.value, str):
+                continue
+            try:
+                parsed = ast.parse(arg.value, mode="eval").body
+            except (SyntaxError, ValueError):
+                continue
+            if isinstance(parsed, ast.Compare):
+                exercised.update(type(op).__name__ for op in parsed.ops)
+    missing = {name: sorted(members & patched) for name, members in families.items()
+               if members & patched and not members & exercised}
+    literals = []
+    for node in ast.walk(tree):
+        if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                and node.func.attr == "assertEqual" and len(node.args) >= 2
+                and any(isinstance(a, ast.Constant) and isinstance(a.value, str) for a in node.args[:2])):
+            snippet = ast.get_source_segment(source, node)
+            if snippet:
+                literals.append(snippet[:300])
+    return {"patch_operator_families_absent_from_literal_draft_inputs": missing,
+            "draft_literal_equalities_to_check_against_issue": literals[:4]}

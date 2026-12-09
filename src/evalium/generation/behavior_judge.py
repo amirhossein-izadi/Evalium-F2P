@@ -73,7 +73,7 @@ def parse_gap(arguments, issue_lines, gap_type=Gap):
 
 def review_draft(llm, issue, patch, candidate, *, rivals=None, contract=False):
     if contract:
-        from .contract_review import RecordContractTool, parse_contract
+        from .contract_review import RecordContractTool, draft_signals, parse_contract
     instructions = (
         files("evalium.generation.prompts").joinpath(
             "contract_review.md" if contract else ("behavior_judge.md" if rivals is None else "executable_review.md")
@@ -85,6 +85,7 @@ def review_draft(llm, issue, patch, candidate, *, rivals=None, contract=False):
             "issue_lines": dict(enumerate(issue_lines, 1)),
             "production_diff": patch,
             "draft": candidate,
+            **({"review_hints": draft_signals(patch, candidate)} if contract else {}),
             **({"possible_edits": rivals} if rivals is not None else {}),
         },
         ensure_ascii=False,
