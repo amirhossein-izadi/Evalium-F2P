@@ -1,0 +1,100 @@
+"""Select existing tests using only the production diff and the base revision."""
+import ast
+from pathlib import Path, PurePosixPath
+import re
+import shlex
+
+from swebench.harness.constants import MAP_REPO_VERSION_TO_SPECS
+
+TESTBED_PYTHON = "/opt/miniconda3/envs/testbed/bin/python"
+IGNORE = {"py", "tests", "test", "src", "lib", "core", "init", "contrib", "django"}
+
+
+def words(text):
+    return set(re.findall(r"[a-z][a-z0-9]+", text.lower())) - IGNORE
+
+
+def runner(row):
+    command = shlex.split(MAP_REPO_VERSION_TO_SPECS[row["repo"]][row["version"]]["test_cmd"])
+    env = {}
+    while command and re.fullmatch(r"[A-Z_]+=.*", command[0]):
+        key, value = command.pop(0).split("=", 1)
+        env[key] = value
+    entry = PurePosixPath(command[0]).name
+    family = {"pytest": "pytest", "runtests.py": "django", "test": "sympy", "tox": "tox"}[entry]
+    return family, command, env
+
+
+def rank_files(row, paths):
+    roots = re.findall(r"^(?:--- a/|\+\+\+ b/)(.+)$", row["patch"], re.M)
+    focal = set().union(*(words(path) for path in roots))
+    stems = {token for p in roots for token in words(PurePosixPath(p).stem)}
+    issue = words(row["problem_statement"][:1800])
+    def rank(path):
+        tokens = words(path)
+        score = 8 * len(words(PurePosixPath(path).stem) & stems) + 4 * len(tokens & focal)
+        return -score, -len(tokens & issue), path.count("/"), path
+
+    tests = []
+    for path in paths:
+        p = PurePosixPath(path)
+        if p.suffix != ".py" or not (p.name.startswith("test_") or p.name in {"test.py", "tests.py"} or p.name.endswith("_test.py")):
+            continue
+        if set(p.parts) & {"fixtures", "testdata", "test_data", "input", "examples", "build", ".git"}:
+            continue
+        if row["repo"] == "django/django" and p.parts[0] != "tests":
+            continue
+        tests.append(path)
+    return sorted(tests, key=rank)
+
+
+def selectors(path, source, row):
+    try:
+        module = ast.parse(source)
+    except (SyntaxError, ValueError):
+        return []
+    targets = []
+    focus = words(row["patch"]) | words(row["problem_statement"][:1200])
+    lines = source.splitlines()
+    for top in module.body:
+        owner = top.name if isinstance(top, ast.ClassDef) else None
+        for item in top.body if owner else [top]:
+            if not isinstance(item, ast.FunctionDef) or not item.name.startswith("test_"):
+                continue
+            if owner and not (owner.startswith("Test") or owner.endswith(("Test", "Tests", "TestCase"))
+                              or any("TestCase" in ast.unparse(base) for base in top.bases)):
+                continue
+            target = "::".join(x for x in (path, owner, item.name) if x)
+            # Avoid expensive external services and test parametrizations in the small P2P panel.
+            body = "\n".join(lines[item.lineno - 1:item.end_lineno])
+            external = any(marker in body for marker in ("httpbin(", "subprocess.", "pytest.mark.network"))
+            targets.append((external, -len(words(item.name) & focus), len(body), target))
+    return [target for *_, target in sorted(targets)]
+
+
+def proposals(row, base, limit=5):
+    paths = (p.relative_to(base).as_posix() for p in base.rglob("*.py") if p.is_file() and not p.is_symlink())
+    family, command, env = runner(row)
+    panel = []
+    for path in rank_files(row, paths)[:30]:
+        try:
+            source = (base / path).read_text()
+        except UnicodeError:
+            continue
+        candidates = selectors(path, source, row)
+        for target in candidates[:2]:
+            parts = target.split("::")
+            if family == "pytest":
+                value = {"pytest": [target], "options": command[1:]}
+            elif family == "django":
+                label = ".".join([path.removeprefix("tests/")[:-3].replace("/", "."), *parts[1:]])
+                value = {"command": [TESTBED_PYTHON, *command, label], "family": family,
+                         "django_selectors": {target: label}}
+            elif family == "sympy":
+                value = {"command": [TESTBED_PYTHON, *command, path, "-k", parts[-1]], "family": family}
+            else:
+                value = {"command": [TESTBED_PYTHON, "-m", *command, target], "family": family}
+            panel.append({"target": target, "env": env, **value})
+            if len(panel) == limit:
+                return panel
+    return panel

@@ -1,0 +1,123 @@
+"""One read-only structured review, charged to the revision writer's existing dispatch ledger."""
+
+import json
+import tomllib
+from functools import cache
+from hashlib import sha256
+from importlib.resources import files
+
+from openhands.sdk import Action, ToolDefinition
+from openhands.sdk.llm import Message
+from pydantic import BaseModel, ConfigDict, Field
+
+from ..observability import span
+from .tools.feedback import Feedback
+
+
+@cache
+def judge_guidance():
+    return tomllib.loads(
+        files("evalium.generation.prompts").joinpath("judge_protocol.toml").read_text()
+    )
+
+
+class Gap(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    evidence_line: int = Field(
+        ge=1,
+        strict=True,
+        description="One-based line number from the supplied public issue",
+    )
+    input: str = Field(min_length=4, max_length=450)
+    expected: str = Field(min_length=4, max_length=450)
+    why_missed: str = Field(min_length=4, max_length=450)
+
+
+class ReviewAction(Action):
+    gap: Gap | None = Field(
+        description="A single evidence-backed missing assertion, or null if the draft is sufficient."
+    )
+
+
+class RecordReviewTool(ToolDefinition[ReviewAction, Feedback]):
+    @classmethod
+    def create(cls, conv_state=None):
+        return [
+            cls(
+                description="Record one pre-freeze review of the proposed regression test.",
+                action_type=ReviewAction,
+                observation_type=Feedback,
+            )
+        ]
+
+
+def parse_gap(arguments, issue_lines):
+    try:
+        gap = json.loads(arguments)["gap"]
+        if gap is None:
+            return {"status": "abstain"}
+        gap = Gap.model_validate(gap)
+    except (ValueError, KeyError, TypeError):
+        return {"status": "invalid_response"}
+    if (
+        gap.evidence_line > len(issue_lines)
+        or not issue_lines[gap.evidence_line - 1].strip()
+    ):
+        return {"status": "unsupported_quote"}
+    return {
+        "status": "gap",
+        "evidence": issue_lines[gap.evidence_line - 1],
+        **gap.model_dump(),
+    }
+
+
+def review_draft(llm, issue, patch, candidate):
+    instructions = (
+        files("evalium.generation.prompts").joinpath("behavior_judge.md").read_text()
+    )
+    issue_lines = issue.splitlines()
+    state = json.dumps(
+        {
+            "issue_lines": dict(enumerate(issue_lines, 1)),
+            "production_diff": patch,
+            "draft": candidate,
+        },
+        ensure_ascii=False,
+    )
+    before = len(llm._dispatches)
+    with span("agent.behavior_judge", arm="judge") as fields:
+        (tool,) = RecordReviewTool.create()
+        response = llm.generate(
+            messages=[
+                Message(role="system", content=instructions),
+                Message(role="user", content=state),
+            ],
+            tools=[tool],
+            tool_choice={"type": "function", "function": {"name": tool.name}},
+        )
+        calls = response.message.tool_calls or []
+        result = {"status": "invalid_response"}
+        if len(calls) == 1 and calls[0].name == tool.name:
+            result = parse_gap(calls[0].arguments, issue_lines)
+        fields["outcome"] = result["status"]
+    return {
+        **result,
+        "prompt_sha256": sha256(instructions.encode()).hexdigest(),
+        "input_sha256": sha256(state.encode()).hexdigest(),
+        "response_id": response.id,
+        "finish_reason": (response.raw_response.choices[0].finish_reason if hasattr(response.raw_response, "choices")
+                          else response.raw_response.status),
+        "dispatches": len(llm._dispatches) - before,
+    }
+
+
+def feedback(review):
+    if review["status"] != "gap":
+        return ""
+    evidence = {key: review[key] for key in ("evidence", *Gap.model_fields)}
+    return (
+        "\n"
+        + judge_guidance()["writer_feedback"]
+        + "\n"
+        + json.dumps(evidence, ensure_ascii=False)
+    )

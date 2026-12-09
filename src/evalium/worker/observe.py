@@ -1,0 +1,252 @@
+"""Container entry point. Compatible with the historical CPython 3.9 snapshot."""
+import importlib.util
+import inspect
+import json
+import os
+from pathlib import Path
+import sys
+import subprocess
+import re
+import traceback
+import unittest
+
+sys.path[:0] = ["/worker-lib", "/coverage-lib", "/repo"]
+from coverage import Coverage, CoveragePlugin
+from coverage.python import PythonFileReporter
+
+
+class TestBodyContext(CoveragePlugin):
+    """Trace the selected callable and its descendants, excluding collection and fixtures."""
+
+    def __init__(self):
+        self.code = None
+        self.entered = False
+        self.calls = 0
+        self.complete = True
+
+    def expect(self, method):
+        # Decorated methods can share a wrapper's code object with setUp or
+        # fixtures. Attribute the original test implementation when available.
+        try:
+            self.code = getattr(inspect.unwrap(method), "__code__", None)
+        except ValueError:  # cyclic __wrapped__ chain
+            self.code = None
+        self.entered = False
+
+    def dynamic_context(self, frame):
+        if frame.f_code is self.code:
+            self.entered = True
+            return "test_body"
+        return None
+
+    def finish(self):
+        self.calls += 1
+        self.complete = self.complete and self.entered
+        self.code = None
+
+
+# The standalone worker runs exactly one observation per process. Coverage
+# loads this module's registered plugin by name when it starts the tracer.
+def coverage_init(reg, options):
+    reg.add_dynamic_context(body_context)
+
+
+def load_candidate(path="/candidate.py"):
+    spec = importlib.util.spec_from_file_location("test_candidate", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return unittest.defaultTestLoader.loadTestsFromModule(module)
+
+
+class Result(unittest.TestResult):
+    def startTest(self, test):
+        super().startTest(test)
+        self.test_id = test.id()
+        body_context.expect(getattr(test, getattr(test, "_testMethodName", ""), None))
+
+    def stopTest(self, test):
+        body_context.finish()
+        super().stopTest(test)
+
+    def addFailure(self, test, err):
+        super().addFailure(test, err)
+        self.record(test, err, "assertion_failure")
+
+    def addError(self, test, err):
+        super().addError(test, err)
+        self.record(test, err, "error")
+
+    def record(self, test, err, status):
+        frames = traceback.extract_tb(err[2])
+        method = getattr(test, "_testMethodName", None)
+        test_lines = [f.lineno for f in frames if f.filename == "/candidate.py" and f.name == method]
+        in_body = bool(test_lines)
+        production = []
+        for frame in frames:
+            path = Path(frame.filename)
+            if path.parts[:2] in {("/", "repo"), ("/", "testbed")} and not (
+                    {"tests", "testing", "test"} & set(path.parts[2:])
+                    or path.name.startswith("test_") or path.name.endswith("_test.py")):
+                production.append({"path": "/".join(path.parts[2:]), "line": frame.lineno, "function": frame.name})
+        self.failure = dict(status=status, test=test.id(), in_test_body=in_body, production_frames=production[-4:],
+                            test_line=test_lines[-1] if test_lines else None,
+                            exception_bases=[cls.__name__ for cls in err[0].__mro__],
+                            exception=err[0].__name__, detail=self._exc_info_to_string(err, test)[-3500:])
+
+
+def run_suite(suite):
+    if suite.countTestCases() != 1:
+        return {"status": "invalid_test_count"}
+    result = Result()
+    suite.run(result)
+    if hasattr(result, "failure"):
+        return result.failure
+    if (result.errors or result.failures or result.skipped or result.expectedFailures
+            or result.unexpectedSuccesses or result.testsRun != 1):
+        return {"status": "nonstandard_outcome"}
+    return {"status": "passed", "test": result.test_id}
+
+
+def run_panel(selectors):
+    options = []
+    if isinstance(selectors, dict) and "command" in selectors:
+        env = dict(os.environ, **selectors.get("env", {}))
+        env["PATH"] = str(Path(sys.executable).parent) + os.pathsep + env.get("PATH", "")
+        proc = subprocess.run(selectors["command"], stdout=subprocess.PIPE, env=env,
+                              stderr=subprocess.STDOUT, universal_newlines=True)
+        if "django_selectors" in selectors:
+            from developer_selectors import django_result
+            return django_result(proc.stdout, proc.returncode, selectors["django_selectors"])
+        patterns = {"django": r"Ran [1-9]\d* tests?", "sympy": r"[1-9]\d* tests? passed",
+                    "tox": r"[1-9]\d* passed"}
+        passed = proc.returncode == 0 and re.search(patterns[selectors["family"]], proc.stdout)
+        return {"status": "passed" if passed else "panel_failure", "detail": proc.stdout[-4000:],
+                "exit_code": proc.returncode, "coverage_measured": False}
+    if isinstance(selectors, dict):
+        options = selectors["options"]
+        selectors = selectors["pytest"]
+
+    import pytest
+
+    class PanelResults:
+        def __init__(self):
+            self.calls = {}
+            self.errors = []
+            self.failure_details = {}
+            self.failures = {}
+
+        @pytest.hookimpl(hookwrapper=True)
+        def pytest_runtest_call(self, item):
+            body_context.expect(getattr(item, "obj", None))
+            try:
+                yield
+            finally:
+                body_context.finish()
+
+        def pytest_runtest_makereport(self, item, call):
+            if call.when == "call" and call.excinfo is not None:
+                info = call.excinfo
+                name = getattr(item, "originalname", None) or item.name.split("[")[0]
+                body = any(str(frame.path) == str(item.fspath) and frame.name == name for frame in info.traceback)
+                self.failures[item.nodeid] = {"exception": info.type.__name__, "in_test_body": body,
+                                              "message": str(info.value)[-1200:]}
+
+        def pytest_runtest_logreport(self, report):
+            if report.when == "call":
+                self.calls[report.nodeid] = report.outcome
+                if report.failed:
+                    self.failure_details[report.nodeid] = report.longreprtext[-2200:]
+            elif report.outcome != "passed":
+                self.errors.append(report.nodeid)
+
+    os.environ["PYTEST_DISABLE_PLUGIN_AUTOLOAD"] = "1"
+    outcomes = PanelResults()
+    code = pytest.main(["-p", "no:cacheprovider", *options, *selectors], plugins=[outcomes])
+    passed = code == 0 and all(
+        any(node == target or node.startswith(target + "[") for node in outcomes.calls) for target in selectors
+    ) and not outcomes.errors
+    passed = passed and all(status == "passed" for status in outcomes.calls.values())
+    return {"status": "passed" if passed else "panel_failure", "calls": outcomes.calls,
+            "setup_or_teardown_errors": outcomes.errors, "failure_details": outcomes.failure_details,
+            "call_failures": outcomes.failures,
+            "exit_code": int(code)}
+
+
+def patch_coverage(cov, changed, repo, roots, measure_body):
+    """Changed source statements and possible outgoing arcs from changed decisions."""
+    data = cov.get_data()
+    metrics = {"changed_lines": {}, "changed_branches": {}}
+    scopes = [("", None)]
+    if measure_body:
+        scopes.append(("test_body_", "test_body"))
+        metrics.update(test_body_changed_lines={}, test_body_changed_branches={})
+    for name, changes in changed.items():
+        reporter = PythonFileReporter(str(repo / name), cov)
+        eligible = set(changes) & reporter.lines()
+        branch_sources = {line for line, exits in reporter.exit_counts().items()
+                          if exits > 1 and line in eligible} - reporter.no_branch_lines()
+        arcs = {(src, dst) for src, dst in reporter.arcs()
+                if src in branch_sources and dst not in reporter.excluded_lines()}
+        for prefix, context in scopes:
+            if context is None:
+                data.set_query_contexts(None)
+            else:
+                data.set_query_context(context)
+            executed = set()
+            taken = set()
+            for root in roots:
+                path = str(root / name)
+                executed.update(reporter.translate_lines(data.lines(path) or ()))
+                taken.update(reporter.translate_arcs(data.arcs(path) or ()))
+            metrics[prefix + "changed_lines"][name] = {
+                "eligible": sorted(eligible), "hit": sorted(eligible & executed),
+            }
+            metrics[prefix + "changed_branches"][name] = {
+                "eligible": [list(arc) for arc in sorted(arcs)],
+                "hit": [list(arc) for arc in sorted(arcs & taken)],
+            }
+    return metrics
+
+
+def observe(mode, panel, changed, repo=Path("/repo"), candidate="/candidate.py"):
+    global body_context
+    body_context = TestBodyContext()
+    roots = [repo]
+    alias = Path("/testbed")
+    if alias.exists() and alias != repo and repo.samefile(alias):
+        roots.append(alias)
+    cov = Coverage(data_file=None, config_file=False, timid=True, branch=True,
+                   include=[str(root / "*") for root in roots])
+    cov.set_option("run:plugins", [__name__])
+    cov.start()
+    try:
+        if mode == "panel":
+            result = run_panel(panel)
+        else:
+            result = run_suite(load_candidate(candidate))
+            if mode == "combined":
+                result["panel"] = run_panel(panel)
+    except Exception as exc:
+        result = {"status": "load_error", "exception": type(exc).__name__,
+                  "detail": traceback.format_exc()[-3500:]}
+    finally:
+        cov.stop()
+    if not result.get("coverage_measured", True) or not result.get("panel", {}).get("coverage_measured", True):
+        result.update(coverage_measured=False, test_body_coverage_measured=False)
+        return result
+    measure_body = body_context.calls > 0 and body_context.complete
+    try:
+        metrics = patch_coverage(cov, changed, repo, roots, measure_body)
+    except Exception as exc:
+        # A file incompatible with the image's Python can be outside the
+        # executed path. Its measurement failure must not change the F2P result.
+        result.update(coverage_measured=False, test_body_coverage_measured=False,
+                      coverage_error=type(exc).__name__ + ": " + str(exc))
+    else:
+        result.update(metrics, coverage_measured=True, test_body_coverage_measured=measure_body)
+    return result
+
+
+if __name__ == "__main__":
+    result = observe(sys.argv[1], json.loads(sys.argv[2]), json.loads(sys.argv[3]))
+    print("EVALIUM_RESULT=" + json.dumps(result))

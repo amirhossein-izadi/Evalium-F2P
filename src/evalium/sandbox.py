@@ -1,0 +1,142 @@
+"""Independent two-revision evaluation in disposable, network-disabled containers."""
+import json
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+import time
+import uuid
+
+from .observability import span
+from .case import Case
+
+
+def added_lines(patch: str) -> dict[str, list[int]]:
+    files = {}
+    path = None
+    line = None
+    for entry in patch.splitlines():
+        if entry.startswith("diff --git "):
+            path = line = None
+        elif line is None and entry.startswith("+++ b/"):
+            path = entry[6:]
+            file = Path(path)
+            if (file.suffix != ".py" or file.name.startswith("test_") or file.name.endswith("_test.py")
+                    or file.name in {"tests.py", "test.py", "conftest.py"}
+                    or file.parts[0] == "test" or {"tests", "doc", "docs"} & set(file.parts[:-1])):
+                path = None
+        elif entry.startswith("@@ "):
+            match = re.match(r"@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@", entry)
+            if not match:
+                raise ValueError("Malformed hunk header")
+            line = int(match[1])
+        elif path and line is not None:
+            if entry.startswith("+"):
+                files.setdefault(path, []).append(line)
+                line += 1
+            elif entry.startswith(" "):
+                line += 1
+    return files
+
+
+class Sandbox:
+    def __init__(self, case: Case, image: str, *, platform=None, python="python", native_panel=None):
+        self.case = case
+        self.platform = platform
+        self.python = python
+        self.native_panel = native_panel
+        self.image = subprocess.check_output(
+            ["docker", "image", "inspect", "--format", "{{.Id}}", image], text=True
+        ).strip()
+        self.changed = added_lines(case.patch)
+
+    def observe(self, revision, candidate, mode="candidate"):
+        with span("sandbox.observe", instance=self.case.instance.instance_id, revision=revision, mode=mode, image_id=self.image) as fields:
+            result = self._observe(revision, candidate, mode)
+            fields["outcome"] = result["status"]
+            return result
+
+    def _observe(self, revision, candidate, mode):
+        snapshot = {"base": self.case.base, "head": self.case.head}[revision]
+        name = "evalium-" + uuid.uuid4().hex
+        worker = Path(__file__).with_name("worker") / "observe.py"
+        args = ["docker", "run", "--rm", "--name", name, "--network", "none", "--read-only",
+                "--user", "65534:65534", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
+                "--memory", "256m", "--pids-limit", "64", "--cpus", "1",
+                "--tmpfs", "/tmp:rw,nosuid,nodev,size=16m", "--workdir", "/repo"]
+        if self.platform:
+            args.extend(["--platform", self.platform])
+        with tempfile.TemporaryDirectory() as tmp:
+            test = Path(tmp) / "candidate.py"
+            test.write_bytes(candidate)
+            mounts = [(snapshot, "/repo"), (worker, "/observe.py"),
+                      (test, "/candidate.py"), (self.case.coverage_lib, "/coverage-lib")]
+            if self.native_panel and "django_selectors" in self.native_panel:
+                adapter = Path(__file__).with_name("developer_selectors.py")
+                mounts.append((adapter, "/worker-lib/developer_selectors.py"))
+            if self.platform:
+                mounts.append((snapshot, "/testbed"))
+            for source, dest in mounts:
+                args.extend(["--mount", f"type=bind,src={source.resolve()},dst={dest},readonly"])
+            args.extend([self.image, self.python, "-I", "-B", "/observe.py", mode,
+                         json.dumps(self.native_panel or self.case.instance.panel),
+                         json.dumps(self.changed if revision == "head" else {})])
+            start = time.monotonic()
+            try:
+                proc = subprocess.run(args, capture_output=True, text=True, timeout=60)
+                records = [s[15:] for s in proc.stdout.splitlines() if s.startswith("EVALIUM_RESULT=")]
+                if proc.returncode or len(records) != 1:
+                    result = {"status": "runner_error", "detail": (proc.stderr or proc.stdout)[-1800:]}
+                else:
+                    result = json.loads(records[0])
+            except subprocess.TimeoutExpired:
+                subprocess.run(["docker", "rm", "-f", name], capture_output=True, timeout=15)
+                result = {"status": "timeout"}
+        return dict(result, revision=revision, seconds=round(time.monotonic() - start, 3))
+
+    def verify(self, candidate, repeats):
+        observations = [self.observe(side, candidate)
+                        for _ in range(repeats) for side in ("base", "head")]
+        before = [r for r in observations if r["revision"] == "base"]
+        after = [r for r in observations if r["revision"] == "head"]
+        signatures = set()
+        for r in before:
+            last = r.get("detail", "").splitlines()
+            signatures.add((r.get("test"), r.get("exception"), last[-1] if last else ""))
+        raw = after[0]["status"] == "passed" and before[0]["status"] in {
+            "assertion_failure", "error", "load_error"
+        }
+        stable = raw and all(r["status"] == "passed" for r in after)
+        stable = stable and len(signatures) == 1 and all(
+            r["status"] == before[0]["status"] for r in before
+        )
+        stable = stable and (not before[0].get("test") or all(r.get("test") == before[0]["test"] for r in after))
+        failure_kind = classify_base_failure(before[0], self.case.instance) if stable else None
+        behavioral = stable and failure_kind in {"assertion_in_test", "product_exception", "configured_exception"}
+        behavioral = behavioral and all(classify_base_failure(r, self.case.instance) == failure_kind for r in before)
+        return {
+            "raw_flip": raw, "stable_flip": stable, "behavioral_candidate": behavioral,
+            "failure_kind": failure_kind, "repeated_assertion_flip": behavioral and before[0]["status"] == "assertion_failure",
+            "observations": observations,
+        }
+
+
+def classify_base_failure(observation, instance):
+    if not observation.get("in_test_body"):
+        return "outside_test_body"
+    status, exception = observation["status"], observation.get("exception")
+    if status == "assertion_failure" and exception == "AssertionError":
+        return "assertion_in_test"
+    if status != "error" or set(observation.get("exception_bases", [])) & {
+            "ImportError", "SyntaxError", "MemoryError", "OSError", "RecursionError"} or exception in {
+        "ImportError", "ModuleNotFoundError", "SyntaxError", "IndentationError", "TabError", "MemoryError",
+        "PermissionError", "FileNotFoundError", "OSError", "TimeoutError", "ConnectionError", "RecursionError",
+        "ConnectionRefusedError", "ConnectionResetError", "ConnectionAbortedError", "BrokenPipeError",
+    }:
+        return "setup_or_runtime_error"
+    if (getattr(instance, "expected_base_status", None) == status and
+            getattr(instance, "expected_base_exception", None) == exception):
+        return "configured_exception"
+    if observation.get("production_frames"):
+        return "product_exception"
+    return "unattributed_exception"

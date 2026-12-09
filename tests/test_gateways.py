@@ -1,0 +1,84 @@
+import unittest
+from unittest.mock import patch
+
+from openhands.sdk import LLM
+from pydantic import SecretStr
+
+from evalium.auxiliary import embed
+from evalium.generation.model import DispatchLimitError
+from evalium.generation.runtime import create_model
+from evalium.provider import GO, Provider, go_rates
+
+
+class GatewayTests(unittest.TestCase):
+    def test_responses_metering_and_conversation_identity(self):
+        provider = Provider(
+            "opencode-go/muse-ember-1.1-free",
+            SecretStr("offline"),
+            {},
+            GO + "/openai/v1",
+            "responses",
+        )
+        model = create_model(provider)
+        self.assertEqual(model.model, "openai/muse-ember-1.1-free")
+        self.assertEqual(model.api_mode, "responses")
+        model._call_limit = 2
+        model._submit_only = True
+        request = {
+            "tools": [{"name": "submit_test"}, {"name": "read_source"}],
+            "input": [],
+        }
+        with patch.object(
+            LLM, "_build_responses_call_kwargs", side_effect=lambda: dict(request)
+        ):
+            first = model._build_responses_call_kwargs()
+            second = model._build_responses_call_kwargs()
+            with self.assertRaises(DispatchLimitError):
+                model._build_responses_call_kwargs()
+        self.assertEqual(first["tools"], [{"name": "submit_test"}])
+        self.assertEqual(first["tool_choice"], "auto")
+        self.assertEqual(first["extra_headers"], second["extra_headers"])
+        self.assertNotEqual(create_model(provider)._go_session_id, model._go_session_id)
+
+    def test_uncapped_transports_remove_sdk_limits_and_forward_reasoning(self):
+        provider = Provider("opencode-go/muse-ember-1.1-free", SecretStr("offline"), {},
+                            GO + "/openai/v1", "responses", input_cap=None, output_cap=None, effort="low")
+        llm = create_model(provider)
+        with patch.object(LLM, "_build_responses_call_kwargs", return_value={"input": [], "max_output_tokens": 1800}), \
+             patch("evalium.generation.model.token_counter", return_value=100_000):
+            request = llm._build_responses_call_kwargs()
+            self.assertNotIn("max_output_tokens", request)
+            self.assertEqual(request["reasoning"], {"effort": "low"})
+        with patch.object(LLM, "_prepare_transport_kwargs", return_value={"messages": [], "max_tokens": 12,
+                                                                         "max_completion_tokens": 1800}):
+            request = llm._prepare_transport_kwargs()
+            self.assertFalse({"max_tokens", "max_completion_tokens"} & request.keys())
+            self.assertEqual(request["reasoning_effort"], "low")
+
+    def test_free_catalog_rate_and_peak_reservation(self):
+        prices = {
+            "text": {
+                "input": {"price": 0, "cache": {"read": 0}},
+                "output": {"price": 0},
+            },
+            "multipliers": [{"factor": 2}],
+        }
+        provider = Provider("free", SecretStr("test"), go_rates({"cost": prices}))
+        self.assertEqual(provider.reserved_cost_usd(1), 0)
+        prices["text"]["input"]["price"] = 1
+        priced = Provider("paid", SecretStr("test"), go_rates({"cost": prices}))
+        self.assertEqual(priced.token_rate("prompt"), 1e-6)
+        self.assertEqual(priced.pricing["reservation_multiplier"], 2)
+
+    def test_embedding_rows_follow_input_order(self):
+        data = {
+            "model": "fixture",
+            "data": [
+                {"index": 1, "embedding": [2.0]},
+                {"index": 0, "embedding": [1.0]},
+            ],
+        }
+        with patch("evalium.auxiliary._post", return_value=data):
+            self.assertEqual(embed(["a", "b"])["vectors"], [[1.0], [2.0]])
+            with self.assertRaises(ValueError):
+                embed(["a"])

@@ -1,0 +1,30 @@
+# Credentials and local configuration
+.env
+.env.*
+*.env
+!.env.example
+*.pem
+*.key
+
+# Python and development tools
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+.coverage.*
+htmlcov/
+.DS_Store
+.idea/
+.vscode/
+
+# Generated packages, benchmark caches and run histories
+build/
+dist/
+.evalium-cache/
+runs/
+mlruns/
+mlartifacts/

@@ -1,0 +1,11 @@
+--- a/sympy/tensor/array/dense_ndim_array.py
++++ b/sympy/tensor/array/dense_ndim_array.py
+@@ -149,7 +149,7 @@
+         self._shape = shape
+         self._array = list(flat_list)
+         self._rank = len(shape)
+-        self._loop_size = functools.reduce(lambda x,y: x*y, shape, 1)
++        self._loop_size = max(1, functools.reduce(lambda x,y: x*y, shape, 1))
+         return self
+ 
+     def __setitem__(self, index, value):

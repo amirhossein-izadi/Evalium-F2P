@@ -1,0 +1,29 @@
+[project]
+name = "evalium"
+version = "0.1.0"
+description = "PR-aware regression test generation with OpenHands"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "openhands-sdk==1.66.0",
+    "opentelemetry-exporter-otlp-proto-common==1.46.1",
+    "opentelemetry-sdk==1.46.1",
+    "python-dotenv>=1,<2",
+]
+
+[project.optional-dependencies]
+research = ["pyarrow==26.0.1"]
+verified = [
+    "pyarrow==26.0.1",
+    "swebench==4.1.0",
+]
+test = [
+    "coverage==7.6.12",
+    "pytest==8.3.5",
+]
+
+[project.scripts]
+evalium = "evalium.cli:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"

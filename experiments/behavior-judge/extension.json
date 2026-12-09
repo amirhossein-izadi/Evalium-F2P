@@ -1,0 +1,33 @@
+{
+  "model": "deepseek/deepseek-v4.1-flash",
+  "dispatch_limit": 6,
+  "max_reserved_usd": 0.5,
+  "arms": [
+    "guided",
+    "judge"
+  ],
+  "cases": [
+    {
+      "instance": "sympy__sympy-15017",
+      "base_commit": "6810dee426943c1a2fe85b5002dd0d4cf2246a05",
+      "archive_sha256": "2c228b9f149c8710cf82ee2c7b0279a1da00bb728c5552af73dc85761ac96a67",
+      "production_sha256": "f8b0916e273409afd7da38c1837d5584fade5abbe74f107cc06d52c9b7f9f37d",
+      "split": "extension",
+      "image": "evalium-judge:sympy39",
+      "context": [
+        "sympy/tensor/array/dense_ndim_array.py",
+        "sympy/tensor/array/tests/test_ndim_array_conversions.py"
+      ],
+      "preexisting": [
+        "sympy/tensor/array/tests/test_ndim_array_conversions.py::test_NDim_array_conv"
+      ],
+      "panel": "experiments/behavior-judge/sympy__sympy-15017/panel.json",
+      "panel_sha256": "9332ce2a6c97afd00cdfc3944addfaf960e6692f3dafa79a7a136ea562864b0d"
+    }
+  ],
+  "version": 4,
+  "direct_draft": true,
+  "judge_format": "record_review",
+  "initial_tool": "submit_test",
+  "disable_provider_reasoning": true
+}

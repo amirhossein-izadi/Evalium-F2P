@@ -1,0 +1,37 @@
+{
+  "model": "opencode-go/muse-ember-1.1-free",
+  "dispatch_limit": 6,
+  "max_reserved_usd": 0.5,
+  "arms": [
+    "guided",
+    "judge"
+  ],
+  "cases": [
+    {
+      "instance": "psf__requests-1921",
+      "base_commit": "3c88e520da24ae6f736929a750876e7654accc3d",
+      "archive_sha256": "0f6375a24b3322b74234f1a6c12d7759c304e9c4c4739ad059d30072deda8269",
+      "production_sha256": "33fc461de67706a7d3c91008799489d6d1e6b521bfc0131dd22c4959d00b9f08",
+      "split": "development",
+      "image": "evalium-dev:py39-pytest835",
+      "context": [
+        "requests/__init__.py",
+        "requests/models.py",
+        "requests/sessions.py",
+        "test_requests.py"
+      ],
+      "preexisting": [
+        "test_requests.py::RequestsTestCase::test_path_is_not_double_encoded",
+        "test_requests.py::RequestsTestCase::test_params_are_added_before_fragment"
+      ],
+      "panel": "src/evalium/audit_panels/psf__requests-1921/panel.json",
+      "panel_sha256": "dc625d261cf87ddc6765769f0603ec666a605512e6ac659f5f41cd8c9af36dda"
+    }
+  ],
+  "version": 4,
+  "direct_draft": true,
+  "judge_format": "record_review",
+  "initial_tool": "submit_test",
+  "disable_provider_reasoning": false,
+  "judge_model": "opencode-go/muse-spark-1.3-contributor"
+}

@@ -1,0 +1,17 @@
+{
+  "mlflow": "3.18.0",
+  "experiment_id": "1",
+  "receiver": "local MLflow SQL server",
+  "run": "go-worker-unlimited",
+  "spans": 79,
+  "model_calls": 4,
+  "estimated_usd": 0.00023370000000000004,
+  "first_export": {
+    "exported_spans": 79
+  },
+  "second_export": {
+    "exported_spans": 0
+  },
+  "input_tokens": 17767,
+  "output_tokens": 1354
+}

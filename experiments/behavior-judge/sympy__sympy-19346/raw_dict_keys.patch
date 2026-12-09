@@ -1,0 +1,11 @@
+--- a/sympy/printing/repr.py
++++ b/sympy/printing/repr.py
+@@ -146,7 +146,7 @@
+ 
+     def _print_dict(self, expr):
+         sep = ", "
+-        dict_kvs = ["%s: %s" % (self.doprint(key), self.doprint(value)) for key, value in expr.items()]
++        dict_kvs = ["%s: %s" % (str(key), self.doprint(value)) for key, value in expr.items()]
+         return "{%s}" % sep.join(dict_kvs)
+ 
+     def _print_set(self, expr):

@@ -1,0 +1,14 @@
+--- a/requests/sessions.py
++++ b/requests/sessions.py
+@@ -59,7 +59,10 @@
+         if v is None:
+             del merged_setting[k]
+ 
+-    merged_setting = dict((k, v) for (k, v) in merged_setting.items() if v is not None)
++    for key in list(merged_setting):
++        if merged_setting[key] is None:
++            del merged_setting[key]
++    merged_setting = dict(merged_setting)
+ 
+     return merged_setting
+ 

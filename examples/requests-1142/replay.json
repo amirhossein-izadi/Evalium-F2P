@@ -1,0 +1,178 @@
+{
+  "instance_id": "psf__requests-1142",
+  "base_commit": "22623bd8c265b78b161542663ee980738441c307",
+  "source_sha256": "d15dfee1539ca385122a041c8a91f7c04785063fa7ceeed054f8465ee57cbfb6",
+  "production_patch_sha256": "c25c1f930edaf8514d3a5f2bc5631a8e8080ecb2511c789ec171f37d14e627a6",
+  "python": "3.9.6",
+  "author": "reviewed calibration fixture",
+  "controls": [
+    {
+      "control": "known_transition",
+      "candidate_sha256": "018b524729a9508a9cef7d50b52f9c5daf21bc80abd890194a3b59b7c3c11191",
+      "matched_expected": true,
+      "repeated_assertion_flip": true,
+      "observations": [
+        {
+          "status": "assertion_failure",
+          "detail": "Traceback (most recent call last):\n  File \"<snapshot>/test_candidate.py\", line 9, in test_bodyless_get_omits_content_length\n    self.assertNotIn(\"Content-Length\", request.headers)\nAssertionError: 'Content-Length' unexpectedly found in {'Content-Length': '0'}\n",
+          "seconds": 0.2124,
+          "side": "before",
+          "attempt": 1,
+          "expected": "assertion_failure"
+        },
+        {
+          "status": "passed",
+          "detail": "",
+          "seconds": 0.2071,
+          "side": "after",
+          "attempt": 1,
+          "expected": "passed"
+        },
+        {
+          "status": "assertion_failure",
+          "detail": "Traceback (most recent call last):\n  File \"<snapshot>/test_candidate.py\", line 9, in test_bodyless_get_omits_content_length\n    self.assertNotIn(\"Content-Length\", request.headers)\nAssertionError: 'Content-Length' unexpectedly found in {'Content-Length': '0'}\n",
+          "seconds": 0.2074,
+          "side": "before",
+          "attempt": 2,
+          "expected": "assertion_failure"
+        },
+        {
+          "status": "passed",
+          "detail": "",
+          "seconds": 0.2081,
+          "side": "after",
+          "attempt": 2,
+          "expected": "passed"
+        },
+        {
+          "status": "assertion_failure",
+          "detail": "Traceback (most recent call last):\n  File \"<snapshot>/test_candidate.py\", line 9, in test_bodyless_get_omits_content_length\n    self.assertNotIn(\"Content-Length\", request.headers)\nAssertionError: 'Content-Length' unexpectedly found in {'Content-Length': '0'}\n",
+          "seconds": 0.2123,
+          "side": "before",
+          "attempt": 3,
+          "expected": "assertion_failure"
+        },
+        {
+          "status": "passed",
+          "detail": "",
+          "seconds": 0.2087,
+          "side": "after",
+          "attempt": 3,
+          "expected": "passed"
+        }
+      ]
+    },
+    {
+      "control": "identical_head",
+      "candidate_sha256": "018b524729a9508a9cef7d50b52f9c5daf21bc80abd890194a3b59b7c3c11191",
+      "matched_expected": true,
+      "repeated_assertion_flip": false,
+      "observations": [
+        {
+          "status": "passed",
+          "detail": "",
+          "seconds": 0.2079,
+          "side": "before",
+          "attempt": 1,
+          "expected": "passed"
+        },
+        {
+          "status": "passed",
+          "detail": "",
+          "seconds": 0.2084,
+          "side": "after",
+          "attempt": 1,
+          "expected": "passed"
+        },
+        {
+          "status": "passed",
+          "detail": "",
+          "seconds": 0.2113,
+          "side": "before",
+          "attempt": 2,
+          "expected": "passed"
+        },
+        {
+          "status": "passed",
+          "detail": "",
+          "seconds": 0.208,
+          "side": "after",
+          "attempt": 2,
+          "expected": "passed"
+        },
+        {
+          "status": "passed",
+          "detail": "",
+          "seconds": 0.2084,
+          "side": "before",
+          "attempt": 3,
+          "expected": "passed"
+        },
+        {
+          "status": "passed",
+          "detail": "",
+          "seconds": 0.2072,
+          "side": "after",
+          "attempt": 3,
+          "expected": "passed"
+        }
+      ]
+    },
+    {
+      "control": "base_import_only",
+      "candidate_sha256": "5b91c05756f9e8fe92be980c9d36ef455f626f31588479ba51cbfc1a39abe038",
+      "matched_expected": true,
+      "repeated_assertion_flip": false,
+      "observations": [
+        {
+          "status": "load_error",
+          "detail": "Traceback (most recent call last):\n  File \"<snapshot>/observe.py\", line 16, in observe\n    module = importlib.import_module(\"test_candidate\")\n  File \"/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/importlib/__init__.py\", line 127, in import_module\n    return _bootstrap._gcd_import(name[level:], package, level)\n  File \"<frozen importlib._bootstrap>\", line 1030, in _gcd_import\n  File \"<frozen importlib._bootstrap>\", line 1007, in _find_and_load\n  File \"<frozen importlib._bootstrap>\", line 986, in _find_and_load_unlocked\n  File \"<frozen importlib._bootstrap>\", line 680, in _load_unlocked\n  File \"<frozen importlib._bootstrap_external>\", line 850, in exec_module\n  File \"<frozen importlib._bootstrap>\", line 228, in _call_with_frames_removed\n  File \"<snapshot>/test_candidate.py\", line 1, in <module>\n    import evalium_deliberately_missing_fixture\nModuleNotFoundError: No module named 'evalium_deliberately_missing_fixture'\n",
+          "seconds": 0.2064,
+          "side": "before",
+          "attempt": 1,
+          "expected": "load_error"
+        },
+        {
+          "status": "passed",
+          "detail": "",
+          "seconds": 0.208,
+          "side": "after",
+          "attempt": 1,
+          "expected": "passed"
+        },
+        {
+          "status": "load_error",
+          "detail": "Traceback (most recent call last):\n  File \"<snapshot>/observe.py\", line 16, in observe\n    module = importlib.import_module(\"test_candidate\")\n  File \"/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/importlib/__init__.py\", line 127, in import_module\n    return _bootstrap._gcd_import(name[level:], package, level)\n  File \"<frozen importlib._bootstrap>\", line 1030, in _gcd_import\n  File \"<frozen importlib._bootstrap>\", line 1007, in _find_and_load\n  File \"<frozen importlib._bootstrap>\", line 986, in _find_and_load_unlocked\n  File \"<frozen importlib._bootstrap>\", line 680, in _load_unlocked\n  File \"<frozen importlib._bootstrap_external>\", line 850, in exec_module\n  File \"<frozen importlib._bootstrap>\", line 228, in _call_with_frames_removed\n  File \"<snapshot>/test_candidate.py\", line 1, in <module>\n    import evalium_deliberately_missing_fixture\nModuleNotFoundError: No module named 'evalium_deliberately_missing_fixture'\n",
+          "seconds": 0.2071,
+          "side": "before",
+          "attempt": 2,
+          "expected": "load_error"
+        },
+        {
+          "status": "passed",
+          "detail": "",
+          "seconds": 0.2079,
+          "side": "after",
+          "attempt": 2,
+          "expected": "passed"
+        },
+        {
+          "status": "load_error",
+          "detail": "Traceback (most recent call last):\n  File \"<snapshot>/observe.py\", line 16, in observe\n    module = importlib.import_module(\"test_candidate\")\n  File \"/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/importlib/__init__.py\", line 127, in import_module\n    return _bootstrap._gcd_import(name[level:], package, level)\n  File \"<frozen importlib._bootstrap>\", line 1030, in _gcd_import\n  File \"<frozen importlib._bootstrap>\", line 1007, in _find_and_load\n  File \"<frozen importlib._bootstrap>\", line 986, in _find_and_load_unlocked\n  File \"<frozen importlib._bootstrap>\", line 680, in _load_unlocked\n  File \"<frozen importlib._bootstrap_external>\", line 850, in exec_module\n  File \"<frozen importlib._bootstrap>\", line 228, in _call_with_frames_removed\n  File \"<snapshot>/test_candidate.py\", line 1, in <module>\n    import evalium_deliberately_missing_fixture\nModuleNotFoundError: No module named 'evalium_deliberately_missing_fixture'\n",
+          "seconds": 0.2072,
+          "side": "before",
+          "attempt": 3,
+          "expected": "load_error"
+        },
+        {
+          "status": "passed",
+          "detail": "",
+          "seconds": 0.2145,
+          "side": "after",
+          "attempt": 3,
+          "expected": "passed"
+        }
+      ]
+    }
+  ]
+}

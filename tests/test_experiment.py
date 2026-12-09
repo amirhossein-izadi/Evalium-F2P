@@ -1,0 +1,124 @@
+"""Exercise the worker entry point with a synthetic PR and in-process adapters."""
+from contextlib import contextmanager, ExitStack
+from pathlib import Path
+import tempfile
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+import json
+
+from evalium.case import sha
+from evalium.experiment import load_experiment, run_experiment
+from evalium.results import write_json
+from evalium.study import read_frozen
+
+
+MANIFEST = """
+version = 1
+instances = ["sample__calc-1"]
+contrast = "disagreement"
+[[models]]
+label = "first"
+model = "fake-one"
+budget_usd = 1
+[[models]]
+label = "second"
+model = "fake-two"
+budget_usd = 1
+"""
+SOURCE = b"def test_total(self):\n    self.assertEqual(total(), 7)\n"
+
+
+class Adapter:
+    image = "sha256:fixture"
+    provisioning = {"source": "published", "action": "cache_hit"}
+
+    def observe(self, revision, candidate, mode="candidate"):
+        return {"revision": revision, "test": "test_total", "status": "passed",
+                "panel": {"status": "passed"}, "changed_lines": {"calc.py": {"eligible": [2], "hit": [2]}}}
+
+    def verify(self, candidate, repeats):
+        assert candidate == SOURCE
+        before = {"revision": "base", "test": "test_total", "status": "assertion_failure",
+                  "test_line": 2, "in_test_body": True, "exception": "AssertionError"}
+        after = self.observe("head", candidate)
+        return {"raw_flip": True, "stable_flip": True, "behavioral_candidate": True,
+                "observations": [before, after] * repeats}
+
+
+class ExperimentTests(unittest.TestCase):
+    def test_from_manifest_to_freeze_and_comparison_then_resume(self):
+        events = []
+        @contextmanager
+        def prepare(cache, row, pull, *, source, policy, pinned):
+            events.append(("environment", pinned))
+            yield "synthetic:latest", Adapter(), [{"target": "old_test"}]
+
+        def agent(sandbox, provider, output, arms, contrast_mode, *, base_examples, prompt_profile, evidence_router):
+            self.assertTrue(base_examples)
+            self.assertEqual(prompt_profile, "core")
+            self.assertEqual(evidence_router, "decision-fixture")
+            events.append(("generation", provider.model))
+            usage = {"model": provider.model, "calls": [], "estimated_cost_usd_without_cache_discount": 0}
+            (output / "draft").mkdir()
+            write_json(output / "draft/usage.json", usage)
+            histories = {}
+            for arm in arms:
+                dest = output / arm
+                dest.mkdir()
+                (dest / "candidate-1.py").write_bytes(SOURCE)
+                write_json(dest / "usage.json", usage)
+                write_json(dest / "protocol.json", {"uncovered_changed_lines_shown": []})
+                histories[arm] = [{**sandbox.verify(SOURCE, 2), "behavior": "total is seven", "artifact": "candidate-1.py",
+                                   "sha256": sha(SOURCE)}]
+            return histories
+
+        def original_tests(frozen, dataset, dest, cache, image, official):
+            entries = read_frozen(frozen)
+            self.assertEqual({e["model"] for e in entries}, {"fake-one", "fake-two"})
+            self.assertEqual(len(entries), 6)
+            self.assertTrue(official)
+            events.append(("originals", len(entries)))
+            dest.mkdir()
+            write_json(dest / "comparison.json", [{"instance": "sample__calc-1", "status": "evaluated"}])
+
+        with tempfile.TemporaryDirectory() as tmp, ExitStack() as stack:
+            root = Path(tmp)
+            config = root / "experiment.toml"
+            config.write_text('base_examples = true\nprompt_profile = "core"\nevidence_router = "decision-fixture"\n' + MANIFEST)
+            out = root / "results"
+            stack.enter_context(patch("evalium.verified.load_public", return_value=[
+                {"instance_id": "sample__calc-1", "base_commit": "base", "patch": "delta", "problem_statement": "Return the documented total."}]))
+            stack.enter_context(patch("evalium.verified.prepare_verified", prepare))
+            stack.enter_context(patch("evalium.provider.Provider.load", side_effect=lambda model, _: SimpleNamespace(
+                model=model, runtime_settings=lambda: {"input_cap": None, "output_cap": None, "reasoning_effort": None},
+                reserved_cost_usd=lambda arms: arms * 0.1)))
+            stack.enter_context(patch("evalium.agent.generate_pair", agent))
+            stack.enter_context(patch("evalium.experiment.compare_developer", original_tests))
+            self.assertEqual(run_experiment(config, out, root / "cache", None, False), 0)
+            self.assertEqual(events, [("environment", None), ("generation", "fake-one"),
+                                     ("environment", "sha256:fixture"), ("generation", "fake-two"), ("originals", 6)])
+            self.assertEqual(run_experiment(config, out, root / "cache", None, True), 0)
+            self.assertEqual(len(events), 5)
+            from evalium.observability.journal import status
+            snapshot = status(out, timeline=True)
+            self.assertEqual(snapshot["attempts"], 2)
+            self.assertEqual(snapshot["operations"]["candidate.score"], 6)
+            self.assertEqual(snapshot["operations"]["artifact.frozen"], 1)
+            self.assertTrue(all(r["worker_sha256"] for r in snapshot["timeline"] if r["operation"] == "experiment"))
+            self.assertEqual(snapshot["open_spans"], [])
+            report = json.loads((out / "results.json").read_text())
+            self.assertEqual(report["stage"], "complete")
+            self.assertEqual(len(report["paired_model_comparisons"]), 3)
+            self.assertEqual(report["paired_model_comparisons"][0]["counts"], {"both": 1})
+            self.assertEqual(report["models"]["first"]["arms"]["contrast"]["candidate_and_p2p"], 1)
+            config.write_text(config.read_text().replace("budget_usd = 1", "budget_usd = 2"))
+            with self.assertRaisesRegex(ValueError, "differs"):
+                run_experiment(config, out, root / "cache", None, True)
+
+    def test_validation_catches_duplicate_model_before_any_external_work(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "job.toml"
+            path.write_text(MANIFEST.replace("fake-two", "fake-one"))
+            with self.assertRaisesRegex(ValueError, "unique"):
+                load_experiment(path)

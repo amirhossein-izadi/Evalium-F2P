@@ -1,0 +1,155 @@
+"""Construct OpenHands sessions and record stage-local SDK outcomes."""
+
+import json
+from collections import Counter
+from pathlib import Path
+
+from openhands.sdk import AgentContext, Conversation
+from openhands.sdk.conversation.exceptions import ConversationRunError
+from openhands.sdk.event import ActionEvent, AgentErrorEvent
+from openhands.sdk.event.conversation_error import ConversationErrorEvent
+from openhands.sdk.tool import Tool, register_tool
+
+from ..provider import (
+    ITERATIONS_PER_TURN,
+    Provider,
+)
+from ..results import write_json
+from ..sandbox import Sandbox
+from .model import BudgetedAgent, BudgetedLLM, DispatchLimitError
+from .prompts import PromptProfile, prompt_manifest, render, testing_guidance
+from .tools.base_examples import FindBaseExamplesTool
+from .tools.routed_examples import RouteEvidenceTool
+from .tools.source import ReadSourceTool
+from .tools.submission import SubmitTestTool
+
+register_tool(RouteEvidenceTool.name, RouteEvidenceTool)
+register_tool(ReadSourceTool.name, ReadSourceTool)
+register_tool(SubmitTestTool.name, SubmitTestTool)
+register_tool(FindBaseExamplesTool.name, FindBaseExamplesTool)
+
+
+def source_context(allowed, profile: PromptProfile = "testing"):
+    """Keep the first context hint bounded even when the production diff is large."""
+    paths = sorted(set(allowed))
+    listed = []
+    remaining = 2000
+    for path in paths:
+        name = json.dumps(path, ensure_ascii=False)
+        if len(name) + 2 > remaining:
+            break
+        listed.append(name)
+        remaining -= len(name) + 2
+    index = "[" + ", ".join(listed) + "]"
+    parts = [render("context", listed=len(listed), total=len(paths), paths=index)]
+    if len(listed) < len(paths):
+        parts.append(render("more_paths"))
+    if profile == "testing":
+        parts.append(testing_guidance())
+    return AgentContext(system_message_suffix="\n\n".join(parts))
+
+
+def create_model(provider: Provider):
+    return BudgetedLLM(
+        usage_id="evalium",
+        model=f"openai/{provider.wire_model}",
+        api_mode=provider.api_mode,
+        base_url=provider.endpoint,
+        api_key=provider.key,
+        evalium_input_cap=provider.input_cap,
+        evalium_output_cap=provider.output_cap,
+        evalium_effort=provider.effort,
+        input_rate=provider.token_rate("prompt"),
+        output_rate=provider.token_rate("completion"),
+        max_input_tokens=provider.input_cap or provider.catalog_input,
+        max_output_tokens=provider.output_cap or provider.catalog_output,
+        timeout=75,
+        num_retries=1,
+        native_tool_calling=True,
+        **(
+            {"litellm_extra_body": {"thinking": {"type": "disabled"}}}
+            if provider.model.startswith("deepseek/") and provider.effort is None and provider.output_cap is not None
+            else {}
+        ),
+    )
+
+
+def create_conversation(
+    sandbox: Sandbox,
+    provider: Provider,
+    output: Path,
+    reviewer,
+    *,
+    base_examples=True,
+    evidence_router=None,
+    prompt_profile: PromptProfile = "testing",
+):
+    llm = create_model(provider)
+    reader = Tool(
+        name=ReadSourceTool.name,
+        params={
+            "root": str(sandbox.case.head.resolve()),
+            "allowed": list(sandbox.case.instance.context),
+        },
+    )
+    tools = [reader, Tool(name=SubmitTestTool.name)]
+    if base_examples:
+        tools.append(
+            Tool(name=FindBaseExamplesTool.name, params={"base": str(sandbox.case.base.resolve())})
+        )
+    if evidence_router:
+        if not base_examples:
+            raise ValueError("Evidence routing requires base examples")
+        tools.append(Tool(name=RouteEvidenceTool.name, params={"base": str(sandbox.case.base.resolve()), "model": evidence_router}))
+    agent = BudgetedAgent(
+        llm=llm,
+        tools=tools,
+        include_default_tools=["FinishTool"],
+        agent_context=source_context(reader.params["allowed"], prompt_profile),
+    )
+    workspace = output / "workspace"
+    workspace.mkdir()
+    write_json(output / "prompt-manifest.json", prompt_manifest(prompt_profile))
+    conversation = Conversation(
+        agent=agent,
+        workspace=workspace,
+        persistence_dir=output / "trajectory",
+        max_iteration_per_run=ITERATIONS_PER_TURN,
+    )
+    conversation.agent._candidate_reviewer = reviewer
+    return conversation
+
+
+def run_turn(conversation):
+    """Keep earlier submissions usable if the local budget stops this turn."""
+    state = conversation.state
+    start = len(state.events)
+    try:
+        conversation.run()
+    except ConversationRunError as exc:
+        if not isinstance(exc.original_exception, DispatchLimitError):
+            raise
+        return False
+    finally:
+        events = state.events[start:]
+        actions = Counter(event.tool_name for event in events if isinstance(event, ActionEvent))
+        failures = Counter(
+            event.classification.kind.value if event.classification else "unknown"
+            for event in events
+            if isinstance(event, (AgentErrorEvent, ConversationErrorEvent))
+        )
+        conversation.agent._sdk_turns.append(
+            {
+                "conversation_id": conversation.id.hex,
+                "start_event_index": start,
+                "event_count": len(events),
+                "execution_status": state.execution_status.value,
+                "tool_actions": dict(actions),
+                "failure_kinds": dict(failures),
+                "iteration_limit_reached": any(
+                    isinstance(e, ConversationErrorEvent) and e.code == "MaxIterationsReached"
+                    for e in events
+                ),
+            }
+        )
+    return True

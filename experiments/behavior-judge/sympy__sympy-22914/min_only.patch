@@ -1,0 +1,10 @@
+--- a/sympy/printing/pycode.py
++++ b/sympy/printing/pycode.py
+@@ -19,7 +19,6 @@
+ _known_functions = {
+     'Abs': 'abs',
+     'Min': 'min',
+-    'Max': 'max',
+ }
+ _known_functions_math = {
+     'acos': 'acos',

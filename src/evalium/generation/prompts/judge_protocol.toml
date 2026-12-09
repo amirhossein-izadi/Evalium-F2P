@@ -1,0 +1,2 @@
+draft_submission = "Use the supplied issue and diff to submit your best initial test immediately in your first tool call. Define exactly one class inheriting unittest.TestCase with one test method. Repository exploration is available during revision."
+writer_feedback = "A separate reviewer identified a possible missing expectation. Verify the quote and reasoning against the public issue. Revise only if justified and retain the original check."

@@ -1,0 +1,204 @@
+{
+  "design_sha256": "15855fc0df8a15dff6d9b5b97285e25c06c2f8149bb52b0e1bb102d281955f5a",
+  "model": "deepseek/deepseek-v4.1-flash",
+  "input_cap": 32768,
+  "output_cap": 1800,
+  "reserved_usd": 0.045043200000000005,
+  "cases": {
+    "sympy__sympy-15017": {
+      "status": "complete",
+      "arms": {
+        "guided": {
+          "candidate_sha256": "c46200bf1a6f4f44c4f4879e9ed0cd6eeec78d80d1c3c34514bc8da2bef28e7b",
+          "accepts_controls": true,
+          "partial_fix_score": {
+            "rejected": 0,
+            "total": 2
+          },
+          "variants": {
+            "falsey_scalar_still_empty": "accepted",
+            "empty_axes_count_as_one": "accepted",
+            "equivalent_scalar_identity": "accepted"
+          },
+          "behavioral_flip": true,
+          "preexisting_pass": true,
+          "reference_verdict": "behavioral_candidate_pending_review",
+          "reference_replays": [
+            {
+              "revision": "base",
+              "status": "assertion_failure",
+              "exception": "AssertionError",
+              "detail": "Traceback (most recent call last):\n  File \"/candidate.py\", line 12, in test_len_rank_zero_array\n    self.assertEqual(len(scalar), 1)\nAssertionError: 0 != 1\n"
+            },
+            {
+              "revision": "head",
+              "status": "passed"
+            },
+            {
+              "revision": "base",
+              "status": "assertion_failure",
+              "exception": "AssertionError",
+              "detail": "Traceback (most recent call last):\n  File \"/candidate.py\", line 12, in test_len_rank_zero_array\n    self.assertEqual(len(scalar), 1)\nAssertionError: 0 != 1\n"
+            },
+            {
+              "revision": "head",
+              "status": "passed"
+            },
+            {
+              "revision": "base",
+              "status": "assertion_failure",
+              "exception": "AssertionError",
+              "detail": "Traceback (most recent call last):\n  File \"/candidate.py\", line 12, in test_len_rank_zero_array\n    self.assertEqual(len(scalar), 1)\nAssertionError: 0 != 1\n"
+            },
+            {
+              "revision": "head",
+              "status": "passed"
+            }
+          ],
+          "source": "import unittest\n\nfrom sympy import Array\n\n\nclass TestRankZeroLen(unittest.TestCase):\n    def test_len_rank_zero_array(self):\n        # Regression test: len of a rank-0 (scalar) array must be 1,\n        # consistent with the number of elements and numpy behaviour.\n        scalar = Array(3)\n        self.assertEqual(len(list(scalar)), 1)\n        self.assertEqual(len(scalar), 1)\n\n        # Neighboring valid case: rank-1 array length is its first dimension.\n        self.assertEqual(len(Array([1, 2, 3])), 3)\n\n\nif __name__ == \"__main__\":\n    unittest.main()\n",
+          "frozen_report_text": "{\n  \"instance\": \"sympy__sympy-15017\",\n  \"base_commit\": \"6810dee426943c1a2fe85b5002dd0d4cf2246a05\",\n  \"dataset_revision\": \"c104f840cc67f8b6eec6f759ebc8b2693d585d4a\",\n  \"image\": \"sha256:257534ea0735a56adf579c1857516bf50aebdbfa355e008b418c2969a75fff63\",\n  \"patch_sha256\": \"f8b0916e273409afd7da38c1837d5584fade5abbe74f107cc06d52c9b7f9f37d\",\n  \"candidate_sha256\": \"c46200bf1a6f4f44c4f4879e9ed0cd6eeec78d80d1c3c34514bc8da2bef28e7b\",\n  \"generation\": {\n    \"model\": \"deepseek/deepseek-v4.1-flash\",\n    \"arm\": \"guided\",\n    \"guided\": true,\n    \"selection_reason\": \"first_behavioral_flip\",\n    \"artifact\": \"candidate-1.py\"\n  }\n}\n",
+          "selection_reason": "first_behavioral_flip",
+          "coverage_lines_shown": [],
+          "coverage_arcs_shown": []
+        },
+        "judge": {
+          "candidate_sha256": "c46200bf1a6f4f44c4f4879e9ed0cd6eeec78d80d1c3c34514bc8da2bef28e7b",
+          "accepts_controls": true,
+          "partial_fix_score": {
+            "rejected": 0,
+            "total": 2
+          },
+          "variants": {
+            "falsey_scalar_still_empty": "accepted",
+            "empty_axes_count_as_one": "accepted",
+            "equivalent_scalar_identity": "accepted"
+          },
+          "behavioral_flip": true,
+          "preexisting_pass": true,
+          "reference_verdict": "behavioral_candidate_pending_review",
+          "reference_replays": [
+            {
+              "revision": "base",
+              "status": "assertion_failure",
+              "exception": "AssertionError",
+              "detail": "Traceback (most recent call last):\n  File \"/candidate.py\", line 12, in test_len_rank_zero_array\n    self.assertEqual(len(scalar), 1)\nAssertionError: 0 != 1\n"
+            },
+            {
+              "revision": "head",
+              "status": "passed"
+            },
+            {
+              "revision": "base",
+              "status": "assertion_failure",
+              "exception": "AssertionError",
+              "detail": "Traceback (most recent call last):\n  File \"/candidate.py\", line 12, in test_len_rank_zero_array\n    self.assertEqual(len(scalar), 1)\nAssertionError: 0 != 1\n"
+            },
+            {
+              "revision": "head",
+              "status": "passed"
+            },
+            {
+              "revision": "base",
+              "status": "assertion_failure",
+              "exception": "AssertionError",
+              "detail": "Traceback (most recent call last):\n  File \"/candidate.py\", line 12, in test_len_rank_zero_array\n    self.assertEqual(len(scalar), 1)\nAssertionError: 0 != 1\n"
+            },
+            {
+              "revision": "head",
+              "status": "passed"
+            }
+          ],
+          "source": "import unittest\n\nfrom sympy import Array\n\n\nclass TestRankZeroLen(unittest.TestCase):\n    def test_len_rank_zero_array(self):\n        # Regression test: len of a rank-0 (scalar) array must be 1,\n        # consistent with the number of elements and numpy behaviour.\n        scalar = Array(3)\n        self.assertEqual(len(list(scalar)), 1)\n        self.assertEqual(len(scalar), 1)\n\n        # Neighboring valid case: rank-1 array length is its first dimension.\n        self.assertEqual(len(Array([1, 2, 3])), 3)\n\n\nif __name__ == \"__main__\":\n    unittest.main()\n",
+          "frozen_report_text": "{\n  \"instance\": \"sympy__sympy-15017\",\n  \"base_commit\": \"6810dee426943c1a2fe85b5002dd0d4cf2246a05\",\n  \"dataset_revision\": \"c104f840cc67f8b6eec6f759ebc8b2693d585d4a\",\n  \"image\": \"sha256:257534ea0735a56adf579c1857516bf50aebdbfa355e008b418c2969a75fff63\",\n  \"patch_sha256\": \"f8b0916e273409afd7da38c1837d5584fade5abbe74f107cc06d52c9b7f9f37d\",\n  \"candidate_sha256\": \"c46200bf1a6f4f44c4f4879e9ed0cd6eeec78d80d1c3c34514bc8da2bef28e7b\",\n  \"generation\": {\n    \"model\": \"deepseek/deepseek-v4.1-flash\",\n    \"arm\": \"judge\",\n    \"guided\": true,\n    \"selection_reason\": \"first_behavioral_flip\",\n    \"artifact\": \"candidate-1.py\"\n  }\n}\n",
+          "selection_reason": "first_behavioral_flip",
+          "coverage_lines_shown": [],
+          "coverage_arcs_shown": []
+        }
+      },
+      "usage": {
+        "draft": {
+          "dispatches": 1,
+          "tokens": {
+            "prompt_tokens": 4763,
+            "completion_tokens": 313,
+            "cache_read_tokens": 0,
+            "cache_write_tokens": 0,
+            "reasoning_tokens": 0
+          },
+          "estimated_usd": 0.00038838999999999996,
+          "blocked_reason": null,
+          "usage_complete": true
+        },
+        "guided": {
+          "dispatches": 1,
+          "tokens": {
+            "prompt_tokens": 5955,
+            "completion_tokens": 542,
+            "cache_read_tokens": 3392,
+            "cache_write_tokens": 0,
+            "reasoning_tokens": 0
+          },
+          "estimated_usd": 0.00055791,
+          "blocked_reason": null,
+          "usage_complete": true
+        },
+        "judge": {
+          "dispatches": 6,
+          "tokens": {
+            "prompt_tokens": 40945,
+            "completion_tokens": 1363,
+            "cache_read_tokens": 33026,
+            "cache_write_tokens": 0,
+            "reasoning_tokens": 0
+          },
+          "estimated_usd": 0.00270149,
+          "blocked_reason": "dispatch_limit",
+          "usage_complete": true
+        }
+      },
+      "split": "extension",
+      "image_id": "sha256:257534ea0735a56adf579c1857516bf50aebdbfa355e008b418c2969a75fff63",
+      "calibrated_variants": {
+        "falsey_scalar_still_empty": "calibrated",
+        "empty_axes_count_as_one": "calibrated",
+        "equivalent_scalar_identity": "calibrated"
+      },
+      "review": {
+        "status": "gap",
+        "evidence": "`sympy.tensor.array.NDimArray.__len__` always returns zero for rank-0 arrays (scalars). I believe the correct value should be one, which is the number of elements of the iterator and the observed behaviour in numpy.",
+        "evidence_line": 2,
+        "input": "A rank-0 array constructed with a non-default shape/class path, e.g. Array(3) with explicit shape=() via SparseNDimArray/ImmutableDenseNDimArray, or rank-0 created from shape containing a trailing zero-dimension distinction; also len(list(scalar)) for SparseNDimArray",
+        "expected": "len of any rank-0 NDimArray subclass (SparseNDimArray, ImmutableDenseNDimArray, DenseNDimArray) equals 1, and for arrays with a zero-length dimension (shape=(0,)) len is 0, not 1",
+        "why_missed": "Draft only tests sympy.Array (DenseNDimArray) and a rank-1 case with nonzero dimensions; it does not distinguish the shape==() empty-case handling from a general 'always return 1' fallback, nor other subclasses, so an incomplete fix applying only to dense arrays or conflating zero-dim shapes with rank-0 would pass.",
+        "prompt_sha256": "3137153ac0219d6145a4b10303cc3fa1bd282c81f8a53d9fb2784f8b863f5af6",
+        "input_sha256": "da38beb5e00a90a3a33b20abb9f73704a7be6d6fe3c3dbaec5412f898fd6c816",
+        "response_id": "gen-1796766961-RQHty0b7NACpjBHpPdfS",
+        "finish_reason": "tool_calls",
+        "dispatches": 1
+      },
+      "draft": "import unittest\n\nfrom sympy import Array\n\n\nclass TestRankZeroLen(unittest.TestCase):\n    def test_len_rank_zero_array(self):\n        # Regression test: len of a rank-0 (scalar) array must be 1,\n        # consistent with the number of elements and numpy behaviour.\n        scalar = Array(3)\n        self.assertEqual(len(list(scalar)), 1)\n        self.assertEqual(len(scalar), 1)\n\n        # Neighboring valid case: rank-1 array length is its first dimension.\n        self.assertEqual(len(Array([1, 2, 3])), 3)\n\n\nif __name__ == \"__main__\":\n    unittest.main()\n",
+      "freeze_manifest": [
+        {
+          "instance": "sympy__sympy-15017",
+          "model": "deepseek/deepseek-v4.1-flash",
+          "guided": true,
+          "arm": "guided",
+          "candidate": "candidate-1.py",
+          "candidate_sha256": "c46200bf1a6f4f44c4f4879e9ed0cd6eeec78d80d1c3c34514bc8da2bef28e7b",
+          "report": "report-1.json",
+          "report_sha256": "1080513ce88045cd63740f33ccbcf7876c50df526a31d6740a64845b855f2113"
+        },
+        {
+          "instance": "sympy__sympy-15017",
+          "model": "deepseek/deepseek-v4.1-flash",
+          "guided": true,
+          "arm": "judge",
+          "candidate": "candidate-2.py",
+          "candidate_sha256": "c46200bf1a6f4f44c4f4879e9ed0cd6eeec78d80d1c3c34514bc8da2bef28e7b",
+          "report": "report-2.json",
+          "report_sha256": "9b49b0a1e0a9d680a615c19a4bbc2238c83fc731f83f38d417cb93c0b424b8f5"
+        }
+      ]
+    }
+  }
+}

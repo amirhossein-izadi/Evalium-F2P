@@ -1,0 +1,11 @@
+--- a/requests/models.py
++++ b/requests/models.py
+@@ -385,7 +385,7 @@
+             if isinstance(fragment, str):
+                 fragment = fragment.encode('utf-8')
+ 
+-        if isinstance(params, (str, bytes)):
++        if isinstance(params, (bytes, str)):
+             params = to_native_string(params)
+ 
+         enc_params = self._encode_params(params)

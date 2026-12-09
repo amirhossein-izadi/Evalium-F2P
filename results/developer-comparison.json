@@ -1,0 +1,92 @@
+[
+  {
+    "instance": "psf__requests-1142",
+    "developer_patch_sha256": "6671e023a6f6ed84969327ccee025cb8ab81e79c9477a7d635640c0b03836769",
+    "developer_relevant_tests": [
+      "test_requests.py::RequestsTestCase::test_no_content_length"
+    ],
+    "developer_repeatable_outcome_flip": true,
+    "generated": [
+      {
+        "model": "deepseek/deepseek-v4.1-flash",
+        "candidate_sha256": "974d47d3ccc252ef58c63694336da2b755478cb3f72b91236b2c32350d11b3ff",
+        "guided": false,
+        "coverage_overlap": {
+          "requests/models.py": {
+            "eligible": [
+              395,
+              396
+            ],
+            "shared": [
+              395
+            ],
+            "generated_only": [
+              396
+            ],
+            "developer_only": []
+          }
+        },
+        "stable_flip": true
+      }
+    ]
+  },
+  {
+    "instance": "psf__requests-1921",
+    "developer_patch_sha256": "a9542a0223dcb934125f74642468fb69c5cae8d5fa1602279a3745862db6252d",
+    "developer_relevant_tests": [
+      "test_requests.py::RequestsTestCase::test_headers_on_session_with_None_are_not_sent"
+    ],
+    "developer_repeatable_outcome_flip": true,
+    "generated": [
+      {
+        "model": "deepseek/deepseek-v4.1-flash",
+        "candidate_sha256": "e63b4fa31ca0c710dd9d97c83a3bd3d6cc0258dc11750036adf5380ef6f66a75",
+        "guided": false,
+        "coverage_overlap": {
+          "requests/sessions.py": {
+            "eligible": [
+              62
+            ],
+            "shared": [
+              62
+            ],
+            "generated_only": [],
+            "developer_only": []
+          }
+        },
+        "stable_flip": true
+      }
+    ]
+  },
+  {
+    "instance": "psf__requests-2931",
+    "developer_patch_sha256": "65b4e814631a631933cbeffa4bc9316c55a90bceeaabf6d08de988c9e9e4ffc7",
+    "developer_relevant_tests": [
+      "test_requests.py::TestRequests::test_binary_put"
+    ],
+    "developer_repeatable_outcome_flip": true,
+    "generated": [
+      {
+        "model": "deepseek/deepseek-v4.1-flash",
+        "candidate_sha256": "ceb878dccb985be7e0033eda3ea1707579bb274748b6522caa6035a3f2afd69f",
+        "guided": false,
+        "coverage_overlap": {
+          "requests/models.py": {
+            "eligible": [
+              84,
+              388,
+              389
+            ],
+            "shared": [
+              84,
+              388
+            ],
+            "generated_only": [],
+            "developer_only": []
+          }
+        },
+        "stable_flip": true
+      }
+    ]
+  }
+]

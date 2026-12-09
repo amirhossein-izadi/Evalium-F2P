@@ -1,0 +1,21 @@
+{
+  "instance_id": "psf__requests-1142",
+  "repo": "psf/requests",
+  "base_commit": "22623bd8c265b78b161542663ee980738441c307",
+  "issue": "Requests adds Content-Length for a bodyless GET. A default bodyless GET should omit it.",
+  "dataset_revision": "c104f840cc67f8b6eec6f759ebc8b2693d585d4a",
+  "archive_sha256": "d15dfee1539ca385122a041c8a91f7c04785063fa7ceeed054f8465ee57cbfb6",
+  "patch_sha256": "c25c1f930edaf8514d3a5f2bc5631a8e8080ecb2511c789ec171f37d14e627a6",
+  "panel": [
+    "test_requests.py::RequestsTestCase::test_path_is_not_double_encoded",
+    "test_requests.py::RequestsTestCase::test_params_are_added_before_fragment"
+  ],
+  "context": [
+    "requests/__init__.py",
+    "requests/models.py",
+    "requests/sessions.py",
+    "test_requests.py"
+  ],
+  "expected_base_status": "assertion_failure",
+  "expected_base_exception": "AssertionError"
+}

@@ -1,0 +1,42 @@
+{
+  "instance": "psf__requests-2931",
+  "draft": {
+    "estimated_cost_usd": 0.00786313,
+    "calls": 8,
+    "sha256": "5865c26944c8c5a19bf4a0a559c9678adebb07e742004b9b505d2683cebb9fa1",
+    "screened_behavioral_flip": true
+  },
+  "runs": [
+    {
+      "instance": "psf__requests-2931",
+      "arm": "baseline",
+      "run": "baseline",
+      "estimated_cost_usd": 0.00127531,
+      "status": "evaluated",
+      "raw_flip": true,
+      "stable_flip": true,
+      "behavioral_candidate": true,
+      "p2p": true,
+      "changed_lines": 3,
+      "hit": 2,
+      "raw_changed_coverage": 0.6666666666666666,
+      "coverage_feedback_shown": false
+    },
+    {
+      "instance": "psf__requests-2931",
+      "arm": "guided",
+      "run": "guided",
+      "estimated_cost_usd": 0.0016470699999999998,
+      "status": "evaluated",
+      "raw_flip": true,
+      "stable_flip": true,
+      "behavioral_candidate": true,
+      "p2p": true,
+      "changed_lines": 3,
+      "hit": 3,
+      "raw_changed_coverage": 1.0,
+      "coverage_feedback_shown": true
+    }
+  ],
+  "verified_changed_line_delta": 1
+}

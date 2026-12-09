@@ -1,0 +1,599 @@
+{
+  "design_sha256": "0f642a961a0cf9d6a924be2570fd5c819fed6985d145a67fda7203184a757dc7",
+  "model": "deepseek/deepseek-v4.1-flash",
+  "input_cap": 32768,
+  "output_cap": 1800,
+  "reserved_usd": 0.13512960000000002,
+  "cases": {
+    "psf__requests-1921": {
+      "status": "complete",
+      "arms": {
+        "guided": {
+          "candidate_sha256": "b5d59999f292056eb659063cccc686d24d2286616121f6c8af43991ba3c73ab3",
+          "accepts_controls": true,
+          "partial_fix_score": {
+            "rejected": 0,
+            "total": 2
+          },
+          "variants": {
+            "literal_header_only": "accepted",
+            "drop_all_falsey_values": "accepted",
+            "correct_alternative": "accepted"
+          },
+          "behavioral_flip": true,
+          "preexisting_pass": true,
+          "reference_verdict": "behavioral_candidate_pending_review",
+          "reference_replays": [
+            {
+              "revision": "base",
+              "status": "assertion_failure",
+              "exception": "AssertionError",
+              "detail": "Traceback (most recent call last):\n  File \"/candidate.py\", line 15, in test_none_session_header_not_sent\n    self.assertNotIn('Accept-Encoding', prepared.headers)\nAssertionError: 'Accept-Encoding' unexpectedly found in CaseInsensitiveDict({'User-Agent': 'python-requests/2.3.0 CPython/3.9.25 Linux/7.2.12-orbstack-00394-gbecdd6130068', 'Accept-Encoding': None, 'Accept': '*/*', 'X-Keep-Me': 'kept'})\n"
+            },
+            {
+              "revision": "head",
+              "status": "passed"
+            },
+            {
+              "revision": "base",
+              "status": "assertion_failure",
+              "exception": "AssertionError",
+              "detail": "Traceback (most recent call last):\n  File \"/candidate.py\", line 15, in test_none_session_header_not_sent\n    self.assertNotIn('Accept-Encoding', prepared.headers)\nAssertionError: 'Accept-Encoding' unexpectedly found in CaseInsensitiveDict({'User-Agent': 'python-requests/2.3.0 CPython/3.9.25 Linux/7.2.12-orbstack-00394-gbecdd6130068', 'Accept-Encoding': None, 'Accept': '*/*', 'X-Keep-Me': 'kept'})\n"
+            },
+            {
+              "revision": "head",
+              "status": "passed"
+            },
+            {
+              "revision": "base",
+              "status": "assertion_failure",
+              "exception": "AssertionError",
+              "detail": "Traceback (most recent call last):\n  File \"/candidate.py\", line 15, in test_none_session_header_not_sent\n    self.assertNotIn('Accept-Encoding', prepared.headers)\nAssertionError: 'Accept-Encoding' unexpectedly found in CaseInsensitiveDict({'User-Agent': 'python-requests/2.3.0 CPython/3.9.25 Linux/7.2.12-orbstack-00394-gbecdd6130068', 'Accept-Encoding': None, 'Accept': '*/*', 'X-Keep-Me': 'kept'})\n"
+            },
+            {
+              "revision": "head",
+              "status": "passed"
+            }
+          ],
+          "source": "import unittest\n\nimport requests\n\n\nclass TestSessionNoneHeader(unittest.TestCase):\n    def test_none_session_header_not_sent(self):\n        session = requests.Session()\n        session.headers['Accept-Encoding'] = None\n        session.headers['X-Keep-Me'] = 'kept'\n\n        request = requests.Request('GET', 'http://example.com')\n        prepared = session.prepare_request(request)\n\n        self.assertNotIn('Accept-Encoding', prepared.headers)\n        self.assertEqual(prepared.headers.get('X-Keep-Me'), 'kept')",
+          "frozen_report_text": "{\n  \"instance\": \"psf__requests-1921\",\n  \"base_commit\": \"3c88e520da24ae6f736929a750876e7654accc3d\",\n  \"dataset_revision\": \"c104f840cc67f8b6eec6f759ebc8b2693d585d4a\",\n  \"image\": \"sha256:b7bca90a4fa9d671750a0f4b19674903d6568c2f552b301417f1ba9dd3f06502\",\n  \"patch_sha256\": \"33fc461de67706a7d3c91008799489d6d1e6b521bfc0131dd22c4959d00b9f08\",\n  \"candidate_sha256\": \"b5d59999f292056eb659063cccc686d24d2286616121f6c8af43991ba3c73ab3\",\n  \"generation\": {\n    \"model\": \"deepseek/deepseek-v4.1-flash\",\n    \"arm\": \"guided\",\n    \"guided\": true,\n    \"selection_reason\": \"first_behavioral_flip\",\n    \"artifact\": \"candidate-1.py\"\n  }\n}\n",
+          "selection_reason": "first_behavioral_flip",
+          "coverage_lines_shown": [],
+          "coverage_arcs_shown": []
+        },
+        "judge": {
+          "candidate_sha256": "eef80fb7bac4a025262685aea322a3551b32d6de4c24f5e1114f154d13700e1a",
+          "accepts_controls": true,
+          "partial_fix_score": {
+            "rejected": 0,
+            "total": 2
+          },
+          "variants": {
+            "literal_header_only": "accepted",
+            "drop_all_falsey_values": "accepted",
+            "correct_alternative": "accepted"
+          },
+          "behavioral_flip": true,
+          "preexisting_pass": true,
+          "reference_verdict": "behavioral_candidate_pending_review",
+          "reference_replays": [
+            {
+              "revision": "base",
+              "status": "assertion_failure",
+              "exception": "AssertionError",
+              "detail": "Traceback (most recent call last):\n  File \"/candidate.py\", line 14, in test_none_session_default_header_is_not_sent\n    self.assertNotIn('Accept-Encoding', prepared.headers)\nAssertionError: 'Accept-Encoding' unexpectedly found in CaseInsensitiveDict({'User-Agent': 'python-requests/2.3.0 CPython/3.9.25 Linux/7.2.12-orbstack-00394-gbecdd6130068', 'Accept-Encoding': None, 'Accept': '*/*', 'X-Keep-Me': 'kept'})\n"
+            },
+            {
+              "revision": "head",
+              "status": "passed"
+            },
+            {
+              "revision": "base",
+              "status": "assertion_failure",
+              "exception": "AssertionError",
+              "detail": "Traceback (most recent call last):\n  File \"/candidate.py\", line 14, in test_none_session_default_header_is_not_sent\n    self.assertNotIn('Accept-Encoding', prepared.headers)\nAssertionError: 'Accept-Encoding' unexpectedly found in CaseInsensitiveDict({'User-Agent': 'python-requests/2.3.0 CPython/3.9.25 Linux/7.2.12-orbstack-00394-gbecdd6130068', 'Accept-Encoding': None, 'Accept': '*/*', 'X-Keep-Me': 'kept'})\n"
+            },
+            {
+              "revision": "head",
+              "status": "passed"
+            },
+            {
+              "revision": "base",
+              "status": "assertion_failure",
+              "exception": "AssertionError",
+              "detail": "Traceback (most recent call last):\n  File \"/candidate.py\", line 14, in test_none_session_default_header_is_not_sent\n    self.assertNotIn('Accept-Encoding', prepared.headers)\nAssertionError: 'Accept-Encoding' unexpectedly found in CaseInsensitiveDict({'User-Agent': 'python-requests/2.3.0 CPython/3.9.25 Linux/7.2.12-orbstack-00394-gbecdd6130068', 'Accept-Encoding': None, 'Accept': '*/*', 'X-Keep-Me': 'kept'})\n"
+            },
+            {
+              "revision": "head",
+              "status": "passed"
+            }
+          ],
+          "source": "import unittest\n\nimport requests\n\n\nclass TestSessionNoneHeaderRemoval(unittest.TestCase):\n    def test_none_session_default_header_is_not_sent(self):\n        session = requests.Session()\n        session.headers['Accept-Encoding'] = None\n        session.headers['X-Keep-Me'] = 'kept'\n\n        prepared = session.prepare_request(requests.Request('GET', 'http://example.com'))\n\n        self.assertNotIn('Accept-Encoding', prepared.headers)\n        self.assertNotEqual(prepared.headers.get('Accept-Encoding'), 'None')\n        self.assertEqual(prepared.headers.get('X-Keep-Me'), 'kept')",
+          "frozen_report_text": "{\n  \"instance\": \"psf__requests-1921\",\n  \"base_commit\": \"3c88e520da24ae6f736929a750876e7654accc3d\",\n  \"dataset_revision\": \"c104f840cc67f8b6eec6f759ebc8b2693d585d4a\",\n  \"image\": \"sha256:b7bca90a4fa9d671750a0f4b19674903d6568c2f552b301417f1ba9dd3f06502\",\n  \"patch_sha256\": \"33fc461de67706a7d3c91008799489d6d1e6b521bfc0131dd22c4959d00b9f08\",\n  \"candidate_sha256\": \"eef80fb7bac4a025262685aea322a3551b32d6de4c24f5e1114f154d13700e1a\",\n  \"generation\": {\n    \"model\": \"deepseek/deepseek-v4.1-flash\",\n    \"arm\": \"judge\",\n    \"guided\": true,\n    \"selection_reason\": \"behavioral_revision_with_equal_changed_coverage\",\n    \"artifact\": \"candidate-2.py\"\n  }\n}\n",
+          "selection_reason": "behavioral_revision_with_equal_changed_coverage",
+          "coverage_lines_shown": [],
+          "coverage_arcs_shown": []
+        }
+      },
+      "usage": {
+        "draft": {
+          "dispatches": 1,
+          "tokens": {
+            "prompt_tokens": 4512,
+            "completion_tokens": 214,
+            "cache_read_tokens": 0,
+            "cache_write_tokens": 0,
+            "reasoning_tokens": 0
+          },
+          "estimated_usd": 0.00032832,
+          "blocked_reason": null,
+          "usage_complete": true
+        },
+        "guided": {
+          "dispatches": 1,
+          "tokens": {
+            "prompt_tokens": 5673,
+            "completion_tokens": 306,
+            "cache_read_tokens": 0,
+            "cache_write_tokens": 0,
+            "reasoning_tokens": 0
+          },
+          "estimated_usd": 0.00043052999999999993,
+          "blocked_reason": null,
+          "usage_complete": true
+        },
+        "judge": {
+          "dispatches": 3,
+          "tokens": {
+            "prompt_tokens": 13656,
+            "completion_tokens": 969,
+            "cache_read_tokens": 5952,
+            "cache_write_tokens": 0,
+            "reasoning_tokens": 0
+          },
+          "estimated_usd": 0.00114792,
+          "blocked_reason": null,
+          "usage_complete": true
+        }
+      },
+      "split": "development",
+      "image_id": "sha256:b7bca90a4fa9d671750a0f4b19674903d6568c2f552b301417f1ba9dd3f06502",
+      "calibrated_variants": {
+        "literal_header_only": "calibrated",
+        "drop_all_falsey_values": "calibrated",
+        "correct_alternative": "calibrated"
+      },
+      "review": {
+        "status": "gap",
+        "evidence": "[The docs](http://docs.python-requests.org/en/latest/user/advanced/#session-objects) say that you can prevent sending a session header by setting the headers value to None in the method's arguments. You would expect (as [discussed on IRC](https://botbot.me/freenode/python-requests/msg/10788170/)) that this would work for session's default headers, too:",
+        "evidence_line": 2,
+        "input": "A session default header set to None (session.headers['Accept-Encoding'] = None) combined with a per-request header None override, e.g. passing headers={'Accept-Encoding': None} on the request.",
+        "expected": "None-valued session default headers are removed (key absent), not serialized as the string 'None', and the documented per-method None override behavior also removes headers for session defaults, not only session-level assignment.",
+        "why_missed": "The draft only sets session.headers['Accept-Encoding'] = None and checks absence; it never exercises the documented method-argument override path (headers passed to the request/method with None), so an implementation that strips None only from merged session settings but mishandles request-provided None overrides would still pass.",
+        "prompt_sha256": "3137153ac0219d6145a4b10303cc3fa1bd282c81f8a53d9fb2784f8b863f5af6",
+        "input_sha256": "ce4d5d379fa962651d111faa6ac70bcc6a55534ee193166a2f572b2e8b62655b",
+        "response_id": "gen-1796766557-sVnsHPSzxY73IsINhE6P",
+        "finish_reason": "tool_calls",
+        "dispatches": 1
+      },
+      "draft": "import unittest\n\nimport requests\n\n\nclass TestSessionNoneHeader(unittest.TestCase):\n    def test_none_session_header_not_sent(self):\n        session = requests.Session()\n        session.headers['Accept-Encoding'] = None\n        session.headers['X-Keep-Me'] = 'kept'\n\n        request = requests.Request('GET', 'http://example.com')\n        prepared = session.prepare_request(request)\n\n        self.assertNotIn('Accept-Encoding', prepared.headers)\n        self.assertEqual(prepared.headers.get('X-Keep-Me'), 'kept')",
+      "freeze_manifest": [
+        {
+          "instance": "psf__requests-1921",
+          "model": "deepseek/deepseek-v4.1-flash",
+          "guided": true,
+          "arm": "guided",
+          "candidate": "candidate-1.py",
+          "candidate_sha256": "b5d59999f292056eb659063cccc686d24d2286616121f6c8af43991ba3c73ab3",
+          "report": "report-1.json",
+          "report_sha256": "aaf5ec935cadd85fa58fe5d900f3d3b98e6b1fdb57fa6df8ee4993edccdb6546"
+        },
+        {
+          "instance": "psf__requests-1921",
+          "model": "deepseek/deepseek-v4.1-flash",
+          "guided": true,
+          "arm": "judge",
+          "candidate": "candidate-2.py",
+          "candidate_sha256": "eef80fb7bac4a025262685aea322a3551b32d6de4c24f5e1114f154d13700e1a",
+          "report": "report-2.json",
+          "report_sha256": "c3bce24d9235ea31ad834552b389bf039543c914ebb17e327e8de7e458eb2a2a"
+        }
+      ]
+    },
+    "sympy__sympy-19346": {
+      "status": "complete",
+      "arms": {
+        "guided": {
+          "candidate_sha256": "604587647eeef8ba38bdb29a68a0b09d7b737ec0d8f461cfffae4ab3d85682a8",
+          "accepts_controls": null,
+          "partial_fix_score": null,
+          "variants": {},
+          "behavioral_flip": false,
+          "preexisting_pass": true,
+          "reference_verdict": "inconsistent_replays",
+          "reference_replays": [
+            {
+              "revision": "base",
+              "status": "assertion_failure",
+              "exception": "AssertionError",
+              "detail": "Traceback (most recent call last):\n  File \"/candidate.py\", line 9, in test_srepr_dict_and_set\n    self.assertEqual(srepr({x, y}), \"{Symbol('x'), Symbol('y')}\")\nAssertionError: '{x, y}' != \"{Symbol('x'), Symbol('y')}\"\n- {x, y}\n+ {Symbol('x'), Symbol('y')}\n\n"
+            },
+            {
+              "revision": "head",
+              "status": "passed"
+            },
+            {
+              "revision": "base",
+              "status": "assertion_failure",
+              "exception": "AssertionError",
+              "detail": "Traceback (most recent call last):\n  File \"/candidate.py\", line 9, in test_srepr_dict_and_set\n    self.assertEqual(srepr({x, y}), \"{Symbol('x'), Symbol('y')}\")\nAssertionError: '{x, y}' != \"{Symbol('x'), Symbol('y')}\"\n- {x, y}\n+ {Symbol('x'), Symbol('y')}\n\n"
+            },
+            {
+              "revision": "head",
+              "status": "assertion_failure",
+              "exception": "AssertionError",
+              "detail": "Traceback (most recent call last):\n  File \"/candidate.py\", line 9, in test_srepr_dict_and_set\n    self.assertEqual(srepr({x, y}), \"{Symbol('x'), Symbol('y')}\")\nAssertionError: \"{Symbol('y'), Symbol('x')}\" != \"{Symbol('x'), Symbol('y')}\"\n- {Symbol('y'), Symbol('x')}\n+ {Symbol('x'), Symbol('y')}\n\n"
+            },
+            {
+              "revision": "base",
+              "status": "assertion_failure",
+              "exception": "AssertionError",
+              "detail": "Traceback (most recent call last):\n  File \"/candidate.py\", line 9, in test_srepr_dict_and_set\n    self.assertEqual(srepr({x, y}), \"{Symbol('x'), Symbol('y')}\")\nAssertionError: '{x, y}' != \"{Symbol('x'), Symbol('y')}\"\n- {x, y}\n+ {Symbol('x'), Symbol('y')}\n\n"
+            },
+            {
+              "revision": "head",
+              "status": "passed"
+            }
+          ],
+          "source": "import unittest\n\nfrom sympy import srepr\nfrom sympy.abc import x, y\n\n\nclass TestSreprDictSet(unittest.TestCase):\n    def test_srepr_dict_and_set(self):\n        self.assertEqual(srepr({x, y}), \"{Symbol('x'), Symbol('y')}\")\n        self.assertEqual(srepr({x: y}), \"{Symbol('x'): Symbol('y')}\")\n        self.assertEqual(srepr(set()), \"set()\")\n\n\nif __name__ == \"__main__\":\n    unittest.main()\n",
+          "frozen_report_text": "{\n  \"instance\": \"sympy__sympy-19346\",\n  \"base_commit\": \"94fb720696f5f5d12bad8bc813699fd696afd2fb\",\n  \"dataset_revision\": \"c104f840cc67f8b6eec6f759ebc8b2693d585d4a\",\n  \"image\": \"sha256:257534ea0735a56adf579c1857516bf50aebdbfa355e008b418c2969a75fff63\",\n  \"patch_sha256\": \"65aa70d5de9f1f4f99c3037b267b22928b24a03f3ba42af988bd679c8b1a0a4f\",\n  \"candidate_sha256\": \"604587647eeef8ba38bdb29a68a0b09d7b737ec0d8f461cfffae4ab3d85682a8\",\n  \"generation\": {\n    \"model\": \"deepseek/deepseek-v4.1-flash\",\n    \"arm\": \"guided\",\n    \"guided\": true,\n    \"selection_reason\": \"first_behavioral_flip\",\n    \"artifact\": \"candidate-1.py\"\n  }\n}\n",
+          "selection_reason": "first_behavioral_flip",
+          "coverage_lines_shown": [
+            {
+              "file": "sympy/printing/repr.py",
+              "line": 147
+            },
+            {
+              "file": "sympy/printing/repr.py",
+              "line": 152
+            }
+          ],
+          "coverage_arcs_shown": []
+        },
+        "judge": {
+          "candidate_sha256": "c6baf61545cab0c3a014eb48b7b73a3c73296e2726da2941bb3014cd4dfd5014",
+          "accepts_controls": null,
+          "partial_fix_score": null,
+          "variants": {},
+          "behavioral_flip": false,
+          "preexisting_pass": false,
+          "reference_verdict": "inconsistent_replays",
+          "reference_replays": [
+            {
+              "revision": "base",
+              "status": "assertion_failure",
+              "exception": "AssertionError",
+              "detail": "Traceback (most recent call last):\n  File \"/candidate.py\", line 10, in test_srepr_dict_and_set\n    self.assertEqual(srepr({x}), \"{Symbol('x')}\")\nAssertionError: '{x}' != \"{Symbol('x')}\"\n- {x}\n+ {Symbol('x')}\n\n"
+            },
+            {
+              "revision": "head",
+              "status": "assertion_failure",
+              "exception": "AssertionError",
+              "detail": "Traceback (most recent call last):\n  File \"/candidate.py\", line 14, in test_srepr_dict_and_set\n    self.assertEqual(srepr({x, y}), \"{Symbol('x'), Symbol('y')}\")\nAssertionError: \"{Symbol('y'), Symbol('x')}\" != \"{Symbol('x'), Symbol('y')}\"\n- {Symbol('y'), Symbol('x')}\n+ {Symbol('x'), Symbol('y')}\n\n"
+            },
+            {
+              "revision": "base",
+              "status": "assertion_failure",
+              "exception": "AssertionError",
+              "detail": "Traceback (most recent call last):\n  File \"/candidate.py\", line 10, in test_srepr_dict_and_set\n    self.assertEqual(srepr({x}), \"{Symbol('x')}\")\nAssertionError: '{x}' != \"{Symbol('x')}\"\n- {x}\n+ {Symbol('x')}\n\n"
+            },
+            {
+              "revision": "head",
+              "status": "assertion_failure",
+              "exception": "AssertionError",
+              "detail": "Traceback (most recent call last):\n  File \"/candidate.py\", line 14, in test_srepr_dict_and_set\n    self.assertEqual(srepr({x, y}), \"{Symbol('x'), Symbol('y')}\")\nAssertionError: \"{Symbol('y'), Symbol('x')}\" != \"{Symbol('x'), Symbol('y')}\"\n- {Symbol('y'), Symbol('x')}\n+ {Symbol('x'), Symbol('y')}\n\n"
+            },
+            {
+              "revision": "base",
+              "status": "assertion_failure",
+              "exception": "AssertionError",
+              "detail": "Traceback (most recent call last):\n  File \"/candidate.py\", line 10, in test_srepr_dict_and_set\n    self.assertEqual(srepr({x}), \"{Symbol('x')}\")\nAssertionError: '{x}' != \"{Symbol('x')}\"\n- {x}\n+ {Symbol('x')}\n\n"
+            },
+            {
+              "revision": "head",
+              "status": "passed"
+            }
+          ],
+          "source": "import unittest\n\nfrom sympy import srepr\nfrom sympy.abc import x, y\n\n\nclass TestSreprDictSet(unittest.TestCase):\n    def test_srepr_dict_and_set(self):\n        # elements must be printed with repr, not str\n        self.assertEqual(srepr({x}), \"{Symbol('x')}\")\n        self.assertEqual(srepr({x: y}), \"{Symbol('x'): Symbol('y')}\")\n        # empty containers\n        self.assertEqual(srepr(set()), \"set()\")\n        self.assertEqual(srepr({x, y}), \"{Symbol('x'), Symbol('y')}\")\n\n\nif __name__ == \"__main__\":\n    unittest.main()\n",
+          "frozen_report_text": "{\n  \"instance\": \"sympy__sympy-19346\",\n  \"base_commit\": \"94fb720696f5f5d12bad8bc813699fd696afd2fb\",\n  \"dataset_revision\": \"c104f840cc67f8b6eec6f759ebc8b2693d585d4a\",\n  \"image\": \"sha256:257534ea0735a56adf579c1857516bf50aebdbfa355e008b418c2969a75fff63\",\n  \"patch_sha256\": \"65aa70d5de9f1f4f99c3037b267b22928b24a03f3ba42af988bd679c8b1a0a4f\",\n  \"candidate_sha256\": \"c6baf61545cab0c3a014eb48b7b73a3c73296e2726da2941bb3014cd4dfd5014\",\n  \"generation\": {\n    \"model\": \"deepseek/deepseek-v4.1-flash\",\n    \"arm\": \"judge\",\n    \"guided\": true,\n    \"selection_reason\": \"behavioral_revision_with_equal_changed_coverage\",\n    \"artifact\": \"candidate-2.py\"\n  }\n}\n",
+          "selection_reason": "behavioral_revision_with_equal_changed_coverage",
+          "coverage_lines_shown": [
+            {
+              "file": "sympy/printing/repr.py",
+              "line": 147
+            },
+            {
+              "file": "sympy/printing/repr.py",
+              "line": 152
+            }
+          ],
+          "coverage_arcs_shown": []
+        }
+      },
+      "usage": {
+        "draft": {
+          "dispatches": 1,
+          "tokens": {
+            "prompt_tokens": 4637,
+            "completion_tokens": 235,
+            "cache_read_tokens": 0,
+            "cache_write_tokens": 0,
+            "reasoning_tokens": 0
+          },
+          "estimated_usd": 0.00034465,
+          "blocked_reason": null,
+          "usage_complete": true
+        },
+        "guided": {
+          "dispatches": 2,
+          "tokens": {
+            "prompt_tokens": 12042,
+            "completion_tokens": 429,
+            "cache_read_tokens": 0,
+            "cache_write_tokens": 0,
+            "reasoning_tokens": 0
+          },
+          "estimated_usd": 0.0008080199999999999,
+          "blocked_reason": null,
+          "usage_complete": true
+        },
+        "judge": {
+          "dispatches": 2,
+          "tokens": {
+            "prompt_tokens": 7063,
+            "completion_tokens": 606,
+            "cache_read_tokens": 3392,
+            "cache_write_tokens": 0,
+            "reasoning_tokens": 0
+          },
+          "estimated_usd": 0.00064403,
+          "blocked_reason": null,
+          "usage_complete": true
+        }
+      },
+      "split": "held_out",
+      "image_id": "sha256:257534ea0735a56adf579c1857516bf50aebdbfa355e008b418c2969a75fff63",
+      "calibrated_variants": {
+        "raw_dict_keys": "calibrated",
+        "raw_set_members": "calibrated",
+        "equivalent_join": "calibrated"
+      },
+      "review": {
+        "status": "invalid_response",
+        "prompt_sha256": "3137153ac0219d6145a4b10303cc3fa1bd282c81f8a53d9fb2784f8b863f5af6",
+        "input_sha256": "e1ad0238e71f21653a559ce0ee7ebdce40a2a662abe2bc58e6b3026b4c044a92",
+        "response_id": "gen-1796766624-hIXxAJzI4BEC26dlOQXP",
+        "finish_reason": "tool_calls",
+        "dispatches": 1
+      },
+      "draft": "import unittest\n\nfrom sympy import srepr\nfrom sympy.abc import x, y\n\n\nclass TestSreprDictSet(unittest.TestCase):\n    def test_srepr_dict_and_set(self):\n        self.assertEqual(srepr({x, y}), \"{Symbol('x'), Symbol('y')}\")\n        self.assertEqual(srepr({x: y}), \"{Symbol('x'): Symbol('y')}\")\n        self.assertEqual(srepr(set()), \"set()\")\n\n\nif __name__ == \"__main__\":\n    unittest.main()\n",
+      "freeze_manifest": [
+        {
+          "instance": "sympy__sympy-19346",
+          "model": "deepseek/deepseek-v4.1-flash",
+          "guided": true,
+          "arm": "guided",
+          "candidate": "candidate-1.py",
+          "candidate_sha256": "604587647eeef8ba38bdb29a68a0b09d7b737ec0d8f461cfffae4ab3d85682a8",
+          "report": "report-1.json",
+          "report_sha256": "5eea72ece328aaccb50d973fa719e5201eb3bc160d098602e835e87ff7b8a566"
+        },
+        {
+          "instance": "sympy__sympy-19346",
+          "model": "deepseek/deepseek-v4.1-flash",
+          "guided": true,
+          "arm": "judge",
+          "candidate": "candidate-2.py",
+          "candidate_sha256": "c6baf61545cab0c3a014eb48b7b73a3c73296e2726da2941bb3014cd4dfd5014",
+          "report": "report-2.json",
+          "report_sha256": "d00d98b8ff41eecb8cc9b2a9335dadae2cd600188a70c6bf8c4f0ef58b828f27"
+        }
+      ]
+    },
+    "sympy__sympy-22914": {
+      "status": "complete",
+      "arms": {
+        "guided": {
+          "candidate_sha256": "1c4afe5f025df4e27b53ba5b7ce2be1bb8f0fb3a2114c307f5fbc525ed5986af",
+          "accepts_controls": true,
+          "partial_fix_score": {
+            "rejected": 2,
+            "total": 2
+          },
+          "variants": {
+            "min_only": "rejected",
+            "max_only": "rejected",
+            "equivalent_order": "accepted"
+          },
+          "behavioral_flip": true,
+          "preexisting_pass": true,
+          "reference_verdict": "behavioral_candidate_pending_review",
+          "reference_replays": [
+            {
+              "revision": "base",
+              "status": "assertion_failure",
+              "exception": "AssertionError",
+              "detail": "Traceback (most recent call last):\n  File \"/candidate.py\", line 9, in test_min_max\n    self.assertEqual(pycode(Min(a, b)), \"min(a, b)\")\nAssertionError: '((a) if (a <= b) else (b))' != 'min(a, b)'\n- ((a) if (a <= b) else (b))\n+ min(a, b)\n\n"
+            },
+            {
+              "revision": "head",
+              "status": "passed"
+            },
+            {
+              "revision": "base",
+              "status": "assertion_failure",
+              "exception": "AssertionError",
+              "detail": "Traceback (most recent call last):\n  File \"/candidate.py\", line 9, in test_min_max\n    self.assertEqual(pycode(Min(a, b)), \"min(a, b)\")\nAssertionError: '((a) if (a <= b) else (b))' != 'min(a, b)'\n- ((a) if (a <= b) else (b))\n+ min(a, b)\n\n"
+            },
+            {
+              "revision": "head",
+              "status": "passed"
+            },
+            {
+              "revision": "base",
+              "status": "assertion_failure",
+              "exception": "AssertionError",
+              "detail": "Traceback (most recent call last):\n  File \"/candidate.py\", line 9, in test_min_max\n    self.assertEqual(pycode(Min(a, b)), \"min(a, b)\")\nAssertionError: '((a) if (a <= b) else (b))' != 'min(a, b)'\n- ((a) if (a <= b) else (b))\n+ min(a, b)\n\n"
+            },
+            {
+              "revision": "head",
+              "status": "passed"
+            }
+          ],
+          "source": "\nimport unittest\nfrom sympy import symbols, Min, Max, pycode\n\n\nclass TestPycodeMinMax(unittest.TestCase):\n    def test_min_max(self):\n        a, b = symbols(\"a b\")\n        self.assertEqual(pycode(Min(a, b)), \"min(a, b)\")\n        self.assertEqual(pycode(Max(a, b)), \"max(a, b)\")\n\n\nif __name__ == \"__main__\":\n    unittest.main()\n",
+          "frozen_report_text": "{\n  \"instance\": \"sympy__sympy-22914\",\n  \"base_commit\": \"c4e836cdf73fc6aa7bab6a86719a0f08861ffb1d\",\n  \"dataset_revision\": \"c104f840cc67f8b6eec6f759ebc8b2693d585d4a\",\n  \"image\": \"sha256:257534ea0735a56adf579c1857516bf50aebdbfa355e008b418c2969a75fff63\",\n  \"patch_sha256\": \"9bf076ac9ded3e486c10a22e70156aa2299a72dea087233cde48a5de6dbb74df\",\n  \"candidate_sha256\": \"1c4afe5f025df4e27b53ba5b7ce2be1bb8f0fb3a2114c307f5fbc525ed5986af\",\n  \"generation\": {\n    \"model\": \"deepseek/deepseek-v4.1-flash\",\n    \"arm\": \"guided\",\n    \"guided\": true,\n    \"selection_reason\": \"first_behavioral_flip\",\n    \"artifact\": \"candidate-1.py\"\n  }\n}\n",
+          "selection_reason": "first_behavioral_flip",
+          "coverage_lines_shown": [],
+          "coverage_arcs_shown": []
+        },
+        "judge": {
+          "candidate_sha256": "f249975afd7bba72b8f3fccdb37bfd810a5e2bdd2bff899d2d915b0756db3bc6",
+          "accepts_controls": true,
+          "partial_fix_score": {
+            "rejected": 2,
+            "total": 2
+          },
+          "variants": {
+            "min_only": "rejected",
+            "max_only": "rejected",
+            "equivalent_order": "accepted"
+          },
+          "behavioral_flip": true,
+          "preexisting_pass": true,
+          "reference_verdict": "behavioral_candidate_pending_review",
+          "reference_replays": [
+            {
+              "revision": "base",
+              "status": "assertion_failure",
+              "exception": "AssertionError",
+              "detail": "Traceback (most recent call last):\n  File \"/candidate.py\", line 9, in test_min_max\n    self.assertEqual(pycode(Min(a, b)), \"min(a, b)\")\nAssertionError: '((a) if (a <= b) else (b))' != 'min(a, b)'\n- ((a) if (a <= b) else (b))\n+ min(a, b)\n\n"
+            },
+            {
+              "revision": "head",
+              "status": "passed"
+            },
+            {
+              "revision": "base",
+              "status": "assertion_failure",
+              "exception": "AssertionError",
+              "detail": "Traceback (most recent call last):\n  File \"/candidate.py\", line 9, in test_min_max\n    self.assertEqual(pycode(Min(a, b)), \"min(a, b)\")\nAssertionError: '((a) if (a <= b) else (b))' != 'min(a, b)'\n- ((a) if (a <= b) else (b))\n+ min(a, b)\n\n"
+            },
+            {
+              "revision": "head",
+              "status": "passed"
+            },
+            {
+              "revision": "base",
+              "status": "assertion_failure",
+              "exception": "AssertionError",
+              "detail": "Traceback (most recent call last):\n  File \"/candidate.py\", line 9, in test_min_max\n    self.assertEqual(pycode(Min(a, b)), \"min(a, b)\")\nAssertionError: '((a) if (a <= b) else (b))' != 'min(a, b)'\n- ((a) if (a <= b) else (b))\n+ min(a, b)\n\n"
+            },
+            {
+              "revision": "head",
+              "status": "passed"
+            }
+          ],
+          "source": "\nimport unittest\nfrom sympy import symbols, Min, Max, pycode\n\n\nclass TestPycodeMinMax(unittest.TestCase):\n    def test_min_max(self):\n        a, b, c = symbols(\"a b c\")\n        self.assertEqual(pycode(Min(a, b)), \"min(a, b)\")\n        self.assertEqual(pycode(Max(a, b)), \"max(a, b)\")\n        self.assertEqual(pycode(Min(a, b, c)), \"min(a, b, c)\")\n        self.assertEqual(pycode(Max(a, b, c)), \"max(a, b, c)\")\n\n\nif __name__ == \"__main__\":\n    unittest.main()\n",
+          "frozen_report_text": "{\n  \"instance\": \"sympy__sympy-22914\",\n  \"base_commit\": \"c4e836cdf73fc6aa7bab6a86719a0f08861ffb1d\",\n  \"dataset_revision\": \"c104f840cc67f8b6eec6f759ebc8b2693d585d4a\",\n  \"image\": \"sha256:257534ea0735a56adf579c1857516bf50aebdbfa355e008b418c2969a75fff63\",\n  \"patch_sha256\": \"9bf076ac9ded3e486c10a22e70156aa2299a72dea087233cde48a5de6dbb74df\",\n  \"candidate_sha256\": \"f249975afd7bba72b8f3fccdb37bfd810a5e2bdd2bff899d2d915b0756db3bc6\",\n  \"generation\": {\n    \"model\": \"deepseek/deepseek-v4.1-flash\",\n    \"arm\": \"judge\",\n    \"guided\": true,\n    \"selection_reason\": \"behavioral_revision_with_equal_changed_coverage\",\n    \"artifact\": \"candidate-2.py\"\n  }\n}\n",
+          "selection_reason": "behavioral_revision_with_equal_changed_coverage",
+          "coverage_lines_shown": [],
+          "coverage_arcs_shown": []
+        }
+      },
+      "usage": {
+        "draft": {
+          "dispatches": 1,
+          "tokens": {
+            "prompt_tokens": 4550,
+            "completion_tokens": 226,
+            "cache_read_tokens": 0,
+            "cache_write_tokens": 0,
+            "reasoning_tokens": 0
+          },
+          "estimated_usd": 0.00033598,
+          "blocked_reason": null,
+          "usage_complete": true
+        },
+        "guided": {
+          "dispatches": 2,
+          "tokens": {
+            "prompt_tokens": 12913,
+            "completion_tokens": 955,
+            "cache_read_tokens": 9216,
+            "cache_write_tokens": 0,
+            "reasoning_tokens": 0
+          },
+          "estimated_usd": 0.00110405,
+          "blocked_reason": null,
+          "usage_complete": true
+        },
+        "judge": {
+          "dispatches": 2,
+          "tokens": {
+            "prompt_tokens": 7060,
+            "completion_tokens": 509,
+            "cache_read_tokens": 3328,
+            "cache_write_tokens": 0,
+            "reasoning_tokens": 0
+          },
+          "estimated_usd": 0.0005973199999999999,
+          "blocked_reason": null,
+          "usage_complete": true
+        }
+      },
+      "split": "held_out",
+      "image_id": "sha256:257534ea0735a56adf579c1857516bf50aebdbfa355e008b418c2969a75fff63",
+      "calibrated_variants": {
+        "min_only": "calibrated",
+        "max_only": "calibrated",
+        "equivalent_order": "calibrated"
+      },
+      "review": {
+        "status": "gap",
+        "evidence": "We can't generate python code for the sympy function Min and Max.",
+        "evidence_line": 2,
+        "input": "pycode(Min(a, b)) with a module import that exposes min/max, e.g. pycode via a printer subclass where 'Min'/'Max' must resolve through _known_functions; specifically verify that the generated code is usable/valid Python \u2014 e.g. printing with a single argument or more than two arguments, or that the emitted name is not the unsupported comment fallback.",
+        "expected": "Generated output is valid Python calling the builtin min/max with all arguments, not the '# Not supported in Python:' fallback nor a nested one-argument call.",
+        "why_missed": "The draft only checks the two-argument example from the issue; it does not distinguish a full implementation (mapping Min/Max in _known_functions so all args are forwarded) from an incomplete one that, say, handles exactly two args or emits the fallback comment for other arities.",
+        "prompt_sha256": "3137153ac0219d6145a4b10303cc3fa1bd282c81f8a53d9fb2784f8b863f5af6",
+        "input_sha256": "a610e9c6028336b1e87738a09dadc9db47b483e8cb1f61af8139a2e1177f0c01",
+        "response_id": "gen-1796766637-JpsM89BkT1fBLmzKrcTW",
+        "finish_reason": "tool_calls",
+        "dispatches": 1
+      },
+      "draft": "\nimport unittest\nfrom sympy import symbols, Min, Max, pycode\n\n\nclass TestPycodeMinMax(unittest.TestCase):\n    def test_min_max(self):\n        a, b = symbols(\"a b\")\n        self.assertEqual(pycode(Min(a, b)), \"min(a, b)\")\n        self.assertEqual(pycode(Max(a, b)), \"max(a, b)\")\n\n\nif __name__ == \"__main__\":\n    unittest.main()\n",
+      "freeze_manifest": [
+        {
+          "instance": "sympy__sympy-22914",
+          "model": "deepseek/deepseek-v4.1-flash",
+          "guided": true,
+          "arm": "guided",
+          "candidate": "candidate-1.py",
+          "candidate_sha256": "1c4afe5f025df4e27b53ba5b7ce2be1bb8f0fb3a2114c307f5fbc525ed5986af",
+          "report": "report-1.json",
+          "report_sha256": "ce30abc5f5ccf59647ee4427c48f2bd6516a53f2b6c0032c7424f3ee10e6b05f"
+        },
+        {
+          "instance": "sympy__sympy-22914",
+          "model": "deepseek/deepseek-v4.1-flash",
+          "guided": true,
+          "arm": "judge",
+          "candidate": "candidate-2.py",
+          "candidate_sha256": "f249975afd7bba72b8f3fccdb37bfd810a5e2bdd2bff899d2d915b0756db3bc6",
+          "report": "report-2.json",
+          "report_sha256": "9a1d4af54e2e601768ac15bb7163dab332124df3ffdf41a88848714671b38605"
+        }
+      ]
+    }
+  }
+}

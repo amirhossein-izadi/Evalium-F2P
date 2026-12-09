@@ -1,0 +1,86 @@
+"""Regression checks for generation isolation and experiment interpretation."""
+import json
+import os
+from pathlib import Path
+import shutil
+import tempfile
+import unittest
+
+from evalium.agent import CandidateReviewer, SourceReader, ReadSource, SubmitTest, select_candidate
+from evalium.case import Instance, prepare, sha
+from evalium.sandbox import Sandbox
+from evalium.study import freeze, read_frozen
+
+ROOT = Path(__file__).resolve().parents[1]
+IMAGE = "evalium-dev:py39-pytest835"
+
+
+class ProtocolTest(unittest.TestCase):
+    def test_freeze_detects_candidate_mutation(self):
+        instance = Instance.load("psf__requests-1142")
+        with tempfile.TemporaryDirectory() as tmp:
+            run = Path(tmp) / "generation"
+            run.mkdir()
+            candidate = b"test artifact"
+            (run / "selected.py").write_bytes(candidate)
+            (run / "report.json").write_text(json.dumps({
+                "instance": instance.instance_id, "base_commit": instance.base_commit,
+                "patch_sha256": instance.patch_sha256, "candidate_sha256": sha(candidate),
+                "generation": {"model": "mock-model", "guided": False},
+            }))
+            frozen = Path(tmp) / "frozen"
+            freeze([run], frozen)
+            self.assertEqual(len(read_frozen(frozen)), 1)
+            (frozen / "candidate-1.py").write_bytes(b"replaced")
+            with self.assertRaisesRegex(ValueError, "Frozen candidate"):
+                read_frozen(frozen)
+
+    def test_source_reader_only_opens_allowlisted_paths(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)
+            (path / "permitted.py").write_text("SHOW_THIS")
+            (path / "hidden.py").write_text("HIDDEN_SENTINEL")
+            reader = SourceReader(path, ["permitted.py"])
+            self.assertIn("SHOW_THIS", reader(ReadSource(path="permitted.py")).payload)
+            for proposed in ("hidden.py", "../../hidden.py", str(path / "hidden.py")):
+                self.assertNotIn("HIDDEN_SENTINEL", reader(ReadSource(path=proposed)).payload)
+
+
+@unittest.skipUnless(os.getenv("EVALIUM_DOCKER_TESTS") == "1" and shutil.which("docker"),
+                     "Container integration is enabled with EVALIUM_DOCKER_TESTS=1")
+class FeedbackIntegrationTest(unittest.TestCase):
+    def test_guided_arm_returns_a_real_missing_line(self):
+        case = Instance.load("psf__requests-1142")
+        source = (ROOT / "examples/requests-1142/test_bodyless_get.py").read_text()
+        submission = SubmitTest(behavior="Bodyless GET must omit Content-Length per the issue.", source=source)
+        with tempfile.TemporaryDirectory() as tmp, prepare(ROOT / ".evalium-cache", case) as snapshots:
+            sandbox = Sandbox(snapshots, IMAGE)
+            outputs = []
+            for guided in (False, True):
+                destination = Path(tmp) / str(guided)
+                destination.mkdir()
+                outputs.append(json.loads(CandidateReviewer(sandbox, destination, guided)(submission).payload))
+        baseline, guided = outputs
+        self.assertTrue(baseline["behavioral_candidate"])
+        missing = guided.pop("uncovered_changed_lines")
+        self.assertEqual(missing, [{"file": "requests/models.py", "line": 396}])
+        self.assertEqual(baseline, guided)
+
+    def test_revision_must_add_coverage_without_giving_up_the_flip(self):
+        case = Instance.load("psf__requests-1142")
+        draft = (ROOT / "examples/requests-1142/test_bodyless_get.py").read_text()
+        expanded = draft + (
+            '        post = Request("POST", "http://example.org/").prepare()\n'
+            '        self.assertEqual(post.headers["Content-Length"], "0")\n'
+        )
+        with tempfile.TemporaryDirectory() as tmp, prepare(ROOT / ".evalium-cache", case) as snapshots:
+            reviewer = CandidateReviewer(Sandbox(snapshots, IMAGE), Path(tmp), guided=False)
+            for source in (draft, expanded):
+                reviewer(SubmitTest(behavior="GET omits Content-Length with no body.", source=source))
+        initial, revision = reviewer.attempts
+        self.assertTrue(initial["behavioral_candidate"])
+        self.assertTrue(revision["behavioral_candidate"])
+        self.assertEqual(select_candidate([initial, revision])[0]["artifact"], "candidate-2.py")
+        self.assertEqual(select_candidate([revision, initial])[0]["artifact"], "candidate-2.py")
+        invalid = {**revision, "behavioral_candidate": False}
+        self.assertEqual(select_candidate([initial, invalid])[0]["artifact"], "candidate-1.py")

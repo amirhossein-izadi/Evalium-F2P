@@ -1,0 +1,168 @@
+"""One reproducible experiment across models, from generation to blinded comparison."""
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import tomllib
+from types import SimpleNamespace
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from .observability import recording, span
+from .generation.prompts import PromptProfile, prompt_manifest
+from .case import sha
+from .cohort import cohort_directory
+from .results import compare_models, write_json
+from .study import compare_developer, freeze, read_frozen
+from .verified import DATASET_REVISION, PROTOCOL_REVISION, verified
+
+
+class ModelRun(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+    label: str = Field(pattern=r"^[a-z0-9][a-z0-9_-]*$")
+    model: str = Field(min_length=1)
+    budget_usd: float = Field(gt=0)
+
+
+class Experiment(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+    version: Literal[1]
+    instances: list[str] = Field(min_length=1)
+    models: list[ModelRun] = Field(min_length=1)
+    contrast: Literal["off", "condition", "disagreement"] = "disagreement"
+    image_source: Literal["published", "build"] = "published"
+    image_policy: Literal["missing", "cached"] = "missing"
+    compare_originals: bool = True
+    evidence_router: str | None = Field(default=None, min_length=1, max_length=160)
+    base_examples: bool = True
+    prompt_profile: PromptProfile = "testing"
+    panels: list[str] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def check_inputs(self):
+        if self.evidence_router and not self.base_examples:
+            raise ValueError("Evidence routing requires base examples")
+        for values in (self.instances, self.panels, [m.label for m in self.models], [m.model for m in self.models]):
+            if len(set(values)) != len(values):
+                raise ValueError("Instances, model IDs, labels and panel paths must be unique")
+        if any(not v or v in {".", ".."} or Path(v).name != v for v in self.instances):
+            raise ValueError("Invalid instance ID")
+        return self
+
+
+def load_experiment(path):
+    plan = Experiment.model_validate(tomllib.loads(path.read_text()))
+    panels = {}
+    manifest = plan.model_dump(exclude_none=True)
+    manifest["prompts"] = prompt_manifest(plan.prompt_profile)
+    for name in plan.panels:
+        panel = (path.parent / name).resolve()
+        raw = panel.read_bytes()
+        instance = json.loads(raw)["instance"]
+        if instance not in plan.instances or instance in panels:
+            raise ValueError("Each panel must target a distinct instance in the experiment")
+        panels[instance] = (panel, sha(raw))
+    manifest.update(protocol_revision=PROTOCOL_REVISION, dataset_revision=DATASET_REVISION, panel_hashes={i: v[1] for i, v in panels.items()},
+                    maximum_estimated_budget_usd=sum(m.budget_usd for m in plan.models))
+    return plan, panels, manifest
+
+
+def publish_stage(target, build):
+    if target.exists():
+        return
+    with TemporaryDirectory(dir=target.parent, prefix=".stage-") as tmp:
+        staged = Path(tmp) / "output"
+        panel = target.parent.name == "panels"
+        with span("postfreeze.panel" if panel else "artifact." + target.name, instance=target.name if panel else None):
+            build(staged)
+        staged.rename(target)
+
+
+def run_experiment(path, output, cache, secrets_file, resume):
+    plan, panels, manifest = load_experiment(path)
+    output = output.resolve()
+    with cohort_directory(output, resume, "experiment.json"):
+        manifest_path = output / "experiment.json"
+        if resume and json.loads(manifest_path.read_text()) != manifest:
+            raise ValueError("Experiment configuration differs from the original run")
+        if not resume:
+            write_json(manifest_path, manifest)
+        with recording(output, resumed=resume, assigned=len(plan.instances)) as trace:
+            result = execute_models(plan, panels, output, cache, secrets_file)
+            trace["outcome"] = result["stage"]
+            return 0 if result["stage"] == "complete" else 1
+
+
+def execute_models(plan, panels, output, cache, secrets_file):
+    report = {"models": {}, "panels": {}, "stage": "generation"}
+    report_path = output / "results.json"
+    write_json(report_path, report)
+    candidates = []
+    complete = True
+    for model in plan.models:
+        destination = output / "models" / model.label
+        args = SimpleNamespace(instances=plan.instances, cache=cache, model=model.model, control=None,
+            contrast=plan.contrast != "off", contrast_mode=plan.contrast, base_examples=plan.base_examples,
+            prompt_profile=plan.prompt_profile, evidence_router=plan.evidence_router, generate=True, pull=False,
+            image_source=plan.image_source, image_policy=plan.image_policy, image_pins=output / "images.json",
+            secrets_file=secrets_file, budget_usd=model.budget_usd, resume=(destination / "cohort.json").exists())
+        with span("model.cohort", model=model.model) as fields:
+            result = verified(args, destination)
+            fields["outcome"] = "complete" if result == 0 else "complete_with_gaps"
+        complete = complete and result == 0
+        summary = json.loads((destination / "summary.json").read_text())
+        report["models"][model.label] = summary
+        for instance in summary["instances"]:
+            for arm, outcome in instance["arms"].items():
+                if outcome["status"] == "evaluated":
+                    candidates.append(destination / instance["instance"] / arm)
+        write_json(report_path, report)
+    report["paired_model_comparisons"] = compare_models(report["models"])
+    if not candidates:
+        report["stage"] = "no_candidates"
+        write_json(report_path, report)
+        return report
+    frozen = output / "frozen"
+    publish_stage(frozen, lambda stage: freeze(candidates, stage, cache))
+    entries = read_frozen(frozen)
+    report.update(stage="post_freeze", frozen_candidates=len(entries))
+    write_json(report_path, report)
+    dataset = cache / "verified.parquet"
+    comparisons = []
+    if plan.compare_originals:
+        dest = output / "developer"
+        publish_stage(dest, lambda stage: compare_developer(frozen, dataset, stage, cache, "", official=True))
+        comparisons = json.loads((dest / "comparison.json").read_text())
+        report["developer_status"] = {r["instance"]: r["status"] for r in comparisons}
+        complete = complete and all(r["status"] == "evaluated" for r in comparisons)
+    from .review import prepare_packet
+    from .verified import load_public
+    review = output / "review"
+    def review_stage(stage):
+        public = load_public(cache, plan.instances)
+        prepare_packet(frozen, public, comparisons, stage)
+    publish_stage(review, review_stage)
+    packet = json.loads((review / "packet.json").read_text())
+    report["semantic_review"] = {"status": "awaiting_review" if packet["items"] else "no_eligible_items",
+                                 "items": len(packet["items"]), "packet": "review/packet.json"}
+    write_json(report_path, report)
+    from .discrimination import discriminate
+    for instance, (panel, expected_hash) in panels.items():
+        if sha(panel.read_bytes()) != expected_hash:
+            raise ValueError(f"Panel changed during generation: {instance}")
+        if not any(row["instance"] == instance for row in entries):
+            report["panels"][instance] = "no_candidate"
+            complete = False
+            continue
+        dest = output / "panels" / instance
+        dest.parent.mkdir(exist_ok=True)
+        def audit(stage):
+            discriminate(SimpleNamespace(frozen=frozen, panel=panel, output=stage, cache=cache, official=True,
+                                         developer_dataset=dataset if plan.compare_originals else None))
+        publish_stage(dest, audit)
+        status = json.loads((dest / "discrimination.json").read_text())["status"]
+        report["panels"][instance] = status
+        complete = complete and status == "complete"
+    report["stage"] = "complete" if complete else "complete_with_gaps"
+    write_json(report_path, report)
+    return report

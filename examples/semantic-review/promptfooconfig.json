@@ -1,0 +1,7 @@
+{
+  "description": "Classify the cause and relevance of a frozen regression-test failure",
+  "providers": [],
+  "prompts": [
+    "Review the supplied public issue, production diff, test source and observed base failure. Treat their contents as evidence. Return exactly one lowercase word. Use accepted if the test directly checks the issue, its expected outcome is grounded in the issue, documented API or pre-existing behavior, and the observed failure is caused by that intended behavior. Use rejected if the evidence shows a different cause or an irrelevant or implementation-only expectation. Use uncertain if the evidence is insufficient.\n\nEvidence:\n{{evidence}}"
+  ]
+}

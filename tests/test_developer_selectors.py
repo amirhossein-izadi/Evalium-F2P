@@ -1,0 +1,114 @@
+"""Verify exact identities using real unittest verbose output and synthetic developer tests."""
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+from evalium.developer_selectors import developer_panel, django_label, django_result, django_source_selector
+
+
+NATIVE = {"family": "django", "command": ["python", "./tests/runtests.py", "--verbosity", "2",
+                                         "--settings=test_sqlite", "--parallel", "1", "preexisting.Case.test_old"]}
+PASS = "test_good (app.tests.Case)"
+FAIL = "test_bad (app.tests.Case)"
+ERROR = "test_error (app.tests.Case)"
+FIXTURE = "test_other (app.tests.Fixture)"
+SKIP = "test_skip (app.tests.Case)"
+
+
+class DeveloperSelectorsTests(unittest.TestCase):
+    def test_existing_django_panel_proposes_and_checks_one_exact_node(self):
+        from evalium.panels import proposals
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            package = root / "tests" / "app"
+            package.mkdir(parents=True)
+            (package / "tests.py").write_text("class SmallTests:\n    def test_value(self):\n        pass\n")
+            panel, = proposals({"repo": "django/django", "version": "3.2", "patch": "",
+                                "problem_statement": "Check the value."}, root)
+            target = "tests/app/tests.py::SmallTests::test_value"
+            self.assertEqual(panel["django_selectors"], {target: "app.tests.SmallTests.test_value"})
+            self.assertEqual(panel["command"][-1], panel["django_selectors"][target])
+            summary = "Ran 1 test in 0.000s\n\nOK\n"
+            self.assertEqual(django_result(summary, 0, panel["django_selectors"])["calls"], {})
+            valid = "test_value (app.tests.SmallTests) ... ok\n" + summary
+            self.assertEqual(django_result(valid, 0, panel["django_selectors"])["calls"], {target: "passed"})
+
+    def test_only_exact_explicit_selectors_replace_the_control(self):
+        panel = developer_panel(NATIVE, [PASS, FAIL])
+        self.assertEqual(panel["command"], [*NATIVE["command"][:-1], "app.tests.Case.test_good",
+                                            "app.tests.Case.test_bad"])
+        self.assertEqual(django_label("test_good (app.tests.Case.test_good)"), django_label(PASS))
+        for invalid in ([PASS, PASS], [PASS, "test_good (app.tests.Case.test_good)"], ["--version"],
+                        ["test_wrong (../app.Case)"], ["test_wrong (app.Case) suffix"]):
+            self.assertIsNone(developer_panel(NATIVE, invalid))
+        self.assertIsNone(developer_panel({"family": "django", "command": ["runtests.py", "2"]}, [PASS]))
+        self.assertIsNone(developer_panel({"family": "tox"}, [PASS]))
+        pytest = {"pytest": ["old.py::test_old"], "options": ["-x"]}
+        self.assertEqual(developer_panel(pytest, ["new.py::test_new"])["pytest"], ["new.py::test_new"])
+        self.assertIsNone(developer_panel(pytest, ["../x.py::test_new"]))
+
+    def test_banner_extra_nodes_duplicate_nodes_and_truncated_run_abstain(self):
+        mapping = {PASS: django_label(PASS)}
+        line = PASS + " ... ok\n"
+        summary = "Ran 1 test in 0.010s\n\nOK\n"
+        for output, code in ((summary, 0), (line, 0), (line + summary, 1),
+                             (line + line + summary, 0), (line + FAIL + " ... ok\n" + summary, 0),
+                             (PASS + " extra ... ok\n" + summary, 0),
+                             (PASS + " ... FAIL\n" + summary, 0),
+                             (PASS + " ... skipped 'offline'\n" + summary, 0)):
+            result = django_result(output, code, mapping)
+            self.assertFalse(result["coverage_measured"])
+            self.assertEqual(result["status"], "panel_failure")
+            self.assertEqual(result["calls"], {})
+
+    def test_verbose_real_runner_classifies_body_failures_fixture_error_and_skip(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            package = root / "tests" / "app"
+            package.mkdir(parents=True)
+            (package / "__init__.py").write_text("")
+            (package / "tests.py").write_text('''\
+import unittest
+class Case(unittest.TestCase):
+    def test_good(self):
+        """A passing behavior."""
+    def test_bad(self):
+        self.assertEqual(1, 2)
+    def test_error(self):
+        raise ValueError("body error")
+    @unittest.skip("unavailable")
+    def test_skip(self):
+        pass
+class Fixture(unittest.TestCase):
+    def setUp(self):
+        self.fail("fixture failure")
+    def test_other(self):
+        pass
+''')
+            self.assertEqual(django_source_selector(root, PASS), "tests/app/tests.py::Case::test_good")
+            selectors = [PASS, FAIL, ERROR, FIXTURE, SKIP]
+            mapping = developer_panel(NATIVE, selectors)["django_selectors"]
+            command = [sys.executable, "-m", "unittest", "-v"]
+            def run(labels):
+                proc = subprocess.run([*command, *labels.values()], cwd=root / "tests", text=True,
+                                      stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+                return django_result(proc.stdout, proc.returncode, labels)
+            result = run(mapping)
+            self.assertEqual(result["calls"], {PASS: "passed", FAIL: "failed", ERROR: "failed",
+                                               FIXTURE: "error", SKIP: "skipped"}, result)
+            self.assertEqual(result["call_failures"][FAIL]["exception"], "AssertionError")
+            self.assertEqual(result["call_failures"][ERROR]["exception"], "ValueError")
+            self.assertEqual(result["setup_or_teardown_errors"], [FIXTURE])
+            self.assertEqual(run({PASS: mapping[PASS]})["status"], "passed")
+
+    def test_source_resolution_cannot_follow_a_symlink_outside_checkout(self):
+        with tempfile.TemporaryDirectory() as directory:
+            parent = Path(directory)
+            root = parent / "repo"
+            (root / "tests").mkdir(parents=True)
+            (parent / "outside.py").write_text("raise AssertionError")
+            (root / "tests" / "module.py").symlink_to(parent / "outside.py")
+            self.assertIsNone(django_source_selector(root, "test_good (module.Case)"))

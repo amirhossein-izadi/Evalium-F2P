@@ -1,0 +1,2 @@
+# Experiment manifests pin the exact bytes of unified diffs, including context lines.
+*.patch -text -whitespace

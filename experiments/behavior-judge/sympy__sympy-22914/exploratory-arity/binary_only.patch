@@ -1,0 +1,13 @@
+--- a/sympy/printing/pycode.py
++++ b/sympy/printing/pycode.py
+@@ -64,8 +64,9 @@
+ 
+ def _print_known_func(self, expr):
+     known = self.known_functions[expr.__class__.__name__]
++    args = expr.args[:2] if known in ('min', 'max') else expr.args
+     return '{name}({args})'.format(name=self._module_format(known),
+-                                   args=', '.join(map(lambda arg: self._print(arg), expr.args)))
++                                   args=', '.join(map(lambda arg: self._print(arg), args)))
+ 
+ 
+ def _print_known_const(self, expr):

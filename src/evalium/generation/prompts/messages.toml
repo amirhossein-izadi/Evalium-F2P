@@ -1,0 +1,36 @@
+draft = '''
+Write a regression test for this pull request.
+Issue: $issue
+Production diff:
+$patch
+Source and old tests are readable with read_source. You may submit one complete
+unittest file, with exactly one test method and a behavior contract, using submit_test.
+Assert a public observable consequence of the issue. Keep the test deterministic
+and offline. Avoid inspecting source or versions from the test. Submit your first
+draft through the tool so the evaluator can run it on both revisions.'''
+
+revision = '''
+Review the execution feedback. Submit one revised test if you can make its behavioral check stronger or fix the failure. If the first test already captures the issue well, finish and keep it. Keep the issue as the source of truth for what you assert.'''
+
+resubmit = '''
+You have not submitted a test yet. Submit your best complete unittest file now using submit_test. Do not read more files; use the issue and the source you have already seen.'''
+
+context = '''
+Paths available to read_source ($listed of $total): $paths'''
+
+more_paths = '''
+Call read_source with path="" to list all permitted paths.'''
+
+branch_feedback = '''
+Unreached exits of changed decisions during the test (negative destinations denote function exits): $points'''
+
+line_feedback = '''
+Uncovered executable lines changed by the PR: $points'''
+
+contrast = '''
+Consider two public calls that differ in just one meaningful input. Which plausible incomplete implementation would give the wrong observable result for one call while satisfying your existing test? Use a changed condition below, or the issue itself when no condition was identified. Derive both expected results from the public contract or established pre-PR behavior. If you have evidence, keep the original check and add the distinguishing assertion in the same method. State the two inputs, expected outcomes and evidence in the behavior field. If the proposed distinction lacks support, keep the draft.
+$predicates'''
+
+disagreement = '''
+Computed scalar inputs where a plausible alternative guard differs: $examples
+Choose a value accepted by the public API. Justify the expected public result independently of the guard. Use an assertion that distinguishes the alternative if justified.'''

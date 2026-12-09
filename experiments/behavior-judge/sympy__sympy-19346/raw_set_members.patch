@@ -1,0 +1,11 @@
+--- a/sympy/printing/repr.py
++++ b/sympy/printing/repr.py
+@@ -152,7 +152,7 @@
+     def _print_set(self, expr):
+         if not expr:
+             return "set()"
+-        return "{%s}" % self.reprify(expr, ", ")
++        return repr(expr)
+ 
+     def _print_MatrixBase(self, expr):
+         # special case for some empty matrices

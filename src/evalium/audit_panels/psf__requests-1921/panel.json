@@ -1,0 +1,27 @@
+{
+  "instance": "psf__requests-1921",
+  "base_commit": "3c88e520da24ae6f736929a750876e7654accc3d",
+  "patch_sha256": "33fc461de67706a7d3c91008799489d6d1e6b521bfc0131dd22c4959d00b9f08",
+  "witness": "witness.py",
+  "witness_sha256": "321600830aedc4c21f2e1267b51ddbda62117b5b4ba092cb6c3a8b721b67e655",
+  "variants": [
+    {
+      "id": "literal_header_only",
+      "role": "partial_fix",
+      "patch": "literal_header_only.patch",
+      "sha256": "e638d7ae669ef2fb5db4b141c2c0b3c1a72fe09391b6c50725fa2f92570c3b86"
+    },
+    {
+      "id": "drop_all_falsey_values",
+      "role": "partial_fix",
+      "patch": "drop_all_falsey_values.patch",
+      "sha256": "4e19d53c6a072e0702a9305ba2c1d289043006763f3448dd636497afdaefff2a"
+    },
+    {
+      "id": "correct_alternative",
+      "role": "accepted_control",
+      "patch": "correct_alternative.patch",
+      "sha256": "153746a89c2d502589a71dd646200c503710c0d880c034684005fa28e8bbfc34"
+    }
+  ]
+}

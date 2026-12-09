@@ -1,0 +1,205 @@
+"""Generate and refine PR regression tests using OpenHands conversations."""
+
+import json
+from contextlib import closing
+from pathlib import Path
+
+from .contrast import changed_predicates, disagreement_examples
+from .generation.behavior_judge import feedback as judge_feedback, judge_guidance, review_draft
+from .generation.model import BudgetedLLM, save_model_usage, save_usage
+from .generation.prompts import PromptProfile, prompt_manifest, refinement, render
+from .generation.runtime import create_conversation, create_model, run_turn, source_context
+from .generation.selection import (
+    branch_feedback,
+    coverage_feedback,
+    head_coverage,
+    select_candidate,
+)
+from .generation.tools.source import ReadSource, SourceReader
+from .generation.tools.submission import CandidateReviewer, SubmitTest
+from .observability import span
+from .provider import ITERATIONS_PER_TURN, Provider
+from .sandbox import Sandbox
+
+# Retain the published imports while the implementations live in generation/.
+__all__ = [
+    "BudgetedLLM",
+    "CandidateReviewer",
+    "ReadSource",
+    "SourceReader",
+    "SubmitTest",
+    "branch_feedback",
+    "coverage_feedback",
+    "create_conversation",
+    "generate",
+    "generate_pair",
+    "head_coverage",
+    "propose_draft",
+    "run_turn",
+    "save_usage",
+    "select_candidate",
+    "source_context",
+]
+
+
+def propose_draft(conversation, sandbox, reviewer, *, direct=False):
+    conversation.send_message(
+        render("draft", issue=sandbox.case.instance.issue, patch=sandbox.case.patch)
+        + ("\n" + judge_guidance()["draft_submission"] if direct else "")
+    )
+    if not run_turn(conversation):
+        return False
+    if not reviewer.attempts:
+        conversation.send_message(render("resubmit"))
+        run_turn(conversation)
+        return False
+    return True
+
+
+def generate(
+    sandbox: Sandbox,
+    provider: Provider,
+    output: Path,
+    guided: bool,
+    *,
+    base_examples=True,
+    evidence_router=None,
+    prompt_profile: PromptProfile = "testing",
+):
+    reviewer = CandidateReviewer(sandbox, output, guided)
+    with closing(
+        create_conversation(
+            sandbox,
+            provider,
+            output,
+            reviewer,
+            base_examples=base_examples,
+            evidence_router=evidence_router,
+            prompt_profile=prompt_profile,
+        )
+    ) as conversation:
+        try:
+            has_revision_budget = propose_draft(conversation, sandbox, reviewer)
+            if has_revision_budget and len(reviewer.attempts) == 1:
+                conversation.send_message(render("revision"))
+                run_turn(conversation)
+        finally:
+            save_usage(conversation, provider, output)
+    return reviewer.attempts
+
+
+def generate_pair(
+    sandbox: Sandbox,
+    provider: Provider,
+    output: Path,
+    arms=("baseline", "guided"),
+    contrast_mode="condition",
+    *,
+    base_examples=True,
+    evidence_router=None,
+    prompt_profile: PromptProfile = "testing",
+    dispatch_limit: int = ITERATIONS_PER_TURN,
+    direct_draft: bool = False,
+    no_provider_reasoning: bool = False,
+    judge_provider: Provider | None = None,
+):
+    """Fork a single observed draft into the requested refinement conditions."""
+    if not 2 <= dispatch_limit <= ITERATIONS_PER_TURN:
+        raise ValueError("Shared per-stage dispatch limit must be between 2 and the SDK limit")
+    draft_dir = output / "draft"
+    draft_dir.mkdir()
+    initial = CandidateReviewer(sandbox, draft_dir, guided=False)
+    initial.limit = 1
+    histories = {}
+    with closing(
+        create_conversation(
+            sandbox,
+            provider,
+            draft_dir,
+            initial,
+            base_examples=base_examples,
+            evidence_router=evidence_router,
+            prompt_profile=prompt_profile,
+        )
+    ) as source:
+        source.agent.llm._no_provider_reasoning = no_provider_reasoning
+        source.agent.llm._call_limit = dispatch_limit
+        try:
+            with span("agent.draft", arm="draft"):
+                source.agent.llm._submit_only = direct_draft
+                try:
+                    propose_draft(source, sandbox, initial, direct=direct_draft)
+                finally:
+                    source.agent.llm._submit_only = False
+        finally:
+            save_usage(source, provider, draft_dir)
+        if not initial.attempts:
+            return histories
+        draft = initial.attempts[0]
+        files = (draft_dir / draft["artifact"]).read_bytes()
+        for arm in arms:
+            branch_dir = output / arm
+            branch_dir.mkdir()
+            reviewer = CandidateReviewer(sandbox, branch_dir, guided=False)
+            (branch_dir / draft["artifact"]).write_bytes(files)
+            reviewer.attempts.append(draft)
+            reviewer.save_screening()
+            holes = coverage_feedback(draft) if arm in {"guided", "contrast", "judge"} else None
+            missing_arcs = branch_feedback(draft) if arm in {"guided", "contrast", "judge"} else []
+            predicates = (
+                changed_predicates(sandbox.case.head, sandbox.changed) if arm == "contrast" else []
+            )
+            examples = (
+                disagreement_examples(predicates)
+                if arm == "contrast" and contrast_mode == "disagreement"
+                else []
+            )
+            prompt = refinement(arm, holes, missing_arcs, predicates, examples)
+            with closing(source.fork()) as branch:
+                branch.agent.llm._no_provider_reasoning = no_provider_reasoning
+                branch.agent.llm._call_limit = dispatch_limit
+                branch.agent._candidate_reviewer = reviewer
+                try:
+                    if arm == "judge":
+                        judge_llm = create_model(judge_provider) if judge_provider else branch.agent.llm
+                        if judge_provider:
+                            judge_llm._call_limit = 1
+                        try:
+                            review = review_draft(judge_llm, sandbox.case.instance.issue,
+                                                  sandbox.case.patch, files.decode())
+                        finally:
+                            if judge_provider:
+                                review_dir = branch_dir / "reviewer"
+                                review_dir.mkdir()
+                                save_model_usage(judge_llm, judge_provider, review_dir, [])
+                                branch.agent.llm._call_limit -= len(judge_llm._dispatches)
+                        review["model"] = (judge_provider or provider).model
+                        (branch_dir / "behavior-review.json").write_text(json.dumps(review, indent=2) + "\n")
+                        prompt += judge_feedback(review)
+                    (branch_dir / "protocol.json").write_text(
+                        json.dumps(
+                            {
+                                "draft_sha256": draft["sha256"],
+                                "draft_conversation": source.id.hex,
+                                "revision_conversation": branch.id.hex,
+                                "base_examples": base_examples,
+                                "evidence_router": evidence_router,
+                                "prompts": prompt_manifest(prompt_profile),
+                                "uncovered_changed_lines_shown": holes or [],
+                                "uncovered_changed_branches_shown": missing_arcs,
+                                "arm": arm,
+                                "changed_predicates_shown": predicates,
+                                "revision_prompt": prompt,
+                                "contrast_mode": contrast_mode if arm == "contrast" else None,
+                                "disagreement_examples_shown": examples,
+                            },
+                            indent=2,
+                        )
+                    )
+                    branch.send_message(prompt)
+                    with span("agent.refine", arm=arm):
+                        run_turn(branch)
+                finally:
+                    save_usage(branch, provider, branch_dir)
+            histories[arm] = reviewer.attempts
+    return histories

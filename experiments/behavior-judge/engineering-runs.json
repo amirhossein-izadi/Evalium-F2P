@@ -1,0 +1,300 @@
+{
+  "behavior-judge-v1": {
+    "design_sha256": "3988e9501afcedc57b824185f8e363f6de29c3ecb422612ec9e503082f675316",
+    "cases": {
+      "psf__requests-1921": {
+        "status": "complete",
+        "usage": {
+          "draft": {
+            "dispatches": 5,
+            "tokens": {
+              "prompt_tokens": 36749,
+              "completion_tokens": 1766,
+              "cache_read_tokens": 28160,
+              "cache_write_tokens": 0,
+              "reasoning_tokens": 1010
+            },
+            "estimated_usd": 0.00268513
+          },
+          "guided": {
+            "dispatches": 1,
+            "tokens": {
+              "prompt_tokens": 10273,
+              "completion_tokens": 385,
+              "cache_read_tokens": 0,
+              "cache_write_tokens": 0,
+              "reasoning_tokens": 30
+            },
+            "estimated_usd": 0.00069845
+          },
+          "judge": {
+            "dispatches": 2,
+            "tokens": {
+              "prompt_tokens": 10971,
+              "completion_tokens": 2423,
+              "cache_read_tokens": 0,
+              "cache_write_tokens": 0,
+              "reasoning_tokens": 1998
+            },
+            "estimated_usd": 0.0017115899999999998
+          }
+        },
+        "review": "invalid_response",
+        "scores": {
+          "guided": {
+            "rejected": 0,
+            "total": 2
+          },
+          "judge": {
+            "rejected": 0,
+            "total": 2
+          }
+        }
+      },
+      "sympy__sympy-19346": {
+        "status": "no_paired_draft",
+        "usage": {
+          "draft": {
+            "dispatches": 6,
+            "tokens": {
+              "prompt_tokens": 57597,
+              "completion_tokens": 2671,
+              "cache_read_tokens": 40704,
+              "cache_write_tokens": 0,
+              "reasoning_tokens": 2490
+            },
+            "estimated_usd": 0.0041619299999999994
+          }
+        },
+        "review": null,
+        "scores": {}
+      },
+      "sympy__sympy-22914": {
+        "status": "no_paired_draft",
+        "usage": {
+          "draft": {
+            "dispatches": 6,
+            "tokens": {
+              "prompt_tokens": 50755,
+              "completion_tokens": 2375,
+              "cache_read_tokens": 38912,
+              "cache_write_tokens": 0,
+              "reasoning_tokens": 1661
+            },
+            "estimated_usd": 0.00367775
+          }
+        },
+        "review": null,
+        "scores": {}
+      }
+    }
+  },
+  "behavior-judge-v2": {
+    "design_sha256": "caba9967827f5adc03dffc803465e5c24161ab8f8a3d70744a3bbb235583ee75",
+    "cases": {
+      "psf__requests-1921": {
+        "status": "no_paired_draft",
+        "usage": {
+          "draft": {
+            "dispatches": 6,
+            "tokens": {
+              "prompt_tokens": 56041,
+              "completion_tokens": 2415,
+              "cache_read_tokens": 41728,
+              "cache_write_tokens": 0,
+              "reasoning_tokens": 1959
+            },
+            "estimated_usd": 0.0039612499999999995
+          }
+        },
+        "review": null,
+        "scores": {}
+      },
+      "sympy__sympy-19346": {
+        "status": "no_paired_draft",
+        "usage": {
+          "draft": {
+            "dispatches": 6,
+            "tokens": {
+              "prompt_tokens": 50684,
+              "completion_tokens": 4480,
+              "cache_read_tokens": 38912,
+              "cache_write_tokens": 0,
+              "reasoning_tokens": 4005
+            },
+            "estimated_usd": 0.0046846
+          }
+        },
+        "review": null,
+        "scores": {}
+      },
+      "sympy__sympy-22914": {
+        "status": "no_paired_draft",
+        "usage": {
+          "draft": {
+            "dispatches": 6,
+            "tokens": {
+              "prompt_tokens": 69383,
+              "completion_tokens": 4159,
+              "cache_read_tokens": 54016,
+              "cache_write_tokens": 0,
+              "reasoning_tokens": 3558
+            },
+            "estimated_usd": 0.00546547
+          }
+        },
+        "review": null,
+        "scores": {}
+      }
+    }
+  },
+  "behavior-judge-v3": {
+    "design_sha256": "f75d226c29f17819ed93d65a532c1458fd640efe1e697bab85a58e45acefbe4d",
+    "cases": {
+      "psf__requests-1921": {
+        "status": "complete",
+        "usage": {
+          "draft": {
+            "dispatches": 1,
+            "tokens": {
+              "prompt_tokens": 4524,
+              "completion_tokens": 324,
+              "cache_read_tokens": 0,
+              "cache_write_tokens": 0,
+              "reasoning_tokens": 47
+            },
+            "estimated_usd": 0.00038172
+          },
+          "guided": {
+            "dispatches": 3,
+            "tokens": {
+              "prompt_tokens": 22617,
+              "completion_tokens": 1960,
+              "cache_read_tokens": 15334,
+              "cache_write_tokens": 0,
+              "reasoning_tokens": 1223
+            },
+            "estimated_usd": 0.0020716499999999995
+          },
+          "judge": {
+            "dispatches": 2,
+            "tokens": {
+              "prompt_tokens": 6667,
+              "completion_tokens": 2166,
+              "cache_read_tokens": 0,
+              "cache_write_tokens": 0,
+              "reasoning_tokens": 1880
+            },
+            "estimated_usd": 0.00137303
+          }
+        },
+        "review": "invalid_response",
+        "scores": {
+          "guided": {
+            "rejected": 0,
+            "total": 2
+          },
+          "judge": {
+            "rejected": 0,
+            "total": 2
+          }
+        }
+      },
+      "sympy__sympy-19346": {
+        "status": "complete",
+        "usage": {
+          "draft": {
+            "dispatches": 1,
+            "tokens": {
+              "prompt_tokens": 4649,
+              "completion_tokens": 233,
+              "cache_read_tokens": 1920,
+              "cache_write_tokens": 0,
+              "reasoning_tokens": 17
+            },
+            "estimated_usd": 0.00034428999999999997
+          },
+          "guided": {
+            "dispatches": 2,
+            "tokens": {
+              "prompt_tokens": 12952,
+              "completion_tokens": 1576,
+              "cache_read_tokens": 5888,
+              "cache_write_tokens": 0,
+              "reasoning_tokens": 995
+            },
+            "estimated_usd": 0.0014040799999999998
+          },
+          "judge": {
+            "dispatches": 3,
+            "tokens": {
+              "prompt_tokens": 14118,
+              "completion_tokens": 1838,
+              "cache_read_tokens": 9216,
+              "cache_write_tokens": 0,
+              "reasoning_tokens": 1062
+            },
+            "estimated_usd": 0.00158814
+          }
+        },
+        "review": "unsupported_quote",
+        "scores": {
+          "guided": {
+            "rejected": 2,
+            "total": 2
+          },
+          "judge": null
+        }
+      },
+      "sympy__sympy-22914": {
+        "status": "complete",
+        "usage": {
+          "draft": {
+            "dispatches": 1,
+            "tokens": {
+              "prompt_tokens": 4562,
+              "completion_tokens": 264,
+              "cache_read_tokens": 0,
+              "cache_write_tokens": 0,
+              "reasoning_tokens": 12
+            },
+            "estimated_usd": 0.00035481999999999994
+          },
+          "guided": {
+            "dispatches": 6,
+            "tokens": {
+              "prompt_tokens": 54400,
+              "completion_tokens": 2821,
+              "cache_read_tokens": 44288,
+              "cache_write_tokens": 0,
+              "reasoning_tokens": 1946
+            },
+            "estimated_usd": 0.00407408
+          },
+          "judge": {
+            "dispatches": 6,
+            "tokens": {
+              "prompt_tokens": 44685,
+              "completion_tokens": 6341,
+              "cache_read_tokens": 35072,
+              "cache_write_tokens": 0,
+              "reasoning_tokens": 6161
+            },
+            "estimated_usd": 0.005277929999999999
+          }
+        },
+        "review": "invalid_response",
+        "scores": {
+          "guided": {
+            "rejected": 2,
+            "total": 2
+          },
+          "judge": {
+            "rejected": 2,
+            "total": 2
+          }
+        }
+      }
+    }
+  }
+}

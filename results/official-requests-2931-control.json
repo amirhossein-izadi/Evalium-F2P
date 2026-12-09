@@ -1,0 +1,879 @@
+[
+  {
+    "instance": "psf__requests-2931",
+    "dataset_revision": "c104f840cc67f8b6eec6f759ebc8b2693d585d4a",
+    "runs": [],
+    "issue_has_python_test_definition": false,
+    "base_commit": "5f7a3a74aab1625c2bb65f643197ee885e3da576",
+    "phase": "complete",
+    "status": "ready",
+    "seconds": 25.907,
+    "image_source": "published",
+    "provisioning": {
+      "reference": "swebench/sweb.eval.x86_64.psf_1776_requests-2931:latest",
+      "image_id": "sha256:852d3d1ddb3c859675e5bb7d9269cb27c1bf8a6e95965108ad8a38b3495fc1d0",
+      "source": "published",
+      "action": "cache_hit",
+      "digests": [
+        "swebench/sweb.eval.x86_64.psf_1776_requests-2931@sha256:852d3d1ddb3c859675e5bb7d9269cb27c1bf8a6e95965108ad8a38b3495fc1d0",
+        "registry.docker.ir/swebench/sweb.eval.x86_64.psf_1776_requests-2931@sha256:852d3d1ddb3c859675e5bb7d9269cb27c1bf8a6e95965108ad8a38b3495fc1d0"
+      ],
+      "base_image": "sweb.base.py.x86_64:latest",
+      "environment_image": "sweb.env.py.x86_64.1f92e6d7cef88badc4f744:latest",
+      "source_archive_cache_hit": false,
+      "source_tree": "bf39b3a48488c8921c8ef8a6447c4db507f62418"
+    },
+    "image": "swebench/sweb.eval.x86_64.psf_1776_requests-2931:latest",
+    "image_id": "sha256:852d3d1ddb3c859675e5bb7d9269cb27c1bf8a6e95965108ad8a38b3495fc1d0",
+    "patch_sha256": "5b5a77408b00928b0380cd6a40ccb53f0cf77b16f040e1743e313883aad104db",
+    "panel_attempts": [
+      {
+        "panel": {
+          "target": "test_requests.py::TestRequests::test_prepare_request_with_bytestring_url",
+          "env": {},
+          "pytest": [
+            "test_requests.py::TestRequests::test_prepare_request_with_bytestring_url"
+          ],
+          "options": [
+            "-rA"
+          ]
+        },
+        "observations": [
+          {
+            "status": "passed",
+            "calls": {
+              "test_requests.py::TestRequests::test_prepare_request_with_bytestring_url": "passed"
+            },
+            "setup_or_teardown_errors": [],
+            "failure_details": {},
+            "call_failures": {},
+            "exit_code": 0,
+            "changed_lines": {},
+            "changed_branches": {},
+            "test_body_changed_lines": {},
+            "test_body_changed_branches": {},
+            "coverage_measured": true,
+            "test_body_coverage_measured": true,
+            "revision": "base",
+            "seconds": 3.497
+          },
+          {
+            "status": "passed",
+            "calls": {
+              "test_requests.py::TestRequests::test_prepare_request_with_bytestring_url": "passed"
+            },
+            "setup_or_teardown_errors": [],
+            "failure_details": {},
+            "call_failures": {},
+            "exit_code": 0,
+            "changed_lines": {
+              "requests/models.py": {
+                "eligible": [
+                  84,
+                  388,
+                  389
+                ],
+                "hit": [
+                  388
+                ]
+              }
+            },
+            "changed_branches": {
+              "requests/models.py": {
+                "eligible": [
+                  [
+                    388,
+                    389
+                  ],
+                  [
+                    388,
+                    391
+                  ]
+                ],
+                "hit": [
+                  [
+                    388,
+                    391
+                  ]
+                ]
+              }
+            },
+            "test_body_changed_lines": {
+              "requests/models.py": {
+                "eligible": [
+                  84,
+                  388,
+                  389
+                ],
+                "hit": [
+                  388
+                ]
+              }
+            },
+            "test_body_changed_branches": {
+              "requests/models.py": {
+                "eligible": [
+                  [
+                    388,
+                    389
+                  ],
+                  [
+                    388,
+                    391
+                  ]
+                ],
+                "hit": [
+                  [
+                    388,
+                    391
+                  ]
+                ]
+              }
+            },
+            "coverage_measured": true,
+            "test_body_coverage_measured": true,
+            "revision": "head",
+            "seconds": 3.458
+          }
+        ]
+      }
+    ],
+    "preflight": [
+      {
+        "status": "passed",
+        "calls": {
+          "test_requests.py::TestRequests::test_prepare_request_with_bytestring_url": "passed"
+        },
+        "setup_or_teardown_errors": [],
+        "failure_details": {},
+        "call_failures": {},
+        "exit_code": 0,
+        "changed_lines": {},
+        "changed_branches": {},
+        "test_body_changed_lines": {},
+        "test_body_changed_branches": {},
+        "coverage_measured": true,
+        "test_body_coverage_measured": true,
+        "revision": "base",
+        "seconds": 3.497
+      },
+      {
+        "status": "passed",
+        "calls": {
+          "test_requests.py::TestRequests::test_prepare_request_with_bytestring_url": "passed"
+        },
+        "setup_or_teardown_errors": [],
+        "failure_details": {},
+        "call_failures": {},
+        "exit_code": 0,
+        "changed_lines": {
+          "requests/models.py": {
+            "eligible": [
+              84,
+              388,
+              389
+            ],
+            "hit": [
+              388
+            ]
+          }
+        },
+        "changed_branches": {
+          "requests/models.py": {
+            "eligible": [
+              [
+                388,
+                389
+              ],
+              [
+                388,
+                391
+              ]
+            ],
+            "hit": [
+              [
+                388,
+                391
+              ]
+            ]
+          }
+        },
+        "test_body_changed_lines": {
+          "requests/models.py": {
+            "eligible": [
+              84,
+              388,
+              389
+            ],
+            "hit": [
+              388
+            ]
+          }
+        },
+        "test_body_changed_branches": {
+          "requests/models.py": {
+            "eligible": [
+              [
+                388,
+                389
+              ],
+              [
+                388,
+                391
+              ]
+            ],
+            "hit": [
+              [
+                388,
+                391
+              ]
+            ]
+          }
+        },
+        "coverage_measured": true,
+        "test_body_coverage_measured": true,
+        "revision": "head",
+        "seconds": 3.458
+      }
+    ],
+    "panel": {
+      "target": "test_requests.py::TestRequests::test_prepare_request_with_bytestring_url",
+      "env": {},
+      "pytest": [
+        "test_requests.py::TestRequests::test_prepare_request_with_bytestring_url"
+      ],
+      "options": [
+        "-rA"
+      ]
+    },
+    "control_sha256": "4a21b1b494b96b3e658ecb567f2f6ad70399e621a15ac9862267d7764ad0f7fb",
+    "control": {
+      "raw_flip": true,
+      "stable_flip": true,
+      "behavioral_candidate": true,
+      "failure_kind": "product_exception",
+      "repeated_assertion_flip": false,
+      "observations": [
+        {
+          "status": "error",
+          "test": "test_candidate.BinaryBodyTest.test_put_preserves_non_ascii_bytes",
+          "in_test_body": true,
+          "production_frames": [
+            {
+              "path": "requests/models.py",
+              "line": 296,
+              "function": "prepare"
+            },
+            {
+              "path": "requests/models.py",
+              "line": 447,
+              "function": "prepare_body"
+            },
+            {
+              "path": "requests/models.py",
+              "line": 84,
+              "function": "_encode_params"
+            },
+            {
+              "path": "requests/utils.py",
+              "line": 700,
+              "function": "to_native_string"
+            }
+          ],
+          "test_line": 9,
+          "exception_bases": [
+            "UnicodeDecodeError",
+            "UnicodeError",
+            "ValueError",
+            "Exception",
+            "BaseException",
+            "object"
+          ],
+          "exception": "UnicodeDecodeError",
+          "detail": "Traceback (most recent call last):\n  File \"/candidate.py\", line 9, in test_put_preserves_non_ascii_bytes\n    request = Request(\"PUT\", \"http://example.org/\", data=body).prepare()\n  File \"/repo/requests/models.py\", line 239, in prepare\n    p.prepare(\n  File \"/repo/requests/models.py\", line 296, in prepare\n    self.prepare_body(data, files, json)\n  File \"/repo/requests/models.py\", line 447, in prepare_body\n    body = self._encode_params(data)\n  File \"/repo/requests/models.py\", line 84, in _encode_params\n    return to_native_string(data)\n  File \"/repo/requests/utils.py\", line 700, in to_native_string\n    out = string.decode(encoding)\nUnicodeDecodeError: 'ascii' codec can't decode byte 0xc3 in position 0: ordinal not in range(128)\n",
+          "changed_lines": {},
+          "changed_branches": {},
+          "test_body_changed_lines": {},
+          "test_body_changed_branches": {},
+          "coverage_measured": true,
+          "test_body_coverage_measured": true,
+          "revision": "base",
+          "seconds": 0.959
+        },
+        {
+          "status": "passed",
+          "test": "test_candidate.BinaryBodyTest.test_put_preserves_non_ascii_bytes",
+          "changed_lines": {
+            "requests/models.py": {
+              "eligible": [
+                84,
+                388,
+                389
+              ],
+              "hit": [
+                84,
+                388
+              ]
+            }
+          },
+          "changed_branches": {
+            "requests/models.py": {
+              "eligible": [
+                [
+                  388,
+                  389
+                ],
+                [
+                  388,
+                  391
+                ]
+              ],
+              "hit": [
+                [
+                  388,
+                  391
+                ]
+              ]
+            }
+          },
+          "test_body_changed_lines": {
+            "requests/models.py": {
+              "eligible": [
+                84,
+                388,
+                389
+              ],
+              "hit": [
+                84,
+                388
+              ]
+            }
+          },
+          "test_body_changed_branches": {
+            "requests/models.py": {
+              "eligible": [
+                [
+                  388,
+                  389
+                ],
+                [
+                  388,
+                  391
+                ]
+              ],
+              "hit": [
+                [
+                  388,
+                  391
+                ]
+              ]
+            }
+          },
+          "coverage_measured": true,
+          "test_body_coverage_measured": true,
+          "revision": "head",
+          "seconds": 1.097
+        },
+        {
+          "status": "error",
+          "test": "test_candidate.BinaryBodyTest.test_put_preserves_non_ascii_bytes",
+          "in_test_body": true,
+          "production_frames": [
+            {
+              "path": "requests/models.py",
+              "line": 296,
+              "function": "prepare"
+            },
+            {
+              "path": "requests/models.py",
+              "line": 447,
+              "function": "prepare_body"
+            },
+            {
+              "path": "requests/models.py",
+              "line": 84,
+              "function": "_encode_params"
+            },
+            {
+              "path": "requests/utils.py",
+              "line": 700,
+              "function": "to_native_string"
+            }
+          ],
+          "test_line": 9,
+          "exception_bases": [
+            "UnicodeDecodeError",
+            "UnicodeError",
+            "ValueError",
+            "Exception",
+            "BaseException",
+            "object"
+          ],
+          "exception": "UnicodeDecodeError",
+          "detail": "Traceback (most recent call last):\n  File \"/candidate.py\", line 9, in test_put_preserves_non_ascii_bytes\n    request = Request(\"PUT\", \"http://example.org/\", data=body).prepare()\n  File \"/repo/requests/models.py\", line 239, in prepare\n    p.prepare(\n  File \"/repo/requests/models.py\", line 296, in prepare\n    self.prepare_body(data, files, json)\n  File \"/repo/requests/models.py\", line 447, in prepare_body\n    body = self._encode_params(data)\n  File \"/repo/requests/models.py\", line 84, in _encode_params\n    return to_native_string(data)\n  File \"/repo/requests/utils.py\", line 700, in to_native_string\n    out = string.decode(encoding)\nUnicodeDecodeError: 'ascii' codec can't decode byte 0xc3 in position 0: ordinal not in range(128)\n",
+          "changed_lines": {},
+          "changed_branches": {},
+          "test_body_changed_lines": {},
+          "test_body_changed_branches": {},
+          "coverage_measured": true,
+          "test_body_coverage_measured": true,
+          "revision": "base",
+          "seconds": 1.012
+        },
+        {
+          "status": "passed",
+          "test": "test_candidate.BinaryBodyTest.test_put_preserves_non_ascii_bytes",
+          "changed_lines": {
+            "requests/models.py": {
+              "eligible": [
+                84,
+                388,
+                389
+              ],
+              "hit": [
+                84,
+                388
+              ]
+            }
+          },
+          "changed_branches": {
+            "requests/models.py": {
+              "eligible": [
+                [
+                  388,
+                  389
+                ],
+                [
+                  388,
+                  391
+                ]
+              ],
+              "hit": [
+                [
+                  388,
+                  391
+                ]
+              ]
+            }
+          },
+          "test_body_changed_lines": {
+            "requests/models.py": {
+              "eligible": [
+                84,
+                388,
+                389
+              ],
+              "hit": [
+                84,
+                388
+              ]
+            }
+          },
+          "test_body_changed_branches": {
+            "requests/models.py": {
+              "eligible": [
+                [
+                  388,
+                  389
+                ],
+                [
+                  388,
+                  391
+                ]
+              ],
+              "hit": [
+                [
+                  388,
+                  391
+                ]
+              ]
+            }
+          },
+          "coverage_measured": true,
+          "test_body_coverage_measured": true,
+          "revision": "head",
+          "seconds": 1.083
+        },
+        {
+          "status": "error",
+          "test": "test_candidate.BinaryBodyTest.test_put_preserves_non_ascii_bytes",
+          "in_test_body": true,
+          "production_frames": [
+            {
+              "path": "requests/models.py",
+              "line": 296,
+              "function": "prepare"
+            },
+            {
+              "path": "requests/models.py",
+              "line": 447,
+              "function": "prepare_body"
+            },
+            {
+              "path": "requests/models.py",
+              "line": 84,
+              "function": "_encode_params"
+            },
+            {
+              "path": "requests/utils.py",
+              "line": 700,
+              "function": "to_native_string"
+            }
+          ],
+          "test_line": 9,
+          "exception_bases": [
+            "UnicodeDecodeError",
+            "UnicodeError",
+            "ValueError",
+            "Exception",
+            "BaseException",
+            "object"
+          ],
+          "exception": "UnicodeDecodeError",
+          "detail": "Traceback (most recent call last):\n  File \"/candidate.py\", line 9, in test_put_preserves_non_ascii_bytes\n    request = Request(\"PUT\", \"http://example.org/\", data=body).prepare()\n  File \"/repo/requests/models.py\", line 239, in prepare\n    p.prepare(\n  File \"/repo/requests/models.py\", line 296, in prepare\n    self.prepare_body(data, files, json)\n  File \"/repo/requests/models.py\", line 447, in prepare_body\n    body = self._encode_params(data)\n  File \"/repo/requests/models.py\", line 84, in _encode_params\n    return to_native_string(data)\n  File \"/repo/requests/utils.py\", line 700, in to_native_string\n    out = string.decode(encoding)\nUnicodeDecodeError: 'ascii' codec can't decode byte 0xc3 in position 0: ordinal not in range(128)\n",
+          "changed_lines": {},
+          "changed_branches": {},
+          "test_body_changed_lines": {},
+          "test_body_changed_branches": {},
+          "coverage_measured": true,
+          "test_body_coverage_measured": true,
+          "revision": "base",
+          "seconds": 1.0
+        },
+        {
+          "status": "passed",
+          "test": "test_candidate.BinaryBodyTest.test_put_preserves_non_ascii_bytes",
+          "changed_lines": {
+            "requests/models.py": {
+              "eligible": [
+                84,
+                388,
+                389
+              ],
+              "hit": [
+                84,
+                388
+              ]
+            }
+          },
+          "changed_branches": {
+            "requests/models.py": {
+              "eligible": [
+                [
+                  388,
+                  389
+                ],
+                [
+                  388,
+                  391
+                ]
+              ],
+              "hit": [
+                [
+                  388,
+                  391
+                ]
+              ]
+            }
+          },
+          "test_body_changed_lines": {
+            "requests/models.py": {
+              "eligible": [
+                84,
+                388,
+                389
+              ],
+              "hit": [
+                84,
+                388
+              ]
+            }
+          },
+          "test_body_changed_branches": {
+            "requests/models.py": {
+              "eligible": [
+                [
+                  388,
+                  389
+                ],
+                [
+                  388,
+                  391
+                ]
+              ],
+              "hit": [
+                [
+                  388,
+                  391
+                ]
+              ]
+            }
+          },
+          "coverage_measured": true,
+          "test_body_coverage_measured": true,
+          "revision": "head",
+          "seconds": 1.072
+        }
+      ],
+      "p2p": {
+        "baseline": [
+          {
+            "status": "passed",
+            "calls": {
+              "test_requests.py::TestRequests::test_prepare_request_with_bytestring_url": "passed"
+            },
+            "setup_or_teardown_errors": [],
+            "failure_details": {},
+            "call_failures": {},
+            "exit_code": 0,
+            "changed_lines": {},
+            "changed_branches": {},
+            "test_body_changed_lines": {},
+            "test_body_changed_branches": {},
+            "coverage_measured": true,
+            "test_body_coverage_measured": true,
+            "revision": "base",
+            "seconds": 3.494
+          },
+          {
+            "status": "passed",
+            "calls": {
+              "test_requests.py::TestRequests::test_prepare_request_with_bytestring_url": "passed"
+            },
+            "setup_or_teardown_errors": [],
+            "failure_details": {},
+            "call_failures": {},
+            "exit_code": 0,
+            "changed_lines": {
+              "requests/models.py": {
+                "eligible": [
+                  84,
+                  388,
+                  389
+                ],
+                "hit": [
+                  388
+                ]
+              }
+            },
+            "changed_branches": {
+              "requests/models.py": {
+                "eligible": [
+                  [
+                    388,
+                    389
+                  ],
+                  [
+                    388,
+                    391
+                  ]
+                ],
+                "hit": [
+                  [
+                    388,
+                    391
+                  ]
+                ]
+              }
+            },
+            "test_body_changed_lines": {
+              "requests/models.py": {
+                "eligible": [
+                  84,
+                  388,
+                  389
+                ],
+                "hit": [
+                  388
+                ]
+              }
+            },
+            "test_body_changed_branches": {
+              "requests/models.py": {
+                "eligible": [
+                  [
+                    388,
+                    389
+                  ],
+                  [
+                    388,
+                    391
+                  ]
+                ],
+                "hit": [
+                  [
+                    388,
+                    391
+                  ]
+                ]
+              }
+            },
+            "coverage_measured": true,
+            "test_body_coverage_measured": true,
+            "revision": "head",
+            "seconds": 4.352
+          }
+        ],
+        "with_candidate": {
+          "status": "passed",
+          "test": "test_candidate.BinaryBodyTest.test_put_preserves_non_ascii_bytes",
+          "panel": {
+            "status": "passed",
+            "calls": {
+              "test_requests.py::TestRequests::test_prepare_request_with_bytestring_url": "passed"
+            },
+            "setup_or_teardown_errors": [],
+            "failure_details": {},
+            "call_failures": {},
+            "exit_code": 0
+          },
+          "changed_lines": {
+            "requests/models.py": {
+              "eligible": [
+                84,
+                388,
+                389
+              ],
+              "hit": [
+                84,
+                388
+              ]
+            }
+          },
+          "changed_branches": {
+            "requests/models.py": {
+              "eligible": [
+                [
+                  388,
+                  389
+                ],
+                [
+                  388,
+                  391
+                ]
+              ],
+              "hit": [
+                [
+                  388,
+                  391
+                ]
+              ]
+            }
+          },
+          "test_body_changed_lines": {
+            "requests/models.py": {
+              "eligible": [
+                84,
+                388,
+                389
+              ],
+              "hit": [
+                84,
+                388
+              ]
+            }
+          },
+          "test_body_changed_branches": {
+            "requests/models.py": {
+              "eligible": [
+                [
+                  388,
+                  389
+                ],
+                [
+                  388,
+                  391
+                ]
+              ],
+              "hit": [
+                [
+                  388,
+                  391
+                ]
+              ]
+            }
+          },
+          "coverage_measured": true,
+          "test_body_coverage_measured": true,
+          "revision": "head",
+          "seconds": 3.363
+        },
+        "passed": true
+      },
+      "coverage_comparable": true,
+      "changed_coverage": {
+        "requests/models.py": {
+          "eligible": [
+            84,
+            388,
+            389
+          ],
+          "hit": [
+            84,
+            388
+          ],
+          "marginal_hit": [
+            84
+          ]
+        }
+      },
+      "coverage_scopes": {
+        "changed_branches": {
+          "requests/models.py": {
+            "eligible": [
+              [
+                388,
+                389
+              ],
+              [
+                388,
+                391
+              ]
+            ],
+            "hit": [
+              [
+                388,
+                391
+              ]
+            ]
+          }
+        },
+        "test_body_changed_lines": {
+          "requests/models.py": {
+            "eligible": [
+              84,
+              388,
+              389
+            ],
+            "hit": [
+              84,
+              388
+            ]
+          }
+        },
+        "test_body_changed_branches": {
+          "requests/models.py": {
+            "eligible": [
+              [
+                388,
+                389
+              ],
+              [
+                388,
+                391
+              ]
+            ],
+            "hit": [
+              [
+                388,
+                391
+              ]
+            ]
+          }
+        }
+      },
+      "verdict": "behavioral_candidate_pending_review"
+    },
+    "finished": true
+  }
+]

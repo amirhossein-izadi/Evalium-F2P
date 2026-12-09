@@ -1,0 +1,53 @@
+"""Versioned prompt assets for the generator and its paired interventions."""
+
+import json
+import tomllib
+from functools import cache
+from hashlib import sha256
+from importlib.resources import files
+from string import Template
+from typing import Literal
+
+PromptProfile = Literal["core", "testing"]
+
+
+@cache
+def _assets(name: str) -> bytes:
+    return files(__package__).joinpath(name).read_bytes()
+
+
+@cache
+def _templates() -> dict[str, Template]:
+    messages = tomllib.loads(_assets("messages.toml").decode())
+    return {key: Template(value) for key, value in messages.items()}
+
+
+def render(name: str, **values: object) -> str:
+    return _templates()[name].substitute(values)
+
+
+def testing_guidance() -> str:
+    return _assets("testing.md").decode().strip()
+
+
+def prompt_manifest(profile: PromptProfile) -> dict:
+    if profile not in {"core", "testing"}:
+        raise ValueError(f"Unknown prompt profile: {profile}")
+    names = ["messages.toml", "testing.md"] if profile == "testing" else ["messages.toml"]
+    return {
+        "profile": profile,
+        "asset_sha256": {name: sha256(_assets(name)).hexdigest() for name in names},
+    }
+
+
+def refinement(arm: str, lines, arcs, predicates, examples) -> str:
+    parts = [render("revision")]
+    if arcs:
+        parts.append(render("branch_feedback", points=json.dumps(arcs)))
+    if lines:
+        parts.append(render("line_feedback", points=json.dumps(lines)))
+    if arm == "contrast":
+        parts.append(render("contrast", predicates=json.dumps(predicates)))
+        if examples:
+            parts.append(render("disagreement", examples=json.dumps(examples)))
+    return "\n".join(parts)

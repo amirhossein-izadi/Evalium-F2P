@@ -1,0 +1,128 @@
+"""Regression cases for blinded comparison and coverage-saturated refinement."""
+import json
+from pathlib import Path
+import tempfile
+import unittest
+
+from evalium.agent import select_candidate
+from evalium.contrast import changed_predicates, disagreement_examples
+from evalium.discrimination import outcome
+from evalium.results import compare_models, summarize
+from evalium.study import stable_coverage
+
+
+class ResearchHarnessTests(unittest.TestCase):
+    def test_model_comparison_rejects_different_prompt_protocols(self):
+        first = {"cohort": {"protocol_revision": 2, "instances": ["a"], "arms": ["baseline"]}}
+        second = {"cohort": {**first["cohort"], "protocol_revision": 3}}
+        with self.assertRaisesRegex(ValueError, "protocol revisions"):
+            compare_models({"first": first, "second": second})
+
+    def test_model_comparison_requires_equal_evidence_access(self):
+        with self.assertRaisesRegex(ValueError, "base-example"):
+            compare_models({"a": {"cohort": {"protocol_revision": 4, "base_examples": True}},
+                            "b": {"cohort": {"protocol_revision": 4, "base_examples": False}}})
+
+    def test_same_profile_name_is_insufficient_when_prompt_bytes_differ(self):
+        def study(digest):
+            return {"cohort": {"protocol_revision": 5, "prompts": {
+                "profile": "core", "asset_sha256": {"messages.toml": digest}}}}
+        with self.assertRaisesRegex(ValueError, "asset digests"):
+            compare_models({"a": study("old"), "b": study("new")})
+
+    def test_only_changed_predicates_are_disclosed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "app.py").write_text("def f(v):\n    if v:\n        return [x for x in v if x is not None]\n")
+            conditions = changed_predicates(root, {"app.py": [3]})
+            self.assertEqual(conditions, [{"file": "app.py", "line": 3, "condition": "x is not None"}])
+            examples, = disagreement_examples(conditions)
+            self.assertEqual(examples["hypothetical_rival"], "bool(x)")
+            self.assertIn({"value": "", "head_condition": True, "rival_condition": False}, examples["disagreements"])
+
+    def test_threshold_rival_and_unsupported_comparison(self):
+        values = disagreement_examples([{"condition": "count < 4"}, {"condition": "a in table"}])
+        self.assertEqual(len(values), 1)
+        self.assertEqual(values[0]["disagreements"], [{"value": 4, "head_condition": False, "rival_condition": True}])
+
+    def test_fair_selection_when_coverage_is_saturated(self):
+        observation = {"revision": "head", "status": "passed", "changed_lines": {"p.py": {"eligible": [2], "hit": [2]}}}
+        first = {"behavioral_candidate": True, "observations": [observation], "id": 1}
+        second = {**first, "id": 2}
+        self.assertIs(select_candidate([first, second])[0], first)
+        self.assertIs(select_candidate([first, second], prefer_revision_on_tie=True)[0], second)
+        self.assertIs(select_candidate([first, {**second, "behavioral_candidate": False}],
+                                       prefer_revision_on_tie=True)[0], first)
+
+    def test_setup_errors_flakes_and_singletons_do_not_reject_a_variant(self):
+        failure = {"status": "assertion_failure", "exception": "AssertionError", "test": "test_it",
+                   "in_test_body": True, "detail": "AssertionError: x"}
+        self.assertEqual(outcome([failure] * 3, "test_it"), "rejected")
+        self.assertEqual(outcome([failure], "test_it"), "inconclusive")
+        for other in [{"status": "load_error"}, {"status": "passed"}, {**failure, "in_test_body": False},
+                      {**failure, "detail": "AssertionError: y"}]:
+            self.assertEqual(outcome([failure, other], "test_it"), "inconclusive")
+
+    def test_variant_must_execute_the_reference_selector_on_every_replay(self):
+        passed = {"status": "passed", "test": "test_it"}
+        self.assertEqual(outcome([passed, passed], "test_it"), "accepted")
+        for alternate in [{"status": "passed"}, {**passed, "test": "test_something_else"}]:
+            self.assertEqual(outcome([alternate, alternate], "test_it"), "inconclusive")
+            self.assertEqual(outcome([passed, alternate], "test_it"), "inconclusive")
+        self.assertEqual(outcome([passed, passed], None), "inconclusive")
+
+    def test_repeated_hits_intersect_and_failed_human_suite_has_no_coverage_score(self):
+        def head(hits):
+            return {"status": "passed", "changed_lines": {"p.py": {"eligible": [1, 2], "hit": hits}}}
+        self.assertEqual(stable_coverage([head([1]), head([1, 2])])["p.py"]["hit"], [1])
+        self.assertIsNone(stable_coverage([head([1]), {"status": "panel_failure"}]))
+
+    def test_interrupted_cohort_keeps_denominator_and_unknown_cost(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "cohort.json").write_text(json.dumps({"instances": ["a", "b"], "arms": ["baseline", "guided"],
+                                                        "model": "m", "dataset_revision": "rev"}))
+            (root / "a").mkdir()
+            (root / "a/result.json").write_text(json.dumps({"instance": "a", "dataset_revision": "rev",
+                "status": "error", "phase": "paired_generation", "runs": []}))
+            report = summarize(root)
+            self.assertEqual(report["arms"]["guided"]["intended"], 2)
+            self.assertEqual(report["infrastructure_counts"], {"error": 1, "not_started": 1})
+            self.assertEqual(report["comparisons"][0]["pair_counts"], {"missing_or_unevaluated": 2})
+            self.assertEqual(len(report["missing_usage_records"]), 3)
+
+    def test_generic_exception_needs_a_product_frame_and_excludes_setup_failures(self):
+        from evalium.sandbox import classify_base_failure
+
+        ob = {"status": "error", "in_test_body": True, "exception": "UnicodeDecodeError",
+              "production_frames": [{"path": "encoding.py", "line": 8, "function": "encode"}]}
+        self.assertEqual(classify_base_failure(ob, object()), "product_exception")
+        self.assertEqual(classify_base_failure({**ob, "production_frames": []}, object()), "unattributed_exception")
+        self.assertEqual(classify_base_failure({**ob, "exception": "ModuleNotFoundError"}, object()), "setup_or_runtime_error")
+        self.assertEqual(classify_base_failure({**ob, "in_test_body": False}, object()), "outside_test_body")
+
+    def test_generic_official_freeze_uses_only_public_provenance(self):
+        from unittest.mock import patch
+        from evalium.case import sha
+        from evalium.study import freeze, read_frozen
+        from evalium.verified import DATASET_REVISION
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            run = root / "arm"
+            run.mkdir()
+            source = b"candidate"
+            (run / "selected.py").write_bytes(source)
+            report = {"instance": "example__project-1", "base_commit": "base", "patch_sha256": sha(b"delta"),
+                      "dataset_revision": DATASET_REVISION, "candidate_sha256": sha(source),
+                      "generation": {"model": "m", "guided": True, "arm": "contrast"}}
+            (run / "report.json").write_text(json.dumps(report))
+            with patch("evalium.verified.load_public", return_value=[{"base_commit": "base", "patch": "delta"}]) as loader:
+                freeze([run], root / "frozen", root / "cache")
+            loader.assert_called_once_with(root / "cache", [report["instance"]])
+            row, = read_frozen(root / "frozen")
+            self.assertEqual(row["arm"], "contrast")
+            altered = [{**row, "arm": "guided"}]
+            (root / "frozen/freeze.json").write_text(json.dumps(altered))
+            with self.assertRaisesRegex(ValueError, "disagrees"):
+                read_frozen(root / "frozen")

@@ -1,0 +1,11 @@
+--- a/requests/models.py
++++ b/requests/models.py
+@@ -81,7 +81,7 @@
+         """
+ 
+         if isinstance(data, (str, bytes)):
+-            return data
++            return to_native_string(data)
+         elif hasattr(data, 'read'):
+             return data
+         elif hasattr(data, '__iter__'):

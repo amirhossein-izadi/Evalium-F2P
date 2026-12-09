@@ -1,0 +1,27 @@
+version = 1
+instances = ["psf__requests-1921", "psf__requests-2931"]
+contrast = "disagreement"
+image_source = "published"
+image_policy = "missing"
+compare_originals = true
+base_examples = true
+prompt_profile = "testing"
+panels = [
+  "../src/evalium/audit_panels/psf__requests-1921/panel.json",
+  "../src/evalium/audit_panels/psf__requests-2931/panel.json",
+]
+
+[[models]]
+label = "deepseek"
+model = "opencode-go/deepseek-v4.1-flash"
+budget_usd = 2.0
+
+[[models]]
+label = "hy4"
+model = "opencode-go/hy4-flash"
+budget_usd = 2.0
+
+[[models]]
+label = "ember"
+model = "opencode-go/muse-ember-1.1-free"
+budget_usd = 2.0

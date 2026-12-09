@@ -1,0 +1,150 @@
+"""Model identities, credentials and catalog rates for supported gateways."""
+from dataclasses import dataclass
+import json
+import math
+import os
+from pathlib import Path
+from urllib.request import HTTPRedirectHandler, Request, build_opener
+
+from dotenv import dotenv_values
+from pydantic import SecretStr
+
+ENDPOINT = "https://api.hormouz.net/v1"
+GO = "https://opencode.ai/inference/go"
+LOCAL_KEYS = Path.home() / ".config/evalium/providers.env"
+INPUT_LIMIT = 32768
+OUTPUT_LIMIT = 1800
+ITERATIONS_PER_TURN = 10
+TURNS = 2
+
+
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, *args):
+        return None
+
+
+def credential(name: str, secrets: Path | None = None):
+    if secrets is not None:
+        key = dotenv_values(secrets, interpolate=False).get(name)
+    else:
+        key = os.getenv(name) or dotenv_values(LOCAL_KEYS, interpolate=False).get(name)
+    if not key:
+        raise ValueError(f"Set {name} or provide a secrets file")
+    return key
+
+
+def go_rates(item):
+    cost = item.get("cost", {})
+    text = cost.get("text", {})
+    rates = {"unit": "token"}
+    for field, bucket in (("prompt", "input"), ("completion", "output")):
+        if "price" in text.get(bucket, {}):
+            rates[field] = text[bucket]["price"] / 1_000_000
+    for source, field in (("read", "input_cache_read"), ("write", "input_cache_write")):
+        cache = text.get("input", {}).get("cache", {})
+        if source in cache:
+            rates[field] = cache[source] / 1_000_000
+    rates["reservation_multiplier"] = math.prod(max(1, x["factor"]) for x in cost.get("multipliers", []))
+    return rates
+
+
+@dataclass(frozen=True)
+class Provider:
+    model: str
+    key: SecretStr
+    pricing: dict
+
+    endpoint: str = ENDPOINT
+    api_mode: str = "chat"
+    input_cap: int | None = INPUT_LIMIT
+    output_cap: int | None = OUTPUT_LIMIT
+    catalog_input: int | None = None
+    catalog_output: int | None = None
+    effort: str | None = None
+
+    def runtime_settings(self):
+        return {"input_cap": self.input_cap, "output_cap": self.output_cap, "reasoning_effort": self.effort}
+
+
+    @property
+    def wire_model(self):
+        return self.model.removeprefix("opencode-go/")
+
+    def token_rate(self, name: str) -> float | None:
+        value = self.pricing.get(name)
+        if self.pricing.get("unit") != "token" or value is None:
+            return None
+        if isinstance(value, bool) or not isinstance(value, (str, int, float)):
+            raise ValueError(f"Invalid per-token rate for {name}")
+        rate = float(value)
+        if not math.isfinite(rate) or rate < 0:
+            raise ValueError(f"Invalid per-token rate for {name}")
+        return rate
+
+    def reserved_cost_usd(self, sessions: int) -> float:
+        prompt = self.token_rate("prompt")
+        completion = self.token_rate("completion")
+        if prompt is None or completion is None:
+            raise ValueError("The model catalog does not provide per-token rates")
+        # A cache write can cost more than an ordinary input token.
+        max_input_rate = max(prompt, self.token_rate("input_cache_write") or 0,
+                             self.token_rate("input_cache_read") or 0)
+        max_input = self.input_cap or self.catalog_input
+        max_output = self.output_cap or self.catalog_output
+        if (max_input_rate and not max_input) or (completion and not max_output):
+            raise ValueError("The catalog has no token ceiling for this budget reservation. Configure an explicit token cap.")
+        per_call = (max_input or 0) * max_input_rate + (max_output or 0) * completion
+        return sessions * TURNS * ITERATIONS_PER_TURN * per_call * self.pricing.get("reservation_multiplier", 1)
+
+    @classmethod
+    def load(cls, model: str, secrets: Path | None):
+        go = model.startswith("opencode-go/")
+        key = credential("OPENCODE_API_KEY" if go else "HORMOUS_API_KEY", secrets)
+        catalog = f"{GO}/v1/models" if go else f"{ENDPOINT}/models"
+        headers = {"User-Agent": "evalium-openhands/0.1"}
+        if not go:
+            headers["Authorization"] = f"Bearer {key}"
+        req = Request(catalog, headers=headers)
+        with build_opener(NoRedirect()).open(req, timeout=25) as response:
+            models = json.load(response)["data"]
+        wire_id = model.removeprefix("opencode-go/")
+        item = next((row for row in models if row["id"] == wire_id), None)
+        if not item:
+            raise ValueError(f"Model missing from selected catalog: {model}")
+        settings = {**dotenv_values(secrets or LOCAL_KEYS, interpolate=False), **os.environ}
+        def optional_cap(key):
+            value = settings.get(key)
+            if not value or value.lower() == "none":
+                return None
+            number = int(value)
+            if number < 1:
+                raise ValueError(f"{key} must be positive or none")
+            return number
+
+        overrides = json.loads(settings.get("EVALIUM_REASONING_BY_MODEL") or "{}")
+        if not isinstance(overrides, dict):
+            raise ValueError("EVALIUM_REASONING_BY_MODEL must map model IDs to effort levels")
+        effort = overrides.get(model, settings.get("EVALIUM_REASONING_EFFORT")) or None
+        supported = item.get("capabilities", {}).get("reasoning", {}).get("effort")
+        if effort and effort not in (supported or ["none", "minimal", "low", "medium", "high", "xhigh", "max"]):
+            raise ValueError(f"Unsupported reasoning effort {effort!r} for {model}")
+        limits = item.get("limit") or {}
+        context = limits.get("context") or item.get("context_length")
+        options = dict(input_cap=optional_cap("EVALIUM_MAX_INPUT_TOKENS"),
+                       output_cap=optional_cap("EVALIUM_MAX_OUTPUT_TOKENS"),
+                       catalog_input=limits.get("input") or context,
+                       catalog_output=limits.get("output") or (item.get("top_provider") or {}).get("max_completion_tokens") or context,
+                       effort=effort)
+        if go:
+            api = item.get("recommended_api")
+            if api not in {"chat-completions", "responses"}:
+                raise ValueError(f"Unsupported coding model protocol: {api}")
+            provider = cls(model, SecretStr(key), go_rates(item), f"{GO}/openai/v1",
+                           "responses" if api == "responses" else "chat", **options)
+        else:
+            provider = cls(model, SecretStr(key), item.get("pricing") or {}, **options)
+        # A pilot can run without published rates, but malformed prices must
+        # surface before the first paid request, including in the pilot path.
+        for name in ("prompt", "completion", "input_cache_read", "input_cache_write"):
+            provider.token_rate(name)
+        return provider

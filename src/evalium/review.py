@@ -1,0 +1,252 @@
+"""Issue-grounded review of frozen tests, with method labels kept in a separate key."""
+import ast
+from collections import Counter, defaultdict
+from hashlib import sha256
+import json
+from pathlib import Path
+from statistics import mean
+
+from .developer_selectors import django_source_selector
+from .results import write_json
+from .review_calibration import calibrate, export_promptfoo_tests
+from .study import read_frozen
+
+
+RUBRIC = {
+    "relation": ["direct", "adjacent", "unrelated", "uncertain"],
+    "expectation_basis": ["issue", "documented_api", "preexisting_behavior", "implementation_only", "unknown"],
+    "failure_cause": ["intended_behavior", "other_behavior", "environment", "uncertain"],
+}
+
+
+def test_excerpt(root, selector):
+    """Extract the selected developer function or method, including decorators."""
+    if "::" not in selector:
+        selector = django_source_selector(root, selector)
+        if selector is None:
+            return None
+    file, *names = selector.split("[", 1)[0].split("::")
+    path = (root / file).resolve()
+    if not names or not path.is_relative_to(root.resolve()) or not path.is_file():
+        return None
+    try:
+        return method_excerpt(path.read_text(), names)
+    except UnicodeError:
+        return None
+
+
+def method_excerpt(source, names):
+    if not names:
+        return None
+    lines = source.splitlines()
+    try:
+        body = ast.parse(source).body
+    except SyntaxError:
+        return None
+    for name in names:
+        matches = [node for node in body if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef))
+                   and node.name == name]
+        if len(matches) != 1:
+            return None
+        node, = matches
+        body = node.body
+    if isinstance(node, ast.ClassDef):
+        return None
+    first = min([node.lineno] + [item.lineno for item in node.decorator_list])
+    return "\n".join(lines[first - 1:node.end_lineno])
+
+
+def fingerprint(value):
+    return sha256(json.dumps(value, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+
+
+def prepare_packet(frozen, public, comparisons, target):
+    entries = read_frozen(frozen)
+    items, owners, unavailable = {}, defaultdict(list), []
+    def add(instance, source, failure, owner):
+        item = {"instance": instance, "source": source, "base_failure": failure}
+        code = fingerprint(item)[:24]
+        if code in items and items[code] != item:
+            raise ValueError("Review identifier collision")
+        items[code] = item
+        owners[code].append(owner)
+
+    def failure_message(value):
+        return next((line.strip()[-900:] for line in reversed(value.splitlines()) if line.strip()), "")
+
+    for entry in entries:
+        stored = json.loads((frozen / entry["report"]).read_bytes())
+        score = stored["score"]
+        if not (score["behavioral_candidate"] and score["p2p"]["passed"]):
+            continue
+        observations = [ob for ob in score["observations"] if ob["revision"] == "base"]
+        ob = observations[0]
+        failure = {"exception": ob.get("exception"), "message": failure_message(ob.get("detail", ""))}
+        source = (frozen / entry["candidate"]).read_text()
+        names = ob.get("test", "").removeprefix("test_candidate.").split(".")
+        excerpt = method_excerpt(source, names)
+        add(entry["instance"], excerpt or source, failure,
+            {"origin": "generated", "instance": entry["instance"], "model": entry["model"],
+             "arm": entry.get("arm", "guided" if entry["guided"] else "baseline"),
+             "report_sha256": entry["report_sha256"]})
+    for comparison in comparisons:
+        sources = comparison.get("review_sources", {})
+        for selector in comparison.get("developer_relevant_tests", []):
+            source = sources.get(selector)
+            if not source:
+                unavailable.append([comparison["instance"], selector])
+                continue
+            first = comparison["developer"]["base"][0]
+            call = first.get("call_failures", {}).get(selector, {})
+            message = call.get("message") or first.get("failure_details", {}).get(selector, "")
+            failure = {"exception": call.get("exception"), "message": failure_message(message)}
+            add(comparison["instance"], source, failure, {"origin": "developer", "instance": comparison["instance"],
+                                                        "selector": selector})
+
+    target.mkdir(parents=True, exist_ok=False)
+    reviewed_instances = {item["instance"] for item in items.values()}
+    problems = {r["instance_id"]: {"issue": r["problem_statement"], "production_diff": r["patch"]}
+                for r in public if r["instance_id"] in reviewed_instances}
+    if set(problems) != reviewed_instances:
+        raise ValueError("Missing public PR context for review")
+    packet = {"version": 1, "rubric": RUBRIC, "instructions": (
+        "Review the public issue and diff, test source and observed base failure. Record the observable "
+        "requirement and the evidence for the expected outcome. Use the same short behavior labels for "
+        "equivalent behaviors within a PR. Choose uncertain when the supplied evidence is insufficient."),
+        "problems": problems, "items": dict(sorted(items.items()))}
+    packet_id = fingerprint(packet)
+    write_json(target / "packet.json", packet)
+    write_json(target / "ratings-template.json", {"packet_id": packet_id, "reviewer": "",
+        "ratings": {code: {"relation": None, "expectation_basis": None, "failure_cause": None,
+                           "behaviors": [], "rationale": ""} for code in sorted(items)}})
+    write_json(target / "operator-key.json", {"packet_id": packet_id, "owners": owners,
+               "unavailable_developer_excerpts": unavailable,
+               "freeze_digest": fingerprint(entries)})
+    return {"items": len(items), "unavailable_developer_excerpts": len(unavailable), "packet_id": packet_id}
+
+
+def read_ballot(path, packet_id, items):
+    data = json.loads(path.read_text())
+    if data["packet_id"] != packet_id or not isinstance(data["reviewer"], str) or not data["reviewer"].strip():
+        raise ValueError("Review must identify the matching packet and a reviewer")
+    votes = {}
+    for code, rating in data["ratings"].items():
+        if code not in items:
+            raise ValueError(f"Unknown review item {code}")
+        if all(rating.get(k) is None for k in RUBRIC) and not rating.get("rationale") and not rating.get("behaviors"):
+            continue
+        if any(rating.get(k) not in choices for k, choices in RUBRIC.items()):
+            raise ValueError(f"Incomplete or invalid rating for {code}")
+        if (not isinstance(rating.get("rationale"), str) or not rating["rationale"].strip() or
+                not isinstance(rating["behaviors"], list) or
+                not all(isinstance(s, str) and s.strip() for s in rating["behaviors"])):
+            raise ValueError(f"Missing evidence or invalid behavior labels for {code}")
+        accepted = (rating["relation"] == "direct" and rating["expectation_basis"] in
+                    {"issue", "documented_api", "preexisting_behavior"} and rating["failure_cause"] == "intended_behavior")
+        uncertain = ("uncertain" in (rating["relation"], rating["failure_cause"]) or rating["expectation_basis"] == "unknown")
+        decision = "accepted" if accepted else "uncertain" if uncertain else "rejected"
+        if accepted and not rating["behaviors"]:
+            raise ValueError(f"Accepted item requires at least one observable behavior for {code}")
+        votes[code] = {"decision": decision, **{k: rating[k] for k in (*RUBRIC, "behaviors", "rationale")}}
+    return data["reviewer"].strip(), votes
+
+
+def score_reviews(experiment, ballots, *, promptfoo_tests=None):
+    review = experiment / "review"
+    packet = json.loads((review / "packet.json").read_text())
+    key = json.loads((review / "operator-key.json").read_text())
+    frozen = read_frozen(experiment / "frozen")
+    if fingerprint(packet) != key["packet_id"] or fingerprint(frozen) != key["freeze_digest"]:
+        raise ValueError("Review packet or frozen cohort changed")
+    if set(key["owners"]) != set(packet["items"]):
+        raise ValueError("Review attribution does not cover the packet")
+    expected = {}
+    for entry in frozen:
+        score = json.loads((experiment / "frozen" / entry["report"]).read_bytes())["score"]
+        if score["behavioral_candidate"] and score["p2p"]["passed"]:
+            arm = entry.get("arm", "guided" if entry["guided"] else "baseline")
+            expected[entry["report_sha256"]] = (entry["instance"], entry["model"], arm)
+    for code, owners in key["owners"].items():
+        if not owners:
+            raise ValueError("Missing review attribution")
+        for owner in owners:
+            if owner["instance"] != packet["items"][code]["instance"] or owner["origin"] not in {"generated", "developer"}:
+                raise ValueError("Invalid review attribution")
+            if owner["origin"] == "generated":
+                actual = (owner["instance"], owner["model"], owner["arm"])
+                if expected.pop(owner["report_sha256"], None) != actual:
+                    raise ValueError("Review attribution disagrees with frozen reports")
+    if expected:
+        raise ValueError("Missing review attribution for a frozen candidate")
+    voters = {}
+    for path in ballots:
+        name, votes = read_ballot(path, key["packet_id"], packet["items"])
+        if name in voters:
+            raise ValueError("Each reviewer must have a distinct identifier")
+        voters[name] = votes
+    outcomes, generated = {}, {}
+    labels = defaultdict(set)
+    unknown = set()
+    for code, owners in key["owners"].items():
+        votes = {name: ballot[code] for name, ballot in voters.items() if code in ballot}
+        decisions = {v["decision"] for v in votes.values()}
+        if len(decisions) > 1:
+            decision = "disputed"
+        elif len(votes) < len(voters) or not votes:
+            decision = "pending"
+        else:
+            decision = decisions.pop()
+        outcomes[code] = {"decision": decision, "ratings": votes}
+        for owner in owners:
+            group = (owner["instance"], owner.get("model"), owner.get("arm"))
+            if owner["origin"] == "generated":
+                generated[group] = decision
+            if decision == "accepted":
+                # Only behavior labels on which the submitted reviewers agree.
+                sets = [set(v["behaviors"]) for v in votes.values()]
+                labels[group].update(set.intersection(*sets))
+                if any(s != sets[0] for s in sets):
+                    unknown.add(group)
+            elif decision != "rejected":
+                unknown.add(group)
+    run = json.loads((experiment / "results.json").read_text())
+    summaries, overlaps = [], []
+    human_scored = {o["instance"] for group in key["owners"].values() for o in group if o["origin"] == "developer"}
+    missing_excerpts = {i for i, _ in key["unavailable_developer_excerpts"]}
+    for summary in run["models"].values():
+        model = summary["cohort"]["model"]
+        for arm in summary["cohort"]["arms"]:
+            counts = Counter()
+            credit = []
+            for row in summary["instances"]:
+                instance = row["instance"]
+                group = (instance, model, arm)
+                evidence = row["arms"][arm]
+                decision = generated.get(group)
+                if decision is None:
+                    if evidence["candidate_passed"]:
+                        decision = "pending"
+                    elif evidence["status"] in {"evaluated", "no_shared_draft"}:
+                        decision = "no_valid_candidate"
+                    else:
+                        decision = "unobserved"
+                counts[decision] += 1
+                marginal = evidence.get("marginal_fraction")
+                if decision in {"accepted", "rejected", "no_valid_candidate"} and marginal is not None:
+                    credit.append(marginal if decision == "accepted" else 0.0)
+                human = (instance, None, None)
+                if (instance in human_scored and instance not in missing_excerpts and human not in unknown
+                        and group not in unknown and decision in {"accepted", "rejected", "no_valid_candidate"}):
+                    a, b = labels[group], labels[human]
+                    overlaps.append({"instance": instance, "model": model, "arm": arm, "shared": sorted(a & b),
+                                     "generated_only": sorted(a - b), "developer_only": sorted(b - a)})
+            summaries.append({"model": model, "arm": arm, "assigned": len(summary["instances"]),
+                              "counts": dict(counts), "confirmed_meaningful": counts["accepted"],
+                              "audited_marginal_coverage_mean": mean(credit) if credit else None,
+                              "audited_marginal_coverage_count": len(credit)})
+    calibration, references = calibrate(outcomes, key["owners"], voters)
+    if promptfoo_tests is not None:
+        export_promptfoo_tests(promptfoo_tests, packet, references)
+    return {"packet_id": key["packet_id"], "reviewers": list(voters), "items": outcomes,
+            "generated_screen_calibration": calibration,
+            "summaries": summaries, "behavior_overlap_for_reviewed_offline_subset": overlaps}

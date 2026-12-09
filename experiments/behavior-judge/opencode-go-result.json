@@ -1,0 +1,218 @@
+{
+  "design_sha256": "c764f9ebab5f4c8c0d7aed7988fd5f17e2b59ea9bf32f409d2871e1f8271c4a2",
+  "model": "opencode-go/muse-ember-1.1-free",
+  "input_cap": 32768,
+  "output_cap": 1800,
+  "reserved_usd": 0.0036368000000000004,
+  "cases": {
+    "psf__requests-1921": {
+      "status": "complete",
+      "arms": {
+        "guided": {
+          "candidate_sha256": "258f2a5e75144aaecd6e65ec2b6661cc9b1f933c0ad6b2af76bc509ec0303342",
+          "accepts_controls": true,
+          "partial_fix_score": {
+            "rejected": 0,
+            "total": 2
+          },
+          "variants": {
+            "literal_header_only": "accepted",
+            "drop_all_falsey_values": "accepted",
+            "correct_alternative": "accepted"
+          },
+          "behavioral_flip": true,
+          "preexisting_pass": true,
+          "reference_verdict": "behavioral_candidate_pending_review",
+          "reference_replays": [
+            {
+              "revision": "base",
+              "status": "assertion_failure",
+              "exception": "AssertionError",
+              "detail": "Traceback (most recent call last):\n  File \"/candidate.py\", line 12, in test_session_header_none_is_not_sent\n    self.assertNotIn('Accept-Encoding', prepared.headers)\nAssertionError: 'Accept-Encoding' unexpectedly found in CaseInsensitiveDict({'User-Agent': 'python-requests/2.3.0 CPython/3.9.25 Linux/7.2.12-orbstack-00394-gbecdd6130068', 'Accept-Encoding': None, 'Accept': '*/*'})\n"
+            },
+            {
+              "revision": "head",
+              "status": "passed"
+            },
+            {
+              "revision": "base",
+              "status": "assertion_failure",
+              "exception": "AssertionError",
+              "detail": "Traceback (most recent call last):\n  File \"/candidate.py\", line 12, in test_session_header_none_is_not_sent\n    self.assertNotIn('Accept-Encoding', prepared.headers)\nAssertionError: 'Accept-Encoding' unexpectedly found in CaseInsensitiveDict({'User-Agent': 'python-requests/2.3.0 CPython/3.9.25 Linux/7.2.12-orbstack-00394-gbecdd6130068', 'Accept-Encoding': None, 'Accept': '*/*'})\n"
+            },
+            {
+              "revision": "head",
+              "status": "passed"
+            },
+            {
+              "revision": "base",
+              "status": "assertion_failure",
+              "exception": "AssertionError",
+              "detail": "Traceback (most recent call last):\n  File \"/candidate.py\", line 12, in test_session_header_none_is_not_sent\n    self.assertNotIn('Accept-Encoding', prepared.headers)\nAssertionError: 'Accept-Encoding' unexpectedly found in CaseInsensitiveDict({'User-Agent': 'python-requests/2.3.0 CPython/3.9.25 Linux/7.2.12-orbstack-00394-gbecdd6130068', 'Accept-Encoding': None, 'Accept': '*/*'})\n"
+            },
+            {
+              "revision": "head",
+              "status": "passed"
+            }
+          ],
+          "source": "import unittest\nimport requests\nfrom requests.models import Request\n\n\nclass TestRemoveDefaultHeader(unittest.TestCase):\n    def test_session_header_none_is_not_sent(self):\n        session = requests.Session()\n        session.headers['Accept-Encoding'] = None\n        req = Request('GET', 'http://example.com/')\n        prepared = session.prepare_request(req)\n        self.assertNotIn('Accept-Encoding', prepared.headers)\n        # No header value should be the string 'None'\n        for value in prepared.headers.values():\n            self.assertNotEqual(value, 'None')\n\n\nif __name__ == '__main__':\n    unittest.main()\n",
+          "frozen_report_text": "{\n  \"instance\": \"psf__requests-1921\",\n  \"base_commit\": \"3c88e520da24ae6f736929a750876e7654accc3d\",\n  \"dataset_revision\": \"c104f840cc67f8b6eec6f759ebc8b2693d585d4a\",\n  \"image\": \"sha256:b7bca90a4fa9d671750a0f4b19674903d6568c2f552b301417f1ba9dd3f06502\",\n  \"patch_sha256\": \"33fc461de67706a7d3c91008799489d6d1e6b521bfc0131dd22c4959d00b9f08\",\n  \"candidate_sha256\": \"258f2a5e75144aaecd6e65ec2b6661cc9b1f933c0ad6b2af76bc509ec0303342\",\n  \"generation\": {\n    \"model\": \"opencode-go/muse-ember-1.1-free\",\n    \"arm\": \"guided\",\n    \"guided\": true,\n    \"selection_reason\": \"first_behavioral_flip\",\n    \"artifact\": \"candidate-1.py\"\n  }\n}\n",
+          "selection_reason": "first_behavioral_flip",
+          "coverage_lines_shown": [],
+          "coverage_arcs_shown": []
+        },
+        "judge": {
+          "candidate_sha256": "a42fca669e2452426baf4b1e3f5d0a1236bd24394ae2bbb5c5186fb44d115a74",
+          "accepts_controls": true,
+          "partial_fix_score": {
+            "rejected": 0,
+            "total": 2
+          },
+          "variants": {
+            "literal_header_only": "accepted",
+            "drop_all_falsey_values": "accepted",
+            "correct_alternative": "accepted"
+          },
+          "behavioral_flip": true,
+          "preexisting_pass": true,
+          "reference_verdict": "behavioral_candidate_pending_review",
+          "reference_replays": [
+            {
+              "revision": "base",
+              "status": "assertion_failure",
+              "exception": "AssertionError",
+              "detail": "Traceback (most recent call last):\n  File \"/candidate.py\", line 11, in test_header_none_is_not_sent\n    self.assertNotIn('Accept-Encoding', prepared.headers)\nAssertionError: 'Accept-Encoding' unexpectedly found in CaseInsensitiveDict({'User-Agent': 'python-requests/2.3.0 CPython/3.9.25 Linux/7.2.12-orbstack-00394-gbecdd6130068', 'Accept-Encoding': None, 'Accept': '*/*'})\n"
+            },
+            {
+              "revision": "head",
+              "status": "passed"
+            },
+            {
+              "revision": "base",
+              "status": "assertion_failure",
+              "exception": "AssertionError",
+              "detail": "Traceback (most recent call last):\n  File \"/candidate.py\", line 11, in test_header_none_is_not_sent\n    self.assertNotIn('Accept-Encoding', prepared.headers)\nAssertionError: 'Accept-Encoding' unexpectedly found in CaseInsensitiveDict({'User-Agent': 'python-requests/2.3.0 CPython/3.9.25 Linux/7.2.12-orbstack-00394-gbecdd6130068', 'Accept-Encoding': None, 'Accept': '*/*'})\n"
+            },
+            {
+              "revision": "head",
+              "status": "passed"
+            },
+            {
+              "revision": "base",
+              "status": "assertion_failure",
+              "exception": "AssertionError",
+              "detail": "Traceback (most recent call last):\n  File \"/candidate.py\", line 11, in test_header_none_is_not_sent\n    self.assertNotIn('Accept-Encoding', prepared.headers)\nAssertionError: 'Accept-Encoding' unexpectedly found in CaseInsensitiveDict({'User-Agent': 'python-requests/2.3.0 CPython/3.9.25 Linux/7.2.12-orbstack-00394-gbecdd6130068', 'Accept-Encoding': None, 'Accept': '*/*'})\n"
+            },
+            {
+              "revision": "head",
+              "status": "passed"
+            }
+          ],
+          "source": "import unittest\nimport requests\nfrom requests.models import Request\n\n\nclass TestRemoveDefaultHeader(unittest.TestCase):\n    def test_header_none_is_not_sent(self):\n        session = requests.Session()\n        session.headers['Accept-Encoding'] = None\n        prepared = session.prepare_request(Request('GET', 'http://example.com/'))\n        self.assertNotIn('Accept-Encoding', prepared.headers)\n        for value in prepared.headers.values():\n            self.assertNotEqual(value, 'None')\n\n        session2 = requests.Session()\n        prepared2 = session2.prepare_request(\n            Request('GET', 'http://example.com/', headers={'Accept-Encoding': None})\n        )\n        self.assertNotIn('Accept-Encoding', prepared2.headers)\n        for value in prepared2.headers.values():\n            self.assertNotEqual(value, 'None')\n\n\nif __name__ == '__main__':\n    unittest.main()\n",
+          "frozen_report_text": "{\n  \"instance\": \"psf__requests-1921\",\n  \"base_commit\": \"3c88e520da24ae6f736929a750876e7654accc3d\",\n  \"dataset_revision\": \"c104f840cc67f8b6eec6f759ebc8b2693d585d4a\",\n  \"image\": \"sha256:b7bca90a4fa9d671750a0f4b19674903d6568c2f552b301417f1ba9dd3f06502\",\n  \"patch_sha256\": \"33fc461de67706a7d3c91008799489d6d1e6b521bfc0131dd22c4959d00b9f08\",\n  \"candidate_sha256\": \"a42fca669e2452426baf4b1e3f5d0a1236bd24394ae2bbb5c5186fb44d115a74\",\n  \"generation\": {\n    \"model\": \"opencode-go/muse-ember-1.1-free\",\n    \"arm\": \"judge\",\n    \"guided\": true,\n    \"selection_reason\": \"behavioral_revision_with_equal_changed_coverage\",\n    \"artifact\": \"candidate-2.py\"\n  }\n}\n",
+          "selection_reason": "behavioral_revision_with_equal_changed_coverage",
+          "coverage_lines_shown": [],
+          "coverage_arcs_shown": []
+        }
+      },
+      "usage": {
+        "draft": {
+          "dispatches": 1,
+          "tokens": {
+            "prompt_tokens": 4568,
+            "completion_tokens": 429,
+            "cache_read_tokens": 0,
+            "cache_write_tokens": 0,
+            "reasoning_tokens": 174
+          },
+          "estimated_usd": 0.0,
+          "blocked_reason": null,
+          "usage_complete": true
+        },
+        "guided": {
+          "dispatches": 1,
+          "tokens": {
+            "prompt_tokens": 5922,
+            "completion_tokens": 100,
+            "cache_read_tokens": 0,
+            "cache_write_tokens": 0,
+            "reasoning_tokens": 11
+          },
+          "estimated_usd": 0.0,
+          "blocked_reason": null,
+          "usage_complete": true
+        },
+        "judge": {
+          "dispatches": 1,
+          "tokens": {
+            "prompt_tokens": 6167,
+            "completion_tokens": 441,
+            "cache_read_tokens": 0,
+            "cache_write_tokens": 0,
+            "reasoning_tokens": 113
+          },
+          "estimated_usd": 0.0,
+          "blocked_reason": null,
+          "usage_complete": true
+        },
+        "judge/reviewer": {
+          "dispatches": 1,
+          "tokens": {
+            "prompt_tokens": 1350,
+            "completion_tokens": 450,
+            "cache_read_tokens": 0,
+            "cache_write_tokens": 0,
+            "reasoning_tokens": 250
+          },
+          "estimated_usd": 0.000225,
+          "blocked_reason": null,
+          "usage_complete": true
+        }
+      },
+      "split": "development",
+      "image_id": "sha256:b7bca90a4fa9d671750a0f4b19674903d6568c2f552b301417f1ba9dd3f06502",
+      "calibrated_variants": {
+        "literal_header_only": "calibrated",
+        "drop_all_falsey_values": "calibrated",
+        "correct_alternative": "calibrated"
+      },
+      "review": {
+        "status": "gap",
+        "evidence": "[The docs](http://docs.python-requests.org/en/latest/user/advanced/#session-objects) say that you can prevent sending a session header by setting the headers value to None in the method's arguments. You would expect (as [discussed on IRC](https://botbot.me/freenode/python-requests/msg/10788170/)) that this would work for session's default headers, too:",
+        "evidence_line": 2,
+        "input": "session with default header set, per-request headers={'Accept-Encoding': 'value' replaced by None} (e.g. session.prepare_request with request headers value None)",
+        "expected": "prepared request omits the header (not sent, and not as string 'None')",
+        "why_missed": "Draft only sets None in session.headers (issue lines 5-7); it never exercises the documented per-request/method-argument None override from line 2, so an implementation that only strips None session defaults but still sends session value when request override is None would pass.",
+        "prompt_sha256": "3137153ac0219d6145a4b10303cc3fa1bd282c81f8a53d9fb2784f8b863f5af6",
+        "input_sha256": "1a0837b61a7c55c19fb83b83c597b8375186b72f686f888801fbd880a4a643eb",
+        "response_id": "resp_bGl0ZWxsbTpjdXN0b21fbGxtX3Byb3ZpZGVyOm9wZW5haTttb2RlbF9pZDpOb25lO3Jlc3BvbnNlX2lkOnJlc3BfNmIxOTFkYjhlN2QyZTMzNjRkNDE0Mzgz",
+        "finish_reason": "completed",
+        "dispatches": 1,
+        "model": "opencode-go/muse-spark-1.3-contributor"
+      },
+      "draft": "import unittest\nimport requests\nfrom requests.models import Request\n\n\nclass TestRemoveDefaultHeader(unittest.TestCase):\n    def test_session_header_none_is_not_sent(self):\n        session = requests.Session()\n        session.headers['Accept-Encoding'] = None\n        req = Request('GET', 'http://example.com/')\n        prepared = session.prepare_request(req)\n        self.assertNotIn('Accept-Encoding', prepared.headers)\n        # No header value should be the string 'None'\n        for value in prepared.headers.values():\n            self.assertNotEqual(value, 'None')\n\n\nif __name__ == '__main__':\n    unittest.main()\n",
+      "freeze_manifest": [
+        {
+          "instance": "psf__requests-1921",
+          "model": "opencode-go/muse-ember-1.1-free",
+          "guided": true,
+          "arm": "guided",
+          "candidate": "candidate-1.py",
+          "candidate_sha256": "258f2a5e75144aaecd6e65ec2b6661cc9b1f933c0ad6b2af76bc509ec0303342",
+          "report": "report-1.json",
+          "report_sha256": "e064d113887219cfb9d969875493e3c84c6d9d21c38e910924daa266d870c744"
+        },
+        {
+          "instance": "psf__requests-1921",
+          "model": "opencode-go/muse-ember-1.1-free",
+          "guided": true,
+          "arm": "judge",
+          "candidate": "candidate-2.py",
+          "candidate_sha256": "a42fca669e2452426baf4b1e3f5d0a1236bd24394ae2bbb5c5186fb44d115a74",
+          "report": "report-2.json",
+          "report_sha256": "3eaa9fc5f86785342bf1f1574251227baa1735a5a28b550754ab56c2e1449b27"
+        }
+      ]
+    }
+  }
+}

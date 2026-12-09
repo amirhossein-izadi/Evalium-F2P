@@ -1,0 +1,160 @@
+"""Translate frozen developer selectors and read verbose serial Django/unittest results.
+
+This standard-library-only module is also mounted in historical worker images.
+"""
+import re
+from pathlib import Path, PurePosixPath
+
+
+IDENTIFIER = r"[A-Za-z_]\w*"
+DISPLAY = re.compile(r"(test\w*) \((" + IDENTIFIER + r"(?:\." + IDENTIFIER + r"){1,})\)", re.ASCII)
+
+
+def django_label(display):
+    match = DISPLAY.fullmatch(display)
+    if not match:
+        return None
+    method, owner = match.groups()
+    # Older Python prints module.Class, newer Python prints module.Class.method.
+    if owner.endswith("." + method):
+        return owner if owner.count(".") >= 2 else None
+    return owner + "." + method
+
+
+def _source_paths(module):
+    base = module.replace(".", "/")
+    if not base.startswith("tests/"):
+        base = "tests/" + base
+    return (base + ".py", base + "/__init__.py")
+
+
+def django_source_selector(root, display_selector):
+    """Resolve a historical display ID to one repository-local review source."""
+    label = django_label(display_selector)
+    if not label:
+        return None
+    module, owner, method = label.rsplit(".", 2)
+    root = Path(root).resolve()
+    files = [name for name in _source_paths(module) if (root / name).resolve().is_relative_to(root)
+             and (root / name).is_file()]
+    return "::".join([files[0], owner, method]) if len(files) == 1 else None
+
+
+def developer_panel(native, selectors):
+    """Build the existing testbed command with precisely the requested test IDs."""
+    if (not selectors or any(not isinstance(s, str) or not s for s in selectors)
+            or len(set(selectors)) != len(selectors)):
+        return None
+    if "pytest" in native:
+        for selector in selectors:
+            path = PurePosixPath(selector.split("::")[0])
+            if "::" not in selector or path.is_absolute() or ".." in path.parts or selector.startswith("-"):
+                return None
+        return {**native, "pytest": list(selectors)}
+    if native.get("family") != "django":
+        return None
+    command = native.get("command", [])
+    if not command or not re.fullmatch(IDENTIFIER + r"(?:\." + IDENTIFIER + r"){1,}", command[-1], re.ASCII):
+        return None
+    labels = {selector: django_label(selector) for selector in selectors}
+    if None in labels.values() or len(set(labels.values())) != len(labels):
+        return None
+    return {**native, "command": [*command[:-1], *labels.values()], "django_selectors": labels}
+
+
+def _failure_detail(label, block):
+    # Use the final traceback, since errors during exception handling can replace
+    # the original failure. Abstain on fixture errors and inherited test frames
+    # outside the selected module rather than treating them as behavioral flips.
+    if "Traceback (most recent call last):" not in block:
+        return None
+    trace = block.rsplit("Traceback (most recent call last):", 1)[-1]
+    module, _, method = label.rsplit(".", 2)
+    endings = tuple("/" + path for path in _source_paths(module))
+    frames = re.findall(r'^  File "([^"]+)", line \d+, in (\S+)\s*$', trace, re.M)
+    in_body = any(name == method and ("/" + path).endswith(endings)
+                  for path, name in frames)
+    exception = re.search(r"^([\w.]+)(?::([^\n]*))?$", trace, re.M)
+    if not frames or not exception:
+        return None
+    return {"exception": exception[1].split(".")[-1], "in_test_body": in_body,
+            "message": exception[0][:1200]}
+
+
+def django_result(output, exit_code, selectors):
+    """Accept only a complete run whose exact node identities and totals agree."""
+    result = {"status": "panel_failure", "exit_code": exit_code, "coverage_measured": False,
+              "detail": output[-4000:], "calls": {}, "call_failures": {},
+              "failure_details": {}, "setup_or_teardown_errors": []}
+    by_label = {label: display for display, label in selectors.items()}
+    statuses = {}
+    details = {}
+    rows = output.splitlines()
+    for i, line in enumerate(rows):
+        match = DISPLAY.match(line)
+        if match:
+            label = django_label(match[0])
+            tail = line[match.end():]
+            if not tail and i + 1 < len(rows):
+                # unittest prints the first line of the method docstring as
+                # part of its description before the separator and status.
+                description, separator, outcome = rows[i + 1].rpartition(" ... ")
+                if not separator or DISPLAY.match(description):
+                    return result
+                tail = separator + outcome
+            status = re.fullmatch(r" \.\.\. +(ok|OK|FAIL|ERROR|skipped(?: .*)?)", tail)
+            if label not in by_label or label in statuses or not status:
+                return result
+            token = status[1]
+            statuses[label] = "skipped" if token.startswith("skipped") else token.lower()
+        elif line.startswith(("ERROR: ", "FAIL: ")):
+            kind, display = line.split(": ", 1)
+            label = django_label(display)
+            if label not in by_label or label in details:
+                return result
+            end = i + 1
+            while end < len(rows) and rows[end] not in {"=" * 70, "-" * 70}:
+                end += 1
+            # unittest separates a failure's description and traceback with a
+            # dashed rule. The next rule or summary ends this failure block.
+            if end == len(rows) or rows[end] != "-" * 70:
+                return result
+            start = end + 1
+            end = start
+            while end < len(rows) and rows[end] not in {"=" * 70, "-" * 70}:
+                end += 1
+            block = "\n".join(rows[start:end])
+            details[label] = (kind.lower(), block)
+
+    totals = re.findall(r"^Ran (\d+) tests? in [0-9.]+s\s*$", output, re.M)
+    summary = re.findall(r"^(OK|FAILED)(?: \(([^)]+)\))?\s*$", output, re.M)
+    if totals != [str(len(by_label))] or len(summary) != 1 or statuses.keys() != by_label.keys():
+        return result
+    failed = {label for label, status in statuses.items() if status in {"error", "fail"}}
+    if (details.keys() != failed or any(kind != statuses[label] for label, (kind, _) in details.items())
+            or exit_code != int(bool(failed)) or summary[0][0] != ("FAILED" if failed else "OK")):
+        return result
+    counts = {"errors": list(statuses.values()).count("error"), "failures": list(statuses.values()).count("fail"),
+              "skipped": list(statuses.values()).count("skipped")}
+    expected = {key + "=" + str(value) for key, value in counts.items() if value}
+    reported = set(summary[0][1].split(", ")) if summary[0][1] else set()
+    if expected != reported:
+        return result
+    for label, token in statuses.items():
+        selector = by_label[label]
+        if token in {"ok", "skipped"}:
+            result["calls"][selector] = "passed" if token == "ok" else "skipped"
+            continue
+        _, block = details[label]
+        evidence = _failure_detail(label, block)
+        result["failure_details"][selector] = block[-2200:]
+        if evidence:
+            result["call_failures"][selector] = evidence
+        if evidence and evidence["in_test_body"]:
+            result["calls"][selector] = "failed"
+        else:
+            result["calls"][selector] = "error"
+            result["setup_or_teardown_errors"].append(selector)
+    if all(value == "passed" for value in result["calls"].values()):
+        result["status"] = "passed"
+    return result

@@ -1,0 +1,163 @@
+"""Run paired generation serially, preserving the denominator and failures."""
+import json
+import math
+from pathlib import Path
+import subprocess
+import sys
+
+from .observability import span
+from .case import Instance, prepare, sha
+from .sandbox import Sandbox
+from .results import write_json
+
+ARMS = ("baseline", "guided")
+
+
+def run_paired(sandbox, provider, output, provenance, *, contrast=False, contrast_mode="condition",
+               base_examples=True, prompt_profile="testing", evidence_router=None):
+    from .agent import generate_pair, select_candidate
+    from .evaluation import final_score
+    from .generation.selection import target_recovery
+
+    arms = (*ARMS, "contrast") if contrast else ARMS
+    histories = generate_pair(sandbox, provider, output, arms, contrast_mode,
+                              base_examples=base_examples, prompt_profile=prompt_profile, evidence_router=evidence_router)
+    rows = []
+    for arm in arms:
+        run = output / arm
+        if arm not in histories:
+            rows.append({"arm": arm, "status": "no_shared_draft"})
+            continue
+        selected, reason = select_candidate(histories[arm], prefer_revision_on_tie=contrast)
+        candidate = (run / selected["artifact"]).read_bytes()
+        if sha(candidate) != selected["sha256"]:
+            raise ValueError(f"Screened candidate changed before scoring: {arm}")
+        (run / "selected.py").write_bytes(candidate)
+        protocol = json.loads((run / "protocol.json").read_text())
+        with span("candidate.score", arm=arm) as fields:
+            score = final_score(sandbox, candidate, audit=True)
+            fields.update(behavioral_candidate=score["behavioral_candidate"], p2p=score["p2p"]["passed"],
+                          verdict=score.get("verdict"))
+        recovery = target_recovery(histories["baseline"][0], score, protocol)
+        report = {
+            **provenance, "draft_target_recovery": recovery,
+            "candidate_sha256": selected["sha256"],
+            "generation": {"model": provider.model, "guided": arm != "baseline", "arm": arm,
+                           "base_examples": base_examples, "evidence_router": evidence_router,
+                           "prefer_revision_on_equal_coverage": contrast,
+                           "selected": selected["artifact"], "selection_reason": reason,
+                           "behavior": selected["behavior"], "protocol": protocol},
+            "score": score,
+        }
+        (run / "report.json").write_text(json.dumps(report, indent=2) + "\n")
+        row = report_row(run, provenance["instance"], arm)
+        row["coverage_feedback_shown"] = bool(protocol["uncovered_changed_lines_shown"] or protocol.get("uncovered_changed_branches_shown"))
+        rows.append(row)
+    draft_usage = json.loads((output / "draft" / "usage.json").read_text())
+    summary = {"instance": provenance["instance"], "draft": {
+        "estimated_cost_usd": draft_usage["estimated_cost_usd_without_cache_discount"],
+        "calls": len(draft_usage["calls"]),
+    }, "runs": rows}
+    if histories:
+        draft = histories["baseline"][0]
+        summary["draft"].update(sha256=draft["sha256"], screened_behavioral_flip=draft["behavioral_candidate"])
+        baseline, guided = rows[:2]
+        if (baseline["behavioral_candidate"] and baseline["p2p"]
+                and guided["behavioral_candidate"] and guided["p2p"]
+                and baseline["changed_lines"] and baseline["changed_lines"] == guided["changed_lines"]):
+            summary["verified_changed_line_delta"] = guided["hit"] - baseline["hit"]
+    write_json(output / "pair.json", summary)
+    return rows
+
+
+def report_row(run: Path, instance: str, arm: str) -> dict:
+    report_file = run / "report.json"
+    usage_file = run / "usage.json"
+    usage = json.loads(usage_file.read_text()) if usage_file.exists() else {}
+    row = {"instance": instance, "arm": arm, "run": run.name,
+           "estimated_cost_usd": usage.get("estimated_cost_usd_without_cache_discount")}
+    if not report_file.exists():
+        row["status"] = "no_final_report"
+        return row
+    report = json.loads(report_file.read_text())
+    score = report["score"]
+    coverage = score["changed_coverage"]
+    denominator = sum(len(lines["eligible"]) for lines in coverage.values())
+    numerator = sum(len(lines["hit"]) for lines in coverage.values())
+    row["draft_target_recovery"] = report.get("draft_target_recovery")
+    row["coverage_scopes"] = {
+        metric: {"hit": sum(len(x["hit"]) for x in files.values()),
+                 "eligible": sum(len(x["eligible"]) for x in files.values()),
+                 "denominator_sha256": sha(json.dumps({path: sorted(x["eligible"]) for path, x in files.items()},
+                                                      sort_keys=True).encode())} if files is not None else None
+        for metric, files in score.get("coverage_scopes", {}).items()
+    }
+    marginal = [counts.get("marginal_hit") for counts in coverage.values()]
+    row["marginal_hit"] = sum(len(x) for x in marginal) if all(x is not None for x in marginal) else None
+    row.update(
+        status="evaluated", verdict=score.get("verdict"),
+        assertion_audit=score.get("assertion_audit", {}).get("status"), raw_flip=score["raw_flip"], stable_flip=score["stable_flip"],
+        behavioral_candidate=score["behavioral_candidate"], p2p=score["p2p"]["passed"],
+        changed_lines=denominator, hit=numerator,
+        raw_changed_coverage=numerator / denominator if denominator else None,
+    )
+    return row
+
+
+def batch(ids, output, cache, image, model, secrets=None, max_runs=None, budget_usd=None):
+    if len(ids) != len(set(ids)):
+        raise ValueError("The cohort must have unique instance IDs")
+    paid = max_runs is not None
+    expected_runs = len(ids) * len(ARMS)
+    if paid and expected_runs > max_runs:
+        raise ValueError(f"The requested cohort needs {expected_runs} runs, above the supplied run cap")
+    reserved = None
+    if paid:
+        if budget_usd is None or not math.isfinite(budget_usd) or budget_usd <= 0:
+            raise ValueError("Paid generation requires a positive approved budget")
+        from .provider import Provider
+
+        reserved = Provider.load(model, secrets).reserved_cost_usd(expected_runs)
+        if not math.isfinite(reserved) or reserved < 0 or reserved > budget_usd:
+            raise ValueError(f"Estimated reservation of ${reserved:.4f} exceeds the budget or is invalid")
+    output.mkdir(parents=True, exist_ok=False)
+    manifest = {"instances": ids, "model": model, "image_reference": image,
+                "run_cap": max_runs, "budget_usd": budget_usd, "estimated_reservation_usd": reserved, "arms": list(ARMS), "preflight": {}, "runs": []}
+
+    def save():
+        pending = output / "batch.pending"
+        pending.write_text(json.dumps(manifest, indent=2) + "\n")
+        pending.replace(output / "batch.json")
+
+    save()
+    for instance_id in ids:
+        try:
+            with prepare(cache, Instance.load(instance_id)) as case:
+                sandbox = Sandbox(case, image)
+                observations = [sandbox.observe(side, b"", "panel") for side in ("base", "head")]
+                ready = all(r["status"] == "passed" for r in observations)
+                manifest["preflight"][instance_id] = {
+                    "status": "ready" if ready else "panel_failed", "observations": observations,
+                }
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
+            manifest["preflight"][instance_id] = {"status": "setup_failed", "error": type(exc).__name__}
+        save()
+        for arm in ARMS:
+            if not paid:
+                continue
+            run = output / f"{instance_id}-{arm}"
+            if manifest["preflight"][instance_id]["status"] == "ready":
+                command = [sys.executable, "-m", "evalium.cli", "--cache", str(cache),
+                           "--image", image, "--instance", instance_id, "--output", str(run),
+                           "pilot", "--model", model]
+                if secrets:
+                    command.extend(["--secrets-file", str(secrets)])
+                if arm == "guided":
+                    command.append("--guided")
+                subprocess.run(command, check=False)
+                row = report_row(run, instance_id, arm)
+            else:
+                row = {"instance": instance_id, "arm": arm, "status": "preflight_failed"}
+            manifest["runs"].append(row)
+            save()
+    return 0 if all(x["status"] == "ready" for x in manifest["preflight"].values()) else 1
