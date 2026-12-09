@@ -32,6 +32,11 @@ def prior_instances(path):
     else:
         raise ValueError(f"Expected a TOML plan or JSON cohort manifest: {path}")
     ids = plan.get("instances") if isinstance(plan, dict) else None
+    if ids is None and isinstance(plan, dict):
+        if path.name == "design.json" and isinstance(plan.get("cases"), list):
+            ids = [row.get("instance") if isinstance(row, dict) else None for row in plan["cases"]]
+        elif path.name == "panel.json" and "instance" in plan:
+            ids = [plan["instance"]]
     if not isinstance(ids, list) or not ids or not all(isinstance(item, str) and item for item in ids):
         raise ValueError(f"Prior manifest must contain an instances list of assigned IDs: {path}")
     return {"name": path.name, "sha256": sha(body), "instances": sorted(set(ids))}
@@ -90,6 +95,11 @@ def sample_verified(cache, output, quota_specs, seed, priors, extra_ids):
     report = select_cohort(rows, quotas, seed, excluded)
     report.update(dataset_revision=DATASET_REVISION, dataset_sha256=VERIFIED_PARQUET_SHA256,
                   columns=columns, exclusions=exclusions)
+    write_once(output, report)
+    return report
+
+
+def write_once(output, report):
     # Never overwrite a preregistration, including a concurrent one. Readers see complete files.
     output.parent.mkdir(parents=True, exist_ok=True)
     with NamedTemporaryFile(dir=output.parent, mode="w", encoding="utf-8") as stream:
@@ -97,4 +107,3 @@ def sample_verified(cache, output, quota_specs, seed, priors, extra_ids):
         stream.write("\n")
         stream.flush()
         os.link(stream.name, output)
-    return report

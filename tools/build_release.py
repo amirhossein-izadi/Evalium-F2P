@@ -11,7 +11,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 INCLUDE = ("pyproject.toml", "uv.lock", "README.md", "src/evalium", "tests", "examples",
-           "docker", "experiments", "docs/reproduce.md", "docs/verified-study.md", "results", ".env.example", "tools/build_release.py", "tools/replay_requests.py")
+           "docker", "experiments", "docs/reproduce.md", "docs/verified-study.md", "docs/pr-selection-fa.md", "results", ".env.example", "tools/build_release.py", "tools/replay_requests.py")
 
 
 def build(target):
