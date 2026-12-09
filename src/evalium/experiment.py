@@ -19,14 +19,27 @@ from .verified import DATASET_REVISION, protocol_revision, verified
 
 
 TokenCeiling = Annotated[int, Field(strict=True, gt=0)] | Literal["catalog"]
+ThinkingLevel = Literal["minimal", "low", "medium", "high", "xhigh", "max"]
 
 
 class WriterSettings(BaseModel):
-    """Pinned transport settings take precedence over the worker environment."""
+    """Pinned transport settings take precedence over the worker environment.
+
+    Defaults are deliberately uncapped and provider-default: token ceilings
+    are "catalog" and thinking follows the provider unless a manifest
+    explicitly pins a level (or disables thinking where supported).
+    """
     model_config = ConfigDict(extra="forbid")
-    writer_thinking: Literal["default", "disabled"]
+    writer_thinking: Literal["default", "disabled"] = "default"
+    thinking_level: ThinkingLevel | None = None
     input_cap: TokenCeiling = "catalog"
     output_cap: TokenCeiling = "catalog"
+
+    @model_validator(mode="after")
+    def check_thinking_level(self):
+        if self.writer_thinking == "disabled" and self.thinking_level is not None:
+            raise ValueError("thinking_level conflicts with disabled writer thinking")
+        return self
 
 
 class ModelRun(BaseModel):
@@ -125,7 +138,7 @@ def execute_models(plan, panels, output, cache, secrets_file):
             judge=plan.judge, refinement_protocol=plan.refinement_protocol, contrast=plan.contrast != "off", contrast_mode=plan.contrast, base_examples=plan.base_examples,
             prompt_profile=plan.prompt_profile, evidence_router=plan.evidence_router, generate=True, pull=False,
             image_source=plan.image_source, image_policy=plan.image_policy, image_pins=output / "images.json",
-            writer_settings=model.writer_settings.model_dump() if model.writer_settings else None,
+            writer_settings=model.writer_settings.model_dump(exclude_none=True) if model.writer_settings else None,
             secrets_file=secrets_file, budget_usd=model.budget_usd, resume=(destination / "cohort.json").exists())
         with span("model.cohort", model=model.model) as fields:
             result = verified(args, destination)

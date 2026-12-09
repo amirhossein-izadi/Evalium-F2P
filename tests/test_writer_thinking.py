@@ -56,6 +56,39 @@ class WriterThinkingTests(unittest.TestCase):
                              ("reviewer", "disabled", ["record_probe"]))
             self.assertIsNone(judge["completion_tokens"])
 
+    def test_thinking_level_defaults_and_conflicts(self):
+        from evalium.experiment import WriterSettings
+
+        defaults = WriterSettings()
+        self.assertEqual((defaults.writer_thinking, defaults.thinking_level), ("default", None))
+        self.assertEqual((defaults.input_cap, defaults.output_cap), ("catalog", "catalog"))
+        with self.assertRaisesRegex(ValueError, "thinking_level"):
+            WriterSettings(writer_thinking="disabled", thinking_level="high")
+        # Direct provider construction: disabled + level is a thinking conflict.
+        with self.assertRaisesRegex(ValueError, "thinking"):
+            replace(self.provider, thinking_level="high")
+        # A level alone becomes the reasoning effort.
+        leveled = replace(self.provider, writer_thinking="default", thinking_level="high")
+        self.assertEqual((leveled.effort, leveled.thinking_level), ("high", "high"))
+        self.assertEqual(leveled.runtime_settings()["thinking_level"], "high")
+
+    def test_pinned_thinking_level_validated_against_catalog(self):
+        item = {"id": self.provider.wire_model, "limit": {"input": 20000, "output": 10000},
+                "recommended_api": "chat-completions",
+                "capabilities": {"reasoning": {"effort": ["low"]}}}
+        payload = json.dumps({"data": [item]}).encode()
+        pinned = {"writer_thinking": "default", "thinking_level": "high",
+                  "input_cap": "catalog", "output_cap": "catalog"}
+        with (patch("evalium.provider.build_opener") as opener,
+              patch.dict("os.environ", {"OPENCODE_API_KEY": "fixture"}),
+              patch("evalium.provider.dotenv_values", return_value={})):
+            opener.return_value.open.side_effect = lambda *args, **kwargs: BytesIO(payload)
+            with self.assertRaisesRegex(ValueError, "Unsupported thinking_level"):
+                Provider.load(self.provider.model, None, writer_settings=pinned)
+            pinned["thinking_level"] = "low"
+            actual = Provider.load(self.provider.model, None, writer_settings=pinned)
+            self.assertEqual((actual.thinking_level, actual.effort), ("low", "low"))
+
     def test_unsupported_provider_or_effort_fails_before_dispatch(self):
         for overrides in ({"model": "opencode-go/hy4-flash"}, {"api_mode": "responses"},
                           {"endpoint": "https://example.invalid"}, {"effort": "high"}):

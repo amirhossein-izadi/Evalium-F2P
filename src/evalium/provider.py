@@ -16,6 +16,7 @@ INPUT_LIMIT = 32768
 OUTPUT_LIMIT = 1800
 ITERATIONS_PER_TURN = 10
 TURNS = 2
+THINKING_LEVELS = ("minimal", "low", "medium", "high", "xhigh", "max")
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -62,10 +63,17 @@ class Provider:
     catalog_output: int | None = None
     effort: str | None = None
     writer_thinking: str = "default"
+    thinking_level: str | None = None
 
     def __post_init__(self):
         if self.writer_thinking not in {"default", "disabled"}:
             raise ValueError("writer_thinking must be default or disabled")
+        if self.thinking_level is not None:
+            if self.thinking_level not in THINKING_LEVELS:
+                raise ValueError(f"thinking_level must be one of {THINKING_LEVELS}")
+            if self.effort not in {None, self.thinking_level}:
+                raise ValueError("thinking_level conflicts with the requested reasoning effort")
+            object.__setattr__(self, "effort", self.thinking_level)
         if self.writer_thinking == "disabled":
             if (self.model != "opencode-go/deepseek-v4.1-flash" or self.api_mode != "chat"
                     or self.endpoint != f"{GO}/openai/v1"):
@@ -75,7 +83,7 @@ class Provider:
 
     def runtime_settings(self):
         return {"input_cap": self.input_cap, "output_cap": self.output_cap, "reasoning_effort": self.effort,
-                "writer_thinking": self.writer_thinking}
+                "writer_thinking": self.writer_thinking, "thinking_level": self.thinking_level}
 
 
     @property
@@ -152,8 +160,11 @@ class Provider:
             if effort and effort not in (supported or ["none", "minimal", "low", "medium", "high", "xhigh", "max"]):
                 raise ValueError(f"Unsupported reasoning effort {effort!r} for {model}")
             thinking = "default"
+            thinking_level = None
         else:
-            if set(writer_settings) != {"input_cap", "output_cap", "writer_thinking"}:
+            keys = set(writer_settings)
+            if not {"input_cap", "output_cap", "writer_thinking"} <= keys <= {
+                    "input_cap", "output_cap", "writer_thinking", "thinking_level"}:
                 raise ValueError("Pinned writer settings require input_cap, output_cap and writer_thinking")
 
             def pinned_cap(name, catalog_cap):
@@ -166,10 +177,16 @@ class Provider:
 
             input_cap = pinned_cap("input_cap", catalog_input)
             output_cap = pinned_cap("output_cap", catalog_output)
-            effort = None
             thinking = writer_settings["writer_thinking"]
+            thinking_level = writer_settings.get("thinking_level")
+            if thinking_level is not None:
+                supported = item.get("capabilities", {}).get("reasoning", {}).get("effort")
+                if thinking_level not in (supported or ["none", *THINKING_LEVELS]):
+                    raise ValueError(f"Unsupported thinking_level {thinking_level!r} for {model}")
+            effort = thinking_level
         options = dict(input_cap=input_cap, output_cap=output_cap, catalog_input=catalog_input,
-                       catalog_output=catalog_output, effort=effort, writer_thinking=thinking)
+                       catalog_output=catalog_output, effort=effort, writer_thinking=thinking,
+                       thinking_level=thinking_level)
         if go:
             api = item.get("recommended_api")
             if api not in {"chat-completions", "responses"}:
