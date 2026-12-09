@@ -11,6 +11,7 @@ from .sandbox import Sandbox
 from .results import write_json
 
 ARMS = ("baseline", "guided")
+MATCHED_CALLS = 6
 
 
 def generation_arms(*, contrast=False, judge=False, refinement_protocol="legacy"):
@@ -26,14 +27,14 @@ def generation_arms(*, contrast=False, judge=False, refinement_protocol="legacy"
 
 def run_paired(sandbox, provider, output, provenance, *, contrast=False, contrast_mode="condition", judge=False,
                base_examples=True, prompt_profile="testing", evidence_router=None, refinement_protocol="legacy",
-               preflight_head=None):
+               preflight_head=None, calls_per_stage=MATCHED_CALLS):
     from .agent import generate_pair, select_candidate
     from .evaluation import final_score
     from .generation.selection import target_recovery
 
     arms = generation_arms(contrast=contrast, judge=judge, refinement_protocol=refinement_protocol)
     matched = judge or refinement_protocol != "legacy"
-    study = {"dispatch_limit": 6, "draft_dispatch_limit": 6, "direct_draft": True} if matched else {}
+    study = {"dispatch_limit": calls_per_stage, "draft_dispatch_limit": calls_per_stage, "direct_draft": True} if matched else {}
     if refinement_protocol != "legacy":
         study["refinement_protocol"] = refinement_protocol
     histories = generate_pair(sandbox, provider, output, arms, contrast_mode, preflight_head=preflight_head,

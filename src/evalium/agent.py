@@ -111,8 +111,8 @@ def generate_pair(
     refinement_protocol: str = "legacy",
 ):
     """Fork a single observed draft into the requested refinement conditions."""
-    if not 2 <= dispatch_limit <= ITERATIONS_PER_TURN:
-        raise ValueError("Shared per-stage dispatch limit must be between 2 and the SDK limit")
+    if dispatch_limit < 2:
+        raise ValueError("Shared per-stage dispatch limit must be at least 2")
     if draft_dispatch_limit is None:
         # The draft has two SDK turns (explore, then a forced resubmit). Sharing one
         # turn's dispatch budget across both lets exploration starve submission.
@@ -138,6 +138,7 @@ def generate_pair(
             evidence_router=evidence_router,
             prompt_profile=prompt_profile,
             study_manifest=manifest,
+            iterations_per_turn=max(ITERATIONS_PER_TURN, dispatch_limit, draft_dispatch_limit if direct_draft else 0),
         )
     ) as source:
         source.agent.llm._no_provider_reasoning = no_provider_reasoning

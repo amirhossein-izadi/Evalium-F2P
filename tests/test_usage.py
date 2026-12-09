@@ -20,7 +20,8 @@ from evalium.provider import INPUT_LIMIT, ITERATIONS_PER_TURN, OUTPUT_LIMIT, TUR
 
 def priced_model(**rates):
     return Provider("gpt-4o-mini", SecretStr("offline"),
-                    {"unit": "token", "prompt": 0.000002, "completion": 0.000008, **rates})
+                    {"unit": "token", "prompt": 0.000002, "completion": 0.000008, **rates},
+                    input_cap=INPUT_LIMIT, output_cap=OUTPUT_LIMIT)
 
 
 class DispatchTests(unittest.TestCase):
@@ -116,8 +117,7 @@ class DispatchTests(unittest.TestCase):
             root = Path(tmp)
             (root / "module.py").write_text("VALUE = 7")
             case = SimpleNamespace(case=SimpleNamespace(head=root, base=root, instance=SimpleNamespace(context=["module.py"])))
-            with (patch("evalium.generation.runtime.ITERATIONS_PER_TURN", 1),
-                  closing(create_conversation(case, priced_model(), root, None)) as conv,
+            with (closing(create_conversation(case, priced_model(), root, None, iterations_per_turn=1)) as conv,
                   patch("openhands.sdk.llm.llm.litellm_completion", return_value=response) as send):
                 conv.send_message("Read the file.")
                 run_turn(conv)
@@ -213,6 +213,7 @@ class DispatchTests(unittest.TestCase):
                                            (10, 0, "dispatch_limit")]:
             with self.subTest(reason=reason):
                 llm = BudgetedLLM(model="openai/gpt-4o-mini", usage_id="test", api_key="offline")
+                llm.evalium_input_cap = INPUT_LIMIT
                 llm._call_limit = call_limit
                 with (patch.object(LLM, "_prepare_transport_kwargs", return_value={"messages": []}),
                       patch("evalium.generation.model.token_counter", return_value=count),

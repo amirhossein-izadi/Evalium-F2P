@@ -14,7 +14,8 @@ from pydantic import PrivateAttr
 
 from ..observability import span
 from ..observability.journal import update_active
-from ..provider import GO, INPUT_LIMIT, ITERATIONS_PER_TURN, OUTPUT_LIMIT, TURNS
+from ..model_routes import ANTHROPIC, ENDPOINT, GO, ROUTER
+from ..provider import ITERATIONS_PER_TURN, TURNS
 from ..results import write_json
 
 
@@ -22,7 +23,7 @@ class DispatchLimitError(ValueError):
     """Local limit stopped the request before the model transport."""
 
 
-def record_response_usage(fields, response, input_rate=None, output_rate=None):
+def record_response_usage(fields, response, input_rate=None, output_rate=None, request_fee=0):
     chat = fields.get("chat_dispatch")
     if chat is not None:
         choices = getattr(response, "choices", None)
@@ -54,15 +55,15 @@ def record_response_usage(fields, response, input_rate=None, output_rate=None):
     if input_rate is not None and output_rate is not None and "output_tokens" in fields:
         fields["estimated_input_usd"] = fields["input_tokens"] * input_rate
         fields["estimated_output_usd"] = fields["output_tokens"] * output_rate
-        fields["estimated_cost_usd"] = fields["estimated_input_usd"] + fields["estimated_output_usd"]
+        fields["estimated_cost_usd"] = fields["estimated_input_usd"] + fields["estimated_output_usd"] + request_fee
 
 
 _attempt = ContextVar("evalium_dispatch", default=None)
 
 
 @contextmanager
-def model_call(model):
-    with span("llm.call", model=model.removeprefix("openai/"), dispatched=False) as fields:
+def model_call(model, catalog_id):
+    with span("llm.call", model=catalog_id or model.removeprefix("openai/"), dispatched=False) as fields:
         token = _attempt.set(fields)
         try:
             yield fields
@@ -76,12 +77,14 @@ def model_call(model):
 class BudgetedLLM(LLM):
     """Meter the final chat request, including tool schemas, on the pinned SDK."""
 
-    evalium_input_cap: int | None = INPUT_LIMIT
-    evalium_output_cap: int | None = OUTPUT_LIMIT
+    evalium_catalog_id: str | None = None
+    evalium_input_cap: int | None = None
+    evalium_output_cap: int | None = None
     evalium_effort: str | None = None
     evalium_writer_thinking: str = "default"
     input_rate: float | None = None
     output_rate: float | None = None
+    request_fee: float = 0
 
     _no_provider_reasoning: bool = PrivateAttr(default=False)
     _submit_only: bool = PrivateAttr(default=False)
@@ -92,27 +95,27 @@ class BudgetedLLM(LLM):
     _blocked_reason: str | None = PrivateAttr(default=None)
 
     def _transport_call(self, **kwargs):
-        with model_call(self.model) as fields:
+        with model_call(self.model, self.evalium_catalog_id) as fields:
             response = super()._transport_call(**kwargs)
-            record_response_usage(fields, response, self.input_rate, self.output_rate)
+            record_response_usage(fields, response, self.input_rate, self.output_rate, self.request_fee)
             return response
 
     async def _atransport_call(self, **kwargs):
-        with model_call(self.model) as fields:
+        with model_call(self.model, self.evalium_catalog_id) as fields:
             response = await super()._atransport_call(**kwargs)
-            record_response_usage(fields, response, self.input_rate, self.output_rate)
+            record_response_usage(fields, response, self.input_rate, self.output_rate, self.request_fee)
             return response
 
     def responses(self, *args, **kwargs):
-        with model_call(self.model) as fields:
+        with model_call(self.model, self.evalium_catalog_id) as fields:
             result = super().responses(*args, **kwargs)
-            record_response_usage(fields, result.raw_response, self.input_rate, self.output_rate)
+            record_response_usage(fields, result.raw_response, self.input_rate, self.output_rate, self.request_fee)
             return result
 
     async def aresponses(self, *args, **kwargs):
-        with model_call(self.model) as fields:
+        with model_call(self.model, self.evalium_catalog_id) as fields:
             result = await super().aresponses(*args, **kwargs)
-            record_response_usage(fields, result.raw_response, self.input_rate, self.output_rate)
+            record_response_usage(fields, result.raw_response, self.input_rate, self.output_rate, self.request_fee)
             return result
 
     _go_session_id: str = PrivateAttr(default_factory=lambda: uuid4().hex)
@@ -132,10 +135,13 @@ class BudgetedLLM(LLM):
             request["tools"] = [t for t in request.get("tools") or [] if t.get("name") == "submit_test"]
             if not request["tools"]:
                 raise DispatchLimitError("submission_tool_missing")
-        if self.evalium_effort:
-            request["reasoning"] = {"effort": self.evalium_effort}
-        # Go's Muse endpoints accept only auto; restrict the advertised tools instead.
-        request["tool_choice"] = "auto"
+        effort = self.evalium_effort or ("none" if self._no_provider_reasoning else None)
+        if effort:
+            request["reasoning"] = {**(request.get("reasoning") or {}), "effort": effort}
+        if self.base_url == f"{GO}/openai/v1":
+            request["tool_choice"] = "auto"
+        elif self._submit_only:
+            request["tool_choice"] = {"type": "function", "name": "submit_test"}
         content = json.dumps({k: request.get(k) for k in ("instructions", "input", "tools", "tool_choice")}, ensure_ascii=False)
         self._reserve([{"role": "user", "content": content}], None, None)
         if self.evalium_output_cap is None:
@@ -157,31 +163,53 @@ class BudgetedLLM(LLM):
         else:
             purpose = "other"
         deepseek_go = self.base_url == f"{GO}/openai/v1" and self.model == "openai/deepseek-v4.1-flash"
-        if deepseek_go and (purpose == "reviewer" or purpose == "writer" and self.evalium_writer_thinking == "disabled"):
+        effort = self.evalium_effort or ("none" if self._no_provider_reasoning else None)
+        request.pop("thinking", None)
+        request.pop("reasoning_effort", None)
+        if self.base_url in {ENDPOINT, ROUTER} and self.model.startswith("openai/openai/"):
+            # Both the SDK and LiteLLM strip a transport prefix; the second one
+            # belongs to the gateway's catalog ID and must be sent on the wire.
+            request["model"] = self.model
+        if self.base_url == ANTHROPIC and effort:
+            request["drop_params"] = False
+        if deepseek_go and (effort == "none" or self.evalium_writer_thinking == "disabled"):
             request.pop("reasoning_effort", None)
             request["extra_body"] = {**(request.get("extra_body") or {}), "thinking": {"type": "disabled"}}
-        elif self.evalium_effort:
-            request["reasoning_effort"] = self.evalium_effort
-        elif self._no_provider_reasoning and self.base_url != f"{GO}/openai/v1":
-            request["extra_body"] = {**(request.get("extra_body") or {}), "reasoning": {"effort": "none"},
-                                     "thinking": {"type": "disabled"}}
+        elif effort and (self.base_url == ROUTER or self.base_url == ENDPOINT and self._no_provider_reasoning):
+            body = {**(request.get("extra_body") or {}), "reasoning": {"effort": effort}}
+            if self.base_url == ROUTER:
+                body["provider"] = {**body.get("provider", {}), "require_parameters": True}
+            request["extra_body"] = body
+        elif effort:
+            # LiteLLM translates this to native Anthropic parameters for the selected model.
+            request["reasoning_effort"] = effort
         if self._submit_only:
             allowed = [tool for tool in request.get("tools") or [] if tool["function"]["name"] == "submit_test"]
             if len(allowed) != 1:
                 raise DispatchLimitError("submission_tool_missing")
             request.update(tools=allowed, tool_choice={"type": "function", "function": {"name": "submit_test"}})
+        claude = self.base_url == ANTHROPIC or self.base_url == ROUTER and self.model.startswith("openai/anthropic/")
+        if claude and isinstance(request.get("tool_choice"), dict):
+            # Thinking Claude models require auto. Expose only the requested tool.
+            target = request["tool_choice"].get("function", {}).get("name")
+            if target:
+                request["tools"] = [t for t in request["tools"] if t["function"]["name"] == target]
+                request["tool_choice"] = "auto"
         thinking = (request.get("extra_body") or {}).get("thinking") or {}
         record = {"purpose": purpose, "thinking": thinking.get("type", "default"),
-                  "reasoning_effort": request.get("reasoning_effort"), "finish_reason": None, "returned_tools": None,
+                  "reasoning_effort": ((request.get("extra_body") or {}).get("reasoning") or {}).get("effort", request.get("reasoning_effort")), "finish_reason": None, "returned_tools": None,
                   "completion_tokens": None, "reasoning_tokens": None}
         self._reserve(request["messages"], request.get("tools"), request.get("tool_choice"), chat=record)
         request["max_retries"] = 0
-        # This adapter always uses the OpenAI-compatible chat endpoint.
+        # LiteLLM translates explicit completion limits for native Messages.
         request.pop("max_tokens", None)
-        if self.evalium_output_cap is None:
+        output_cap = self.evalium_output_cap
+        if output_cap is None and self.base_url == ANTHROPIC:
+            output_cap = self.max_output_tokens  # required by native Messages
+        if output_cap is None:
             request.pop("max_completion_tokens", None)
         else:
-            request["max_completion_tokens"] = self.evalium_output_cap
+            request["max_completion_tokens"] = output_cap
         return request
 
     def _reserve(self, messages, tools, choice, *, chat=None):
@@ -239,7 +267,8 @@ def save_model_usage(llm, provider, output, sdk_turns):
     prompt, completion = provider.token_rate("prompt"), provider.token_rate("completion")
     reported_estimate = adjusted = None
     if prompt is not None and completion is not None:
-        reported_estimate = totals["prompt_tokens"] * prompt + totals["completion_tokens"] * completion
+        request_fees = len(usage) * (provider.token_rate("request") or 0)
+        reported_estimate = totals["prompt_tokens"] * prompt + totals["completion_tokens"] * completion + request_fees
         read, write = provider.token_rate("input_cache_read"), provider.token_rate("input_cache_write")
         # On this chat endpoint cached tokens are buckets within input, and
         # reasoning tokens a subset of completion. Never bill either twice.
@@ -248,7 +277,7 @@ def save_model_usage(llm, provider, output, sdk_turns):
                 and (not totals["cache_write_tokens"] or write is not None)):
             ordinary = totals["prompt_tokens"] - totals["cache_read_tokens"] - totals["cache_write_tokens"]
             adjusted = (ordinary * prompt + totals["completion_tokens"] * completion
-                        + totals["cache_read_tokens"] * (read or 0) + totals["cache_write_tokens"] * (write or 0))
+                        + totals["cache_read_tokens"] * (read or 0) + totals["cache_write_tokens"] * (write or 0) + request_fees)
     write_json(output / "usage.json", {
         "model": provider.model, "catalog_pricing": provider.pricing,
         "sdk_turns": sdk_turns,

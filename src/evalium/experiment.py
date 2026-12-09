@@ -23,7 +23,7 @@ TokenCeiling = Annotated[int, Field(strict=True, gt=0)] | Literal["catalog"]
 # "default" sends no override (the model's own default), "none"/"off" is no
 # thinking. Any other single token is a per-model effort name (minimal, low,
 # ultra, max, ...); Provider.load validates it against that model's catalog.
-Effort = Annotated[str, Field(min_length=1, max_length=32)]
+Effort = Annotated[str, Field(min_length=1)]
 
 
 class WriterSettings(BaseModel):
@@ -70,6 +70,7 @@ class Experiment(BaseModel):
     models: list[ModelRun] = Field(min_length=1)
     judge: bool = False
     refinement_protocol: Literal["legacy", "matched", "probe", "repair_probe", "contract", "historical"] = "legacy"
+    calls_per_stage: Annotated[int, Field(strict=True, ge=2)] | None = None
     contrast: Literal["off", "condition", "disagreement"] = "disagreement"
     image_source: Literal["published", "build"] = "published"
     image_policy: Literal["missing", "cached"] = "missing"
@@ -81,6 +82,8 @@ class Experiment(BaseModel):
 
     @model_validator(mode="after")
     def check_inputs(self):
+        if self.calls_per_stage is not None and self.refinement_protocol == "legacy" and not self.judge:
+            raise ValueError("calls_per_stage applies to matched runs with a reviewer or refinement protocol")
         if self.refinement_protocol in {"probe", "repair_probe", "contract", "historical"} and not self.judge:
             raise ValueError("Reviewer protocols require judge = true")
         if self.evidence_router and not self.base_examples:
@@ -148,7 +151,7 @@ def execute_models(plan, panels, output, cache, secrets_file):
     for model in plan.models:
         destination = output / "models" / model.label
         args = SimpleNamespace(instances=plan.instances, cache=cache, model=model.model, control=None,
-            judge=plan.judge, refinement_protocol=plan.refinement_protocol, contrast=plan.contrast != "off", contrast_mode=plan.contrast, base_examples=plan.base_examples,
+            calls_per_stage=plan.calls_per_stage, judge=plan.judge, refinement_protocol=plan.refinement_protocol, contrast=plan.contrast != "off", contrast_mode=plan.contrast, base_examples=plan.base_examples,
             prompt_profile=plan.prompt_profile, evidence_router=plan.evidence_router, generate=True, pull=False,
             image_source=plan.image_source, image_policy=plan.image_policy, image_pins=output / "images.json",
             writer_settings=model.writer_settings.model_dump(exclude_none=True) if model.writer_settings else None,

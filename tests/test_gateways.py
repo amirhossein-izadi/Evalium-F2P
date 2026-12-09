@@ -55,7 +55,7 @@ class GatewayTests(unittest.TestCase):
             self.assertFalse({"max_tokens", "max_completion_tokens"} & request.keys())
             self.assertEqual(request["reasoning_effort"], "low")
 
-    def test_deepseek_review_uses_structured_tool_budget_without_changing_writer(self):
+    def test_deepseek_review_and_writer_follow_configured_effort(self):
         provider = Provider("opencode-go/deepseek-v4.1-flash", SecretStr("fixture"), {},
                             GO + "/openai/v1", effort="low")
         llm = create_model(provider)
@@ -65,12 +65,8 @@ class GatewayTests(unittest.TestCase):
             with patch.object(LLM, "_prepare_transport_kwargs", return_value=request):
                 actual = llm._prepare_transport_kwargs()
             self.assertTrue(actual["extra_body"]["fixture"])
-            if name != "submit_test":
-                self.assertEqual(actual["extra_body"]["thinking"], {"type": "disabled"})
-                self.assertNotIn("reasoning_effort", actual)
-            else:
-                self.assertEqual(actual["reasoning_effort"], "low")
-                self.assertNotIn("thinking", actual["extra_body"])
+            self.assertEqual(actual["reasoning_effort"], "low")
+            self.assertNotIn("thinking", actual["extra_body"])
 
     def test_free_catalog_rate_and_peak_reservation(self):
         prices = {

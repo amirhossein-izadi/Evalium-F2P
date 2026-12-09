@@ -155,7 +155,7 @@ def prepare_verified(cache, row, pull=False, *, source="published", policy="miss
 
 def evaluate_instance(args, row, case_dir, provider, control):
     from .evaluation import final_score
-    from .benchmark import run_paired
+    from .benchmark import MATCHED_CALLS, run_paired
 
     case_dir.mkdir(exist_ok=True)
     started = time.monotonic()
@@ -204,6 +204,7 @@ def evaluate_instance(args, row, case_dir, provider, control):
                     )
                 }, preflight_head=next(ob for ob in record["preflight"] if ob["revision"] == "head"),
                    contrast=args.contrast, contrast_mode=args.contrast_mode, judge=getattr(args, "judge", False),
+                   calls_per_stage=getattr(args, "calls_per_stage", None) or MATCHED_CALLS,
                    refinement_protocol=getattr(args, "refinement_protocol", "legacy"), base_examples=args.base_examples,
                    prompt_profile=args.prompt_profile, evidence_router=getattr(args, "evidence_router", None))
                 record["solved_by_arm"] = {
@@ -235,7 +236,7 @@ def verified(args, output):
     with span("dataset.public"):
         rows = load_public(args.cache, args.instances)
     control = args.control.read_bytes() if args.control else None
-    from .benchmark import generation_arms
+    from .benchmark import MATCHED_CALLS, generation_arms
     arms = generation_arms(contrast=args.contrast, judge=getattr(args, "judge", False),
                            refinement_protocol=getattr(args, "refinement_protocol", "legacy")) if args.generate else []
     writer_settings = getattr(args, "writer_settings", None)
@@ -253,7 +254,8 @@ def verified(args, output):
     if refinement != "legacy":
         spec["refinement_protocol"] = refinement
     if "judge" in arms or refinement != "legacy":
-        spec["review_protocol"] = {"stage_call_limit": 6, "draft_call_limit": 6, "direct_draft": True,
+        calls = getattr(args, "calls_per_stage", None) or MATCHED_CALLS
+        spec["review_protocol"] = {"stage_call_limit": calls, "draft_call_limit": calls, "direct_draft": True,
                                    "reviewer_shares_writer_budget": "judge" in arms}
     if refinement == "repair_probe":
         spec["review_protocol"]["shared_repair_call_limit"] = 1
@@ -291,7 +293,7 @@ def verified(args, output):
             if args.resume and previous.get("model_settings") != settings:
                 raise ValueError("Resume requires the original recorded token limits and reasoning settings")
             spec["model_settings"] = settings
-            if refinement == "historical" or (revision >= 9 and "review_protocol" in spec):
+            if getattr(args, "calls_per_stage", None) or refinement == "historical" or (revision >= 9 and "review_protocol" in spec):
                 limits = spec["review_protocol"]
                 calls = limits["draft_call_limit"] + len(arms) * limits["stage_call_limit"]
                 rate = provider.reserved_dispatch_cost_usd(calls)

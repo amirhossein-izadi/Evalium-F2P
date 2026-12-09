@@ -10,6 +10,7 @@ from openhands.sdk.event import ActionEvent, AgentErrorEvent
 from openhands.sdk.event.conversation_error import ConversationErrorEvent
 from openhands.sdk.tool import Tool, register_tool
 
+from ..model_routes import ANTHROPIC
 from ..provider import (
     ITERATIONS_PER_TURN,
     Provider,
@@ -52,26 +53,24 @@ def source_context(allowed, profile: PromptProfile = "testing"):
 def create_model(provider: Provider):
     return BudgetedLLM(
         usage_id="evalium",
-        model=f"openai/{provider.wire_model}",
+        model=("anthropic/" if provider.endpoint == ANTHROPIC else "openai/") + provider.wire_model,
+        reasoning_effort=None,
         api_mode=provider.api_mode,
         base_url=provider.endpoint,
         api_key=provider.key,
+        evalium_catalog_id=provider.model,
         evalium_input_cap=provider.input_cap,
         evalium_output_cap=provider.output_cap,
         evalium_effort=provider.effort,
         evalium_writer_thinking=provider.writer_thinking,
         input_rate=provider.token_rate("prompt"),
         output_rate=provider.token_rate("completion"),
+        request_fee=provider.token_rate("request") or 0,
         max_input_tokens=provider.input_cap or provider.catalog_input,
         max_output_tokens=provider.output_cap or provider.catalog_output,
         timeout=75,
         num_retries=1,
         native_tool_calling=True,
-        **(
-            {"litellm_extra_body": {"thinking": {"type": "disabled"}}}
-            if provider.model.startswith("deepseek/") and provider.effort is None and provider.output_cap is not None
-            else {}
-        ),
     )
 
 
@@ -85,6 +84,7 @@ def create_conversation(
     evidence_router=None,
     prompt_profile: PromptProfile = "testing",
     study_manifest=None,
+    iterations_per_turn=ITERATIONS_PER_TURN,
 ):
     llm = create_model(provider)
     reader = Tool(
@@ -116,7 +116,7 @@ def create_conversation(
         agent=agent,
         workspace=workspace,
         persistence_dir=output / "trajectory",
-        max_iteration_per_run=ITERATIONS_PER_TURN,
+        max_iteration_per_run=iterations_per_turn,
     )
     conversation.agent._candidate_reviewer = reviewer
     return conversation

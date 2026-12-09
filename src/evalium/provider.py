@@ -9,8 +9,8 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 from dotenv import dotenv_values
 from pydantic import SecretStr
 
-ENDPOINT = "https://api.hormouz.net/v1"
-GO = "https://opencode.ai/inference/go"
+from .model_routes import ENDPOINT, GO, GO_ROUTE, ROUTER_ROUTE, native_metadata, route_for
+
 LOCAL_KEYS = Path.home() / ".config/evalium/providers.env"
 INPUT_LIMIT = 32768
 OUTPUT_LIMIT = 1800
@@ -82,8 +82,8 @@ class Provider:
 
     endpoint: str = ENDPOINT
     api_mode: str = "chat"
-    input_cap: int | None = INPUT_LIMIT
-    output_cap: int | None = OUTPUT_LIMIT
+    input_cap: int | None = None
+    output_cap: int | None = None
     catalog_input: int | None = None
     catalog_output: int | None = None
     # effort None means "default": no override is sent, the model decides.
@@ -108,12 +108,12 @@ class Provider:
 
     def runtime_settings(self):
         return {"input_cap": self.input_cap, "output_cap": self.output_cap, "reasoning_effort": self.effort,
-                "writer_thinking": self.writer_thinking}
+                "writer_thinking": self.writer_thinking, "transport_policy": 2}
 
 
     @property
     def wire_model(self):
-        return self.model.removeprefix("opencode-go/")
+        return self.model.removeprefix(route_for(self.model).prefix)
 
     def token_rate(self, name: str) -> float | None:
         value = self.pricing.get(name)
@@ -142,23 +142,25 @@ class Provider:
         if (max_input_rate and not max_input) or (completion and not max_output):
             raise ValueError("The catalog has no token ceiling for this budget reservation. Configure an explicit token cap.")
         per_call = (max_input or 0) * max_input_rate + (max_output or 0) * completion
-        return calls * per_call * self.pricing.get("reservation_multiplier", 1)
+        return calls * (per_call * self.pricing.get("reservation_multiplier", 1) + (self.token_rate("request") or 0))
 
     @classmethod
     def load(cls, model: str, secrets: Path | None, *, writer_settings: dict | None = None):
-        go = model.startswith("opencode-go/")
-        key = credential("OPENCODE_API_KEY" if go else "HORMOUS_API_KEY", secrets)
-        catalog = f"{GO}/v1/models" if go else f"{ENDPOINT}/models"
-        headers = {"User-Agent": "evalium-openhands/0.1"}
-        if not go:
-            headers["Authorization"] = f"Bearer {key}"
-        req = Request(catalog, headers=headers)
-        with build_opener(NoRedirect()).open(req, timeout=25) as response:
-            models = json.load(response)["data"]
-        wire_id = model.removeprefix("opencode-go/")
-        item = next((row for row in models if row["id"] == wire_id), None)
-        if not item:
-            raise ValueError(f"Model missing from selected catalog: {model}")
+        route = route_for(model)
+        key = credential(route.key, secrets)
+        wire_id = model.removeprefix(route.prefix)
+        if route.catalog is None:
+            item = native_metadata(wire_id, route)
+        else:
+            headers = {"User-Agent": "evalium-openhands/0.1"}
+            if route != GO_ROUTE:
+                headers["Authorization"] = f"Bearer {key}"
+            req = Request(route.catalog, headers=headers)
+            with build_opener(NoRedirect()).open(req, timeout=25) as response:
+                models = json.load(response)["data"]
+            item = next((row for row in models if row["id"] == wire_id), None)
+            if not item:
+                raise ValueError(f"Model missing from selected catalog: {model}")
         limits = item.get("limit") or {}
         context = limits.get("context") or item.get("context_length")
         catalog_input = limits.get("input") or context
@@ -212,16 +214,21 @@ class Provider:
                                    thinking_off_translation=model == "opencode-go/deepseek-v4.1-flash")
         options = dict(input_cap=input_cap, output_cap=output_cap, catalog_input=catalog_input,
                        catalog_output=catalog_output, effort=effort, writer_thinking=thinking)
-        if go:
+        if route == GO_ROUTE:
             api = item.get("recommended_api")
             if api not in {"chat-completions", "responses"}:
                 raise ValueError(f"Unsupported coding model protocol: {api}")
             provider = cls(model, SecretStr(key), go_rates(item), f"{GO}/openai/v1",
                            "responses" if api == "responses" else "chat", **options)
         else:
-            provider = cls(model, SecretStr(key), item.get("pricing") or {}, **options)
+            pricing = item.get("pricing") or {}
+            if route == ROUTER_ROUTE:
+                pricing = {**pricing, "unit": "token"}
+                if effort and "supported_parameters" in item and "reasoning" not in item["supported_parameters"]:
+                    raise ValueError(f"Router catalog does not advertise reasoning for {model}")
+            provider = cls(model, SecretStr(key), pricing, route.endpoint, route.mode, **options)
         # A pilot can run without published rates, but malformed prices must
         # surface before the first paid request, including in the pilot path.
-        for name in ("prompt", "completion", "input_cache_read", "input_cache_write"):
+        for name in ("prompt", "completion", "input_cache_read", "input_cache_write", "request"):
             provider.token_rate(name)
         return provider

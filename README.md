@@ -35,3 +35,21 @@ uv run evalium experiment experiments/verified.toml
 The [calibrated reviewer study](experiments/reviewer-calibration/README.md) gives the reviewer and coverage-guided writer the same dispatch allowance. Its [scoring definitions](experiments/reviewer-calibration/measurement.md) cover attributable failures, correct controls, missing evidence and paired differences.
 
 The [matched pilot and executable-review protocol](experiments/coverage-pilot/README.md) explain the baseline, run the two-arm development cohort, and exercise the independent reviewer with a measured partial fix.
+
+## Writer routes and budgets
+
+The model ID selects the endpoint and credential. Native and gateway routes can be mixed in one experiment.
+
+| Model ID in the manifest | Route | Key |
+| --- | --- | --- |
+| `opencode-go/<id>` | OpenCode Go, using its catalog's recommended API | `OPENCODE_API_KEY` |
+| `openrouter/<vendor>/<id>` | OpenRouter Chat Completions | `OPENROUTER_API_KEY` |
+| `direct/openai/<id>` | OpenAI Responses | `OPENAI_API_KEY` |
+| `direct/anthropic/<id>` | Anthropic Messages through LiteLLM | `ANTHROPIC_API_KEY` |
+| Existing vendor/model IDs such as `deepseek/<id>` | Hormouz Chat Completions | `HORMOUS_API_KEY` |
+
+A `[models.writer_settings]` table with `effort = "default"` pins provider-default reasoning and overrides ambient settings. Omit both token fields to use the provider's limits. Set an explicit effort only when the selected model supports it. A reviewer using the same model inherits the same setting. Claude Messages requires a maximum output size on the wire. LiteLLM supplies that value for an uncapped request. OpenCode session headers are scoped to Go.
+
+For a matched experiment, the optional top-level integer `calls_per_stage` sets a common allowance for the shared draft and each refinement arm. The historical default is six. A probe or reviewer spends calls from its arm. For example, `calls_per_stage = 12` with three arms reserves 48 calls per PR. Set the field before the first TOML table. Changing this setting defines a new cohort.
+
+`budget_usd` is a pre-run admission check based on a conservative estimated reservation. Leaving token caps unset can increase the reservation because it uses catalog limits. Standard text token rates for native OpenAI and Anthropic come from the pinned LiteLLM pricing snapshot. Gateways use their catalogs. Estimates may differ from the invoice. Start a fresh output directory when changing transport policy or effort.

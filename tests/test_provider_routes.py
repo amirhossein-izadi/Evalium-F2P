@@ -1,0 +1,102 @@
+"""Exercise OpenHands and LiteLLM through HTTP serialization without paid calls."""
+from io import BytesIO
+import json
+from unittest.mock import patch
+
+import httpx
+from openhands.sdk import Message
+import pytest
+
+from evalium.generation.runtime import create_model
+from evalium.generation.tools.submission import SubmitTestTool
+from evalium.provider import Provider
+
+
+@pytest.mark.parametrize(("model", "path", "key", "effort"), [
+    ("direct/openai/gpt-5-mini", "https://api.openai.com/v1/responses", "OPENAI_API_KEY", "low"),
+    ("direct/anthropic/claude-sonnet-4-6", "https://api.anthropic.com/v1/messages", "ANTHROPIC_API_KEY", "high"),
+    ("openrouter/anthropic/claude-sonnet-4.6", "https://openrouter.ai/api/v1/chat/completions", "OPENROUTER_API_KEY", "medium"),
+    ("opencode-go/deepseek-v4.1-flash", "https://opencode.ai/inference/go/openai/v1/chat/completions", "OPENCODE_API_KEY", "off"),
+    ("openai/gpt-4o-mini", "https://api.hormouz.net/v1/chat/completions", "HORMOUS_API_KEY", None),
+])
+@pytest.mark.parametrize("override", [False, True])
+def test_writer_wire(model, path, key, effort, override, monkeypatch):
+    effort = effort if override else None
+    monkeypatch.setenv(key, "test-credential")
+    observed = []
+
+    def send(client, request, **kwargs):
+        assert str(request.url) == path
+        observed.append((request.headers, json.loads(request.content)))
+        if path.endswith("/responses"):
+            reply = {"id": "resp_1", "object": "response", "created_at": 1, "status": "completed",
+                     "model": "gpt-5-mini", "output": [{"id": "msg_1", "type": "message", "status": "completed",
+                     "role": "assistant", "content": [{"type": "output_text", "text": "ok", "annotations": []}]}]}
+        elif path.endswith("/messages"):
+            reply = {"id": "msg_1", "type": "message", "model": "claude-sonnet-4-6", "role": "assistant",
+                     "content": [{"type": "text", "text": "ok"}], "stop_reason": "end_turn",
+                     "usage": {"input_tokens": 8, "output_tokens": 1}}
+        else:
+            reply = {"id": "chatcmpl-test", "model": "test", "object": "chat.completion", "created": 1,
+                     "choices": [{"index": 0, "finish_reason": "stop", "message": {"role": "assistant", "content": "ok"}}]}
+        return httpx.Response(200, json=reply, request=request)
+
+    catalog = {"data": [{"id": model.removeprefix("opencode-go/").removeprefix("openrouter/"),
+                          "recommended_api": "chat-completions", "supported_parameters": ["reasoning"]}]}
+    with patch("evalium.provider.build_opener") as opener:
+        opener.return_value.open.return_value = BytesIO(json.dumps(catalog).encode())
+        provider = Provider.load(model, None, writer_settings={"input_cap": "catalog", "output_cap": "catalog",
+                                                              "effort": effort or "default"})
+    llm = create_model(provider)
+    monkeypatch.setattr(httpx.Client, "send", send)
+    llm._submit_only = True
+    llm.generate(messages=[Message(role="user", content="Hello")], tools=SubmitTestTool.create(None))
+    assert len(observed) == 1
+    headers, body = observed[0]
+    assert body["model"] == provider.wire_model
+    assert len(body["tools"]) == 1
+    tool = body["tools"][0]
+    assert tool.get("function", tool)["name"] == "submit_test"
+    if path.endswith("/messages"):
+        assert headers["x-api-key"] == "test-credential"
+        assert body["max_tokens"] == provider.catalog_output  # required by the native Messages API
+    else:
+        assert headers["authorization"] == "Bearer test-credential"
+        assert not {"max_completion_tokens", "max_tokens", "max_output_tokens"} & body.keys()
+    if model.startswith("opencode-go/"):
+        assert "x-opencode-session" in headers
+    else:
+        assert "x-opencode-session" not in headers
+    if not effort:
+        assert not {"reasoning", "thinking", "reasoning_effort", "output_config"} & body.keys()
+    elif model.startswith("direct/anthropic/"):
+        assert body["thinking"]["type"] == "adaptive"
+        assert body["output_config"]["effort"] == effort
+    elif model.startswith("opencode-go/"):
+        assert body["thinking"] == {"type": "disabled"}
+    else:
+        assert body["reasoning"]["effort"] == effort
+        if model.startswith("openrouter/"):
+            assert body["provider"]["require_parameters"]
+
+
+def test_larger_matched_allowance_reserves_the_same_number_of_calls_as_the_study(tmp_path):
+    from pathlib import Path
+    from unittest.mock import Mock
+
+    from evalium.experiment import run_experiment
+
+    plan = Path(__file__).resolve().parents[1] / "experiments/writer-calibration/sympy.toml"
+    manifest = tmp_path / "experiment.toml"
+    manifest.write_text("calls_per_stage = 32\n" + plan.read_text().replace(
+        "../reviewer-calibration/", str(plan.parent.parent / "reviewer-calibration") + "/"))
+    provider = Mock()
+    provider.runtime_settings.return_value = {}
+    provider.reserved_dispatch_cost_usd.return_value = 1
+    with (patch("evalium.provider.Provider.load", return_value=provider),
+          patch("evalium.verified.load_public", return_value=[{"instance_id": "sympy__sympy-24661"}]),
+          patch("evalium.verified.evaluate_instance") as generate,
+          pytest.raises(ValueError, match="reservation requires")):
+        run_experiment(manifest, tmp_path / "out", tmp_path, None, False)
+    provider.reserved_dispatch_cost_usd.assert_called_once_with(128)
+    generate.assert_not_called()

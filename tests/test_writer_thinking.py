@@ -41,7 +41,7 @@ class WriterThinkingTests(unittest.TestCase):
             writer, reviewer = [c.kwargs for c in send.call_args_list]
             expected = {"type": "disabled"} if policy == "disabled" else None
             self.assertEqual(writer.get("extra_body", {}).get("thinking"), expected)
-            self.assertEqual(reviewer["extra_body"]["thinking"], {"type": "disabled"})
+            self.assertEqual(reviewer.get("extra_body", {}).get("thinking"), expected)
             with TemporaryDirectory() as folder:
                 output = Path(folder)
                 save_model_usage(llm, provider, output, [])
@@ -53,7 +53,7 @@ class WriterThinkingTests(unittest.TestCase):
             self.assertEqual((draft["purpose"], draft["thinking"], draft["finish_reason"]), ("writer", policy, "length"))
             self.assertEqual((draft["returned_tools"], draft["reasoning_tokens"], draft["completion_tokens"]), ([], 30, 30))
             self.assertEqual((judge["purpose"], judge["thinking"], judge["returned_tools"]),
-                             ("reviewer", "disabled", ["record_probe"]))
+                             ("reviewer", policy, ["record_probe"]))
             self.assertIsNone(judge["completion_tokens"])
 
     def test_effort_defaults_conflicts_and_none_mapping(self):
