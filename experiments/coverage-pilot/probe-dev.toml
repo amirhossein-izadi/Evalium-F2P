@@ -1,0 +1,14 @@
+# Known development case for exercising the new reviewer, excluded from held-out results.
+version = 1
+instances = ["sympy__sympy-24661"]
+refinement_protocol = "probe"
+judge = true
+contrast = "off"
+compare_originals = true
+image_source = "published"
+image_policy = "cached"
+
+[[models]]
+label = "deepseek"
+model = "opencode-go/deepseek-v4.1-flash"
+budget_usd = 2.0

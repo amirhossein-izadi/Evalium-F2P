@@ -1,0 +1,47 @@
+{
+  "instance": "sympy__sympy-24661",
+  "base_commit": "a36caf5c74fe654cedc488e8a8a05fad388f8406",
+  "patch_sha256": "0d104c53c17c3654a6f06599c146fb6157f7b916218fe3672d4927083c8fed52",
+  "image_id": "sha256:257534ea0735a56adf579c1857516bf50aebdbfa355e008b418c2969a75fff63",
+  "environment": "local development image",
+  "proposal_source": "handwritten diagnostic; no model call",
+  "offered_edits": 6,
+  "edit": {
+    "id": "294067c0b0695cb260472ea047b51413b2a788e518debe961082484300840ccf",
+    "path": "sympy/parsing/sympy_parser.py",
+    "line": 1128,
+    "change": "omit mapping entry ast.Eq"
+  },
+  "probe_source": "import unittest\nfrom sympy import Eq\nfrom sympy.parsing.sympy_parser import parse_expr\n\nclass TestEquality(unittest.TestCase):\n    def test_keeps_equality_symbolic(self):\n        expression = parse_expr('1 == 2', evaluate=False)\n        self.assertIsInstance(expression, Eq)\n        self.assertEqual(expression.args, (1, 2))\n",
+  "status": "confirmed",
+  "reference": [
+    [
+      "base",
+      "assertion_failure"
+    ],
+    [
+      "head",
+      "passed"
+    ],
+    [
+      "base",
+      "assertion_failure"
+    ],
+    [
+      "head",
+      "passed"
+    ]
+  ],
+  "preexisting": "passed",
+  "draft_sha256": "d06992437754d88a43faa621074ad71fc59346f2c9c10bae45dd85508e29a875",
+  "draft_variant": [
+    "passed",
+    "passed"
+  ],
+  "probe_variant": [
+    "assertion_failure",
+    "assertion_failure"
+  ],
+  "archived_revision_sha256": "afe5ee0766b66c3e958f2b879cc6cfb862e1cb7e49e73c80fa2b9c9f4df6f5b7",
+  "archived_revision_on_variant": "rejected"
+}

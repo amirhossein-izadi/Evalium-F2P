@@ -104,6 +104,7 @@ def generate_pair(
     no_provider_reasoning: bool = False,
     judge_provider: Provider | None = None,
     calibration_draft: SubmitTest | None = None,
+    refinement_protocol: str = "legacy",
 ):
     """Fork a single observed draft into the requested refinement conditions."""
     if not 2 <= dispatch_limit <= ITERATIONS_PER_TURN:
@@ -119,6 +120,7 @@ def generate_pair(
     initial = CandidateReviewer(sandbox, draft_dir, guided=False)
     initial.limit = 1
     histories = {}
+    manifest = prompt_manifest(prompt_profile, refinement_protocol, "judge" in arms)
     with closing(
         create_conversation(
             sandbox,
@@ -128,6 +130,7 @@ def generate_pair(
             base_examples=base_examples,
             evidence_router=evidence_router,
             prompt_profile=prompt_profile,
+            study_manifest=manifest,
         )
     ) as source:
         source.agent.llm._no_provider_reasoning = no_provider_reasoning
@@ -179,8 +182,12 @@ def generate_pair(
                         if judge_provider:
                             judge_llm._call_limit = 1
                         try:
-                            review = review_draft(judge_llm, sandbox.case.instance.issue,
-                                                  sandbox.case.patch, files.decode())
+                            if refinement_protocol == "probe":
+                                from .generation.review_probes import review_with_probe
+                                review = review_with_probe(judge_llm, sandbox, draft, files)
+                            else:
+                                review = review_draft(judge_llm, sandbox.case.instance.issue,
+                                                      sandbox.case.patch, files.decode())
                         finally:
                             if judge_provider:
                                 review_dir = branch_dir / "reviewer"
@@ -190,6 +197,8 @@ def generate_pair(
                         review["model"] = (judge_provider or provider).model
                         (branch_dir / "behavior-review.json").write_text(json.dumps(review, indent=2) + "\n")
                         prompt += judge_feedback(review)
+                        if refinement_protocol == "probe" and review["status"] == "gap":
+                            prompt += "\nThis independent check passed on head and rejected a partial fix the draft accepted:\n" + review["probe"]
                     (branch_dir / "protocol.json").write_text(
                         json.dumps(
                             {
@@ -198,7 +207,7 @@ def generate_pair(
                                 "revision_conversation": branch.id.hex,
                                 "base_examples": base_examples,
                                 "evidence_router": evidence_router,
-                                "prompts": prompt_manifest(prompt_profile),
+                                "prompts": manifest,
                                 "uncovered_changed_lines_shown": holes or [],
                                 "uncovered_changed_branches_shown": missing_arcs,
                                 "arm": arm,

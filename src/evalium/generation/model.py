@@ -136,7 +136,7 @@ class BudgetedLLM(LLM):
         request = super()._prepare_transport_kwargs(**kwargs)
         self._go_headers(request)
         review_tools = [t.get("function", {}).get("name") for t in request.get("tools") or []]
-        if (review_tools == ["record_review"] and self.base_url == f"{GO}/openai/v1"
+        if (review_tools in (["record_review"], ["record_probe"]) and self.base_url == f"{GO}/openai/v1"
                 and self.model == "openai/deepseek-v4.1-flash"):
             request.pop("reasoning_effort", None)
             request["extra_body"] = {**(request.get("extra_body") or {}), "thinking": {"type": "disabled"}}

@@ -107,6 +107,16 @@ def developer_profile(replay, patch, selectors, native, work):
             "image_id": replay.image, "developer_patch_sha256": sha(patch), "observations": observations}
 
 
+def shared_feedback_edit(snapshot, edits):
+    for path, digest in edits:
+        file = (snapshot / path).resolve()
+        if not file.is_relative_to(snapshot.resolve()):
+            raise ValueError("Invalid feedback edit path")
+        if file.is_file() and sha(path.encode() + b"\0" + file.read_bytes()) == digest:
+            return True
+    return False
+
+
 def measure(sandbox, panel_path, frozen, entries, developer=None):
     from .evaluation import final_score
 
@@ -130,6 +140,7 @@ def measure(sandbox, panel_path, frozen, entries, developer=None):
         report["status"] = "reference_control_failed"
         return report
     candidates = []
+    feedback_edits = set()
     for entry in entries:
         stored = json.loads((frozen / entry["report"]).read_bytes())
         if (stored.get("image_id") or stored.get("image")) != sandbox.image:
@@ -137,6 +148,8 @@ def measure(sandbox, panel_path, frozen, entries, developer=None):
         if (stored["base_commit"] != task.base_commit or
                 stored["patch_sha256"] != panel["patch_sha256"]):
             raise ValueError("Frozen report targets a different production revision")
+        for edit in stored.get("review_conversion", {}).get("offered_edits", []):
+            feedback_edits.add((edit["path"], edit["id"]))
         source = (frozen / entry["candidate"]).read_bytes()
         reference = final_score(sandbox, source)
         row = {**entry, "reference": reference, "variants": {}}
@@ -160,6 +173,9 @@ def measure(sandbox, panel_path, frozen, entries, developer=None):
                                      stdout=subprocess.PIPE, stderr=subprocess.PIPE)
             if applied.returncode:
                 result["status"] = "patch_apply_failed"
+                continue
+            if shared_feedback_edit(snapshot, feedback_edits):
+                result["status"] = "overlaps_generation_feedback"
                 continue
             replay = Sandbox(replace(sandbox.case, head=snapshot), sandbox.image,
                              platform=sandbox.platform, python=sandbox.python, native_panel=sandbox.native_panel)

@@ -31,7 +31,11 @@ def build(target):
                 for path in paths:
                     if not path.is_file() or path.is_symlink() or "__pycache__" in path.parts or path.name == ".DS_Store":
                         continue
-                    if path != ROOT / ".env.example" and path.suffix not in {".toml", ".lock", ".md", ".py", ".json", ".patch", ".Dockerfile"}:
+                    compressed_result = path.is_relative_to(ROOT / "results") and path.suffixes[-2:] == [".json", ".gz"]
+                    if compressed_result:
+                        with gzip.open(path, "rt", encoding="utf-8") as result:
+                            json.load(result)
+                    elif path != ROOT / ".env.example" and path.suffix not in {".toml", ".lock", ".md", ".py", ".json", ".patch", ".Dockerfile"}:
                         raise ValueError(f"Unrecognized release file: {path.name}")
                     entry = archive.gettarinfo(str(path), arcname=str(Path("evalium") / path.relative_to(ROOT)))
                     entry.uid = entry.gid = entry.mtime = 0

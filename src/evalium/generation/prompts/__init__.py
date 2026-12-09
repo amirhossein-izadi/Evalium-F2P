@@ -30,10 +30,14 @@ def testing_guidance() -> str:
     return _assets("testing.md").decode().strip()
 
 
-def prompt_manifest(profile: PromptProfile) -> dict:
+def prompt_manifest(profile: PromptProfile, refinement_protocol="legacy", judge=False) -> dict:
     if profile not in {"core", "testing"}:
         raise ValueError(f"Unknown prompt profile: {profile}")
     names = ["messages.toml", "testing.md"] if profile == "testing" else ["messages.toml"]
+    if refinement_protocol != "legacy":
+        names.append("judge_protocol.toml")
+        if judge:
+            names.append("executable_review.md" if refinement_protocol == "probe" else "behavior_judge.md")
     return {
         "profile": profile,
         "asset_sha256": {name: sha256(_assets(name)).hexdigest() for name in names},

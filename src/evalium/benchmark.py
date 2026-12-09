@@ -18,13 +18,16 @@ def generation_arms(*, contrast=False, judge=False):
 
 
 def run_paired(sandbox, provider, output, provenance, *, contrast=False, contrast_mode="condition", judge=False,
-               base_examples=True, prompt_profile="testing", evidence_router=None):
+               base_examples=True, prompt_profile="testing", evidence_router=None, refinement_protocol="legacy"):
     from .agent import generate_pair, select_candidate
     from .evaluation import final_score
     from .generation.selection import target_recovery
 
     arms = generation_arms(contrast=contrast, judge=judge)
-    study = {"dispatch_limit": 6, "draft_dispatch_limit": 6, "direct_draft": True} if judge else {}
+    matched = judge or refinement_protocol != "legacy"
+    study = {"dispatch_limit": 6, "draft_dispatch_limit": 6, "direct_draft": True} if matched else {}
+    if refinement_protocol != "legacy":
+        study["refinement_protocol"] = refinement_protocol
     histories = generate_pair(sandbox, provider, output, arms, contrast_mode,
                               base_examples=base_examples, prompt_profile=prompt_profile, evidence_router=evidence_router, **study)
     rows = []
@@ -33,7 +36,7 @@ def run_paired(sandbox, provider, output, provenance, *, contrast=False, contras
         if arm not in histories:
             rows.append({"arm": arm, "status": "no_shared_draft"})
             continue
-        selected, reason = select_candidate(histories[arm], prefer_revision_on_tie=contrast or judge)
+        selected, reason = select_candidate(histories[arm], prefer_revision_on_tie=contrast or matched)
         candidate = (run / selected["artifact"]).read_bytes()
         if sha(candidate) != selected["sha256"]:
             raise ValueError(f"Screened candidate changed before scoring: {arm}")
@@ -49,11 +52,14 @@ def run_paired(sandbox, provider, output, provenance, *, contrast=False, contras
             "candidate_sha256": selected["sha256"],
             "generation": {"model": provider.model, "guided": arm != "baseline", "arm": arm,
                            "base_examples": base_examples, "evidence_router": evidence_router,
-                           "prefer_revision_on_equal_coverage": contrast or judge,
+                           "prefer_revision_on_equal_coverage": contrast or matched,
                            "selected": selected["artifact"], "selection_reason": reason,
                            "behavior": selected["behavior"], "protocol": protocol},
             "score": score,
         }
+        if arm == "judge" and refinement_protocol == "probe":
+            from .generation.review_probes import conversion
+            report["review_conversion"] = conversion(sandbox, run, histories[arm], selected)
         (run / "report.json").write_text(json.dumps(report, indent=2) + "\n")
         row = report_row(run, provenance["instance"], arm)
         row["coverage_feedback_shown"] = bool(protocol["uncovered_changed_lines_shown"] or protocol.get("uncovered_changed_branches_shown"))

@@ -1,0 +1,15 @@
+# Development pilot on two new repositories. Exclude both instances from the confirmatory cohort.
+# First SHA-256("evalium-wave1-" + instance_id) per repository, sorted ascending.
+version = 1
+instances = ["django__django-11477", "sphinx-doc__sphinx-8721"]
+contrast = "off"
+judge = false
+refinement_protocol = "matched"
+compare_originals = true
+image_source = "published"
+image_policy = "missing"
+
+[[models]]
+label = "deepseek"
+model = "opencode-go/deepseek-v4.1-flash"
+budget_usd = 2.0

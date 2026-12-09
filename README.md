@@ -33,3 +33,5 @@ uv run evalium experiment experiments/verified.toml
 [Reproduce a run](docs/reproduce.md) · [Provider configuration template](.env.example) · [Official multi-model manifest](experiments/opencode-go.toml)
 
 The [calibrated reviewer study](experiments/reviewer-calibration/README.md) gives the reviewer and coverage-guided writer the same dispatch allowance. Its [scoring definitions](experiments/reviewer-calibration/measurement.md) cover attributable failures, correct controls, missing evidence and paired differences.
+
+The [matched pilot and executable-review protocol](experiments/coverage-pilot/README.md) explain the baseline, run the two-arm development cohort, and exercise the independent reviewer with a measured partial fix.

@@ -180,7 +180,7 @@ def evaluate_instance(args, row, case_dir, provider, control):
                         "instance", "dataset_revision", "base_commit", "patch_sha256", "image", "image_id", "image_source"
                     )
                 }, contrast=args.contrast, contrast_mode=args.contrast_mode, judge=getattr(args, "judge", False),
-                   base_examples=args.base_examples,
+                   refinement_protocol=getattr(args, "refinement_protocol", "legacy"), base_examples=args.base_examples,
                    prompt_profile=args.prompt_profile, evidence_router=getattr(args, "evidence_router", None))
                 record["solved_by_arm"] = {
                     arm["arm"]: bool(arm.get("behavioral_candidate") and arm.get("p2p"))
@@ -216,13 +216,16 @@ def verified(args, output):
     spec = {"protocol_revision": PROTOCOL_REVISION, "instances": args.instances, "dataset_revision": DATASET_REVISION, "arms": arms,
             "base_examples": args.base_examples if args.generate else None,
             **({"evidence_router": args.evidence_router} if args.generate and getattr(args, "evidence_router", None) else {}),
-            "prompts": prompt_manifest(args.prompt_profile) if args.generate else None,
+            "prompts": prompt_manifest(args.prompt_profile, getattr(args, "refinement_protocol", "legacy"), "judge" in arms) if args.generate else None,
             "contrast_mode": args.contrast_mode if args.contrast else None,
             "model": args.model if args.generate else None, "budget_usd": args.budget_usd,
             "control_sha256": sha(control) if control is not None else None}
-    if "judge" in arms:
+    refinement = getattr(args, "refinement_protocol", "legacy")
+    if refinement != "legacy":
+        spec["refinement_protocol"] = refinement
+    if "judge" in arms or refinement != "legacy":
         spec["review_protocol"] = {"stage_call_limit": 6, "draft_call_limit": 6, "direct_draft": True,
-                                   "reviewer_shares_writer_budget": True}
+                                   "reviewer_shares_writer_budget": "judge" in arms}
     spec["image_source"] = getattr(args, "image_source", "published")
     spec["sandbox"] = {"network": "none", "read_only": True, "user": "65534:65534",
                        "memory_limit": "256m", "cpus": 1, "pids_limit": 64,

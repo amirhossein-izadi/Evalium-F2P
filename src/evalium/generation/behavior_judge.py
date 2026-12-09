@@ -51,12 +51,12 @@ class RecordReviewTool(ToolDefinition[ReviewAction, Feedback]):
         ]
 
 
-def parse_gap(arguments, issue_lines):
+def parse_gap(arguments, issue_lines, gap_type=Gap):
     try:
         gap = json.loads(arguments)["gap"]
         if gap is None:
             return {"status": "abstain"}
-        gap = Gap.model_validate(gap)
+        gap = gap_type.model_validate(gap)
     except (ValueError, KeyError, TypeError):
         return {"status": "invalid_response"}
     if (
@@ -71,9 +71,11 @@ def parse_gap(arguments, issue_lines):
     }
 
 
-def review_draft(llm, issue, patch, candidate):
+def review_draft(llm, issue, patch, candidate, *, rivals=None):
     instructions = (
-        files("evalium.generation.prompts").joinpath("behavior_judge.md").read_text()
+        files("evalium.generation.prompts").joinpath(
+            "behavior_judge.md" if rivals is None else "executable_review.md"
+        ).read_text()
     )
     issue_lines = issue.splitlines()
     state = json.dumps(
@@ -81,12 +83,13 @@ def review_draft(llm, issue, patch, candidate):
             "issue_lines": dict(enumerate(issue_lines, 1)),
             "production_diff": patch,
             "draft": candidate,
+            **({"possible_edits": rivals} if rivals is not None else {}),
         },
         ensure_ascii=False,
     )
     before = len(llm._dispatches)
     with span("agent.behavior_judge", arm="judge") as fields:
-        (tool,) = RecordReviewTool.create()
+        (tool,) = (RecordReviewTool if rivals is None else RecordProbeTool).create()
         response = llm.generate(
             messages=[
                 Message(role="system", content=instructions),
@@ -98,7 +101,7 @@ def review_draft(llm, issue, patch, candidate):
         calls = response.message.tool_calls or []
         result = {"status": "invalid_response"}
         if len(calls) == 1 and calls[0].name == tool.name:
-            result = parse_gap(calls[0].arguments, issue_lines)
+            result = parse_gap(calls[0].arguments, issue_lines, Gap if rivals is None else ProbeGap)
         fields["outcome"] = result["status"]
     return {
         **result,
@@ -121,3 +124,19 @@ def feedback(review):
         + "\n"
         + json.dumps(evidence, ensure_ascii=False)
     )
+
+
+class ProbeGap(Gap):
+    rival_id: str = Field(pattern=r"^[a-f0-9]{64}$")
+    probe: str = Field(min_length=1, max_length=5000, description="Complete unittest source")
+
+
+class ProbeAction(Action):
+    gap: ProbeGap | None
+
+
+class RecordProbeTool(ToolDefinition[ProbeAction, Feedback]):
+    @classmethod
+    def create(cls, conv_state=None):
+        return [cls(description="Submit one executable behavioral gap or abstain.",
+                    action_type=ProbeAction, observation_type=Feedback)]

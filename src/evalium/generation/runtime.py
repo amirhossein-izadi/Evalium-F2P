@@ -83,6 +83,7 @@ def create_conversation(
     base_examples=True,
     evidence_router=None,
     prompt_profile: PromptProfile = "testing",
+    study_manifest=None,
 ):
     llm = create_model(provider)
     reader = Tool(
@@ -109,7 +110,7 @@ def create_conversation(
     )
     workspace = output / "workspace"
     workspace.mkdir()
-    write_json(output / "prompt-manifest.json", prompt_manifest(prompt_profile))
+    write_json(output / "prompt-manifest.json", study_manifest or prompt_manifest(prompt_profile))
     conversation = Conversation(
         agent=agent,
         workspace=workspace,

@@ -88,6 +88,7 @@ def main():
     official.add_argument("--model", default="deepseek/deepseek-v4.1-flash")
     official.add_argument("--secrets-file", type=Path)
     official.add_argument("--contrast-mode", choices=["condition", "disagreement"], default="condition")
+    official.add_argument("--refinement-protocol", choices=["legacy", "matched", "probe"], default="legacy")
     official.add_argument("--judge", action="store_true", help="Add a same-budget pre-freeze review fork")
     official.add_argument("--contrast", action="store_true", help="Compare three forks including changed-predicate feedback")
     official.add_argument("--budget-usd", type=float)
@@ -202,7 +203,9 @@ def main():
             parser.error("Conflicting image provisioning options")
         if args.control and len(args.instances) != 1:
             parser.error("--control requires one instance")
-        if (args.contrast or args.judge) and not args.generate:
+        if args.refinement_protocol == "probe" and not args.judge:
+            parser.error("probe requires --judge")
+        if (args.contrast or args.judge or args.refinement_protocol != "legacy") and not args.generate:
             parser.error("--contrast and --judge require --generate")
         return verified(args, args.output)
 

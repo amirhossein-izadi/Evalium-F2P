@@ -30,6 +30,7 @@ class Experiment(BaseModel):
     instances: list[str] = Field(min_length=1)
     models: list[ModelRun] = Field(min_length=1)
     judge: bool = False
+    refinement_protocol: Literal["legacy", "matched", "probe"] = "legacy"
     contrast: Literal["off", "condition", "disagreement"] = "disagreement"
     image_source: Literal["published", "build"] = "published"
     image_policy: Literal["missing", "cached"] = "missing"
@@ -41,6 +42,8 @@ class Experiment(BaseModel):
 
     @model_validator(mode="after")
     def check_inputs(self):
+        if self.refinement_protocol == "probe" and not self.judge:
+            raise ValueError("Executable review requires judge = true")
         if self.evidence_router and not self.base_examples:
             raise ValueError("Evidence routing requires base examples")
         for values in (self.instances, self.panels, [m.label for m in self.models], [m.model for m in self.models]):
@@ -55,7 +58,9 @@ def load_experiment(path):
     plan = Experiment.model_validate(tomllib.loads(path.read_text()))
     panels = {}
     manifest = plan.model_dump(exclude_none=True)
-    manifest["prompts"] = prompt_manifest(plan.prompt_profile)
+    if plan.refinement_protocol == "legacy":
+        manifest.pop("refinement_protocol")
+    manifest["prompts"] = prompt_manifest(plan.prompt_profile, plan.refinement_protocol, plan.judge)
     for name in plan.panels:
         panel = (path.parent / name).resolve()
         raw = panel.read_bytes()
@@ -103,7 +108,7 @@ def execute_models(plan, panels, output, cache, secrets_file):
     for model in plan.models:
         destination = output / "models" / model.label
         args = SimpleNamespace(instances=plan.instances, cache=cache, model=model.model, control=None,
-            judge=plan.judge, contrast=plan.contrast != "off", contrast_mode=plan.contrast, base_examples=plan.base_examples,
+            judge=plan.judge, refinement_protocol=plan.refinement_protocol, contrast=plan.contrast != "off", contrast_mode=plan.contrast, base_examples=plan.base_examples,
             prompt_profile=plan.prompt_profile, evidence_router=plan.evidence_router, generate=True, pull=False,
             image_source=plan.image_source, image_policy=plan.image_policy, image_pins=output / "images.json",
             secrets_file=secrets_file, budget_usd=model.budget_usd, resume=(destination / "cohort.json").exists())
