@@ -118,6 +118,7 @@ def generate_pair(
     refinement_protocol: str = "legacy",
     draft_access_context: DraftAccess = False,
     feedback_policy: str | None = None,
+    writer_interventions=(),
 ):
     """Fork a single observed draft into the requested refinement conditions."""
     if dispatch_limit < 2:
@@ -135,12 +136,15 @@ def generate_pair(
     draft_dir.mkdir()
     grounded_tools = draft_access_context in GROUNDED_WRITER_MODES
     adaptive_writer = draft_access_context == "grounded_v3"
+    api_diagnostics = "api_change_diagnostics" in writer_interventions
     initial = CandidateReviewer(sandbox, draft_dir, guided=False, feedback_policy=feedback_policy,
-                                grounded_tools=grounded_tools, adaptive_writer=adaptive_writer)
+                                grounded_tools=grounded_tools, adaptive_writer=adaptive_writer,
+                                api_diagnostics=api_diagnostics)
     initial.limit = 1
+    check_test = "check_test" in writer_interventions
     histories = {}
     manifest = prompt_manifest(prompt_profile, refinement_protocol, "judge" in arms,
-                               draft_access_context=draft_access_context)
+                               draft_access_context=draft_access_context, writer_interventions=writer_interventions)
     with closing(
         create_conversation(
             sandbox,
@@ -153,6 +157,7 @@ def generate_pair(
             study_manifest=manifest,
             grounded_tools=grounded_tools,
             class_summaries=adaptive_writer,
+            check_test=check_test,
             iterations_per_turn=max(ITERATIONS_PER_TURN, dispatch_limit, draft_dispatch_limit if direct_draft else 0),
         )
     ) as source:
@@ -220,6 +225,7 @@ def generate_pair(
                 "evidence_router": evidence_router,
                 **({"feedback_policy": feedback_policy} if feedback_policy else {}),
                 "prompts": manifest,
+                **({"writer_interventions": list(writer_interventions)} if writer_interventions else {}),
             },
             repair=repair,
             challenges=challenges,
@@ -233,6 +239,10 @@ def generate_pair(
             feedback_policy=feedback_policy,
             grounded_tools=grounded_tools,
             adaptive_writer=adaptive_writer,
+            check_test=check_test,
+            api_diagnostics=api_diagnostics,
+            focused_context="focused_refinement" in writer_interventions,
+            prompt_profile=prompt_profile,
         )
         for arm in arms:
             histories[arm] = refine_arm(source, sandbox, provider, output / arm, arm, shared, settings)

@@ -135,6 +135,8 @@ def summarize(root: Path):
                                     "raw_flip", "stable_flip", "behavioral_candidate",
                                 )},
                                 **historical_reproduction(case, arm, result),
+                                **{field: result[field] for field in ("incumbent_restored", "api_failure_evidence")
+                                   if field in result},
                                 "coverage_scopes": result.get("coverage_scopes", {}), "marginal_fraction": marginal,
                                 "draft_target_recovery": result.get("draft_target_recovery"),
                                 "marginal_status": reason, "covered_fraction": coverage, "eligible": result.get("changed_lines")}

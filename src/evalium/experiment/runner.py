@@ -71,6 +71,7 @@ def execute_models(plan, panels, output, cache, secrets_file):
             evidence_router=plan.evidence_router,
             draft_access_context=plan.draft_access_context,
             feedback_policy=plan.feedback_policy,
+            writer_interventions=plan.writer_interventions,
             generate=True,
             pull=False,
             image_source=plan.image_source,

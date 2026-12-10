@@ -1,0 +1,5 @@
+"""Independently selectable writer and evaluation interventions."""
+
+from typing import Literal
+
+WriterIntervention = Literal["check_test", "focused_refinement", "qualified_fallback", "api_change_diagnostics"]

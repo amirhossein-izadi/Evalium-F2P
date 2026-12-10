@@ -1,0 +1,1 @@
+Use check_test when a setup, API, or assertion question needs execution before submission. Its result is a preview from one replay per revision. Submit the finished, self-contained test using submit_test so that it can be qualified with repeated runs.

@@ -4,13 +4,14 @@ import json
 from contextlib import closing
 from dataclasses import dataclass
 
+from ..case import sha
 from ..contrast import changed_predicates, disagreement_examples
 from ..observability import span
 from ..provider import Provider
 from .behavior_judge import feedback, review_draft
 from .prompts import refinement
-from .prompts.rendering import secondary_scenario_guidance
-from .runtime import create_model, run_turn
+from .prompts.rendering import focused_refinement_context, secondary_scenario_guidance
+from .runtime import create_conversation, create_model, run_turn
 from .tools.submission import CandidateReviewer
 from .triage import writer_triage
 from .usage import save_model_usage, save_usage
@@ -26,6 +27,10 @@ class RefinementSettings:
     feedback_policy: str | None
     grounded_tools: bool = False
     adaptive_writer: bool = False
+    check_test: bool = False
+    api_diagnostics: bool = False
+    focused_context: bool = False
+    prompt_profile: str = "testing"
 
 
 @dataclass(frozen=True)
@@ -74,7 +79,8 @@ def _review_feedback(branch, sandbox, provider, draft, arm, output, settings):
 def refine_arm(source, sandbox, provider, output, arm, draft, settings):
     output.mkdir()
     reviewer = CandidateReviewer(sandbox, output, guided=False, feedback_policy=settings.feedback_policy,
-                                 grounded_tools=settings.grounded_tools, adaptive_writer=settings.adaptive_writer)
+                                 grounded_tools=settings.grounded_tools, adaptive_writer=settings.adaptive_writer,
+                                 api_diagnostics=settings.api_diagnostics)
     anchor = draft.candidate
     if draft.anchor_name != anchor["artifact"]:
         anchor = {**anchor, "artifact": draft.anchor_name}
@@ -99,7 +105,36 @@ def refine_arm(source, sandbox, provider, output, arm, draft, settings):
     if draft.repair is not None and arm in {"repair", "review", "judge"}:
         prompt += "\nBase-revision usage and draft diagnosis:\n" + json.dumps(draft.repair, ensure_ascii=False)
 
-    with closing(source.fork()) as branch:
+    if settings.focused_context:
+        usage = "Unavailable."
+        if digest := draft.provenance.get("draft_base_usage_sha256"):
+            base_usage = (output.parent / "draft" / "base-usage.json").read_bytes()
+            if sha(base_usage) != digest:
+                raise ValueError("Base usage evidence changed before refinement")
+            usage = base_usage.decode()
+        prompt = focused_refinement_context(
+            issue=sandbox.case.instance.issue,
+            patch=sandbox.case.patch,
+            behavior=anchor["behavior"],
+            source=draft.source.decode(),
+            screening=json.dumps(reviewer.feedback(anchor), ensure_ascii=False),
+            usage=usage,
+        ) + "\n" + prompt
+        branch = create_conversation(
+            sandbox, provider, output, reviewer,
+            base_examples=draft.provenance["base_examples"],
+            evidence_router=draft.provenance.get("evidence_router"),
+            prompt_profile=settings.prompt_profile,
+            study_manifest=draft.provenance["prompts"],
+            iterations_per_turn=settings.dispatch_limit,
+            grounded_tools=settings.grounded_tools,
+            class_summaries=settings.adaptive_writer,
+            check_test=settings.check_test,
+        )
+    else:
+        branch = source.fork()
+
+    with closing(branch):
         branch.agent.llm._no_provider_reasoning = settings.no_provider_reasoning
         branch.agent.llm._call_limit = settings.dispatch_limit
         branch.agent._candidate_reviewer = reviewer
@@ -110,6 +145,7 @@ def refine_arm(source, sandbox, provider, output, arm, draft, settings):
                 "draft_sha256": draft.candidate["sha256"],
                 **draft.provenance,
                 "revision_conversation": branch.id.hex,
+                **({"revision_context": "focused"} if settings.focused_context else {}),
                 "common_coverage_targets": draft.targets,
                 "uncovered_changed_lines_shown": holes or [],
                 "uncovered_changed_branches_shown": missing_arcs,

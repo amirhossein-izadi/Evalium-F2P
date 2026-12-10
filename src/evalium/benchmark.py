@@ -28,9 +28,10 @@ def generation_arms(*, contrast=False, judge=False, refinement_protocol="legacy"
 
 def run_paired(sandbox, provider, output, provenance, *, contrast=False, contrast_mode="condition", judge=False,
                base_examples=True, prompt_profile="testing", evidence_router=None, refinement_protocol="legacy",
-               preflight_head=None, calls_per_stage=MATCHED_CALLS, draft_access_context=False, feedback_policy=None):
+               preflight_head=None, calls_per_stage=MATCHED_CALLS, draft_access_context=False, feedback_policy=None,
+               writer_interventions=()):
     from .agent import generate_pair, select_candidate
-    from .evaluation import final_score
+    from .generation.final_selection import qualified, relaunch_incumbent, score_screened
     from .generation.selection import target_recovery
 
     arms = generation_arms(contrast=contrast, judge=judge, refinement_protocol=refinement_protocol)
@@ -40,6 +41,8 @@ def run_paired(sandbox, provider, output, provenance, *, contrast=False, contras
         study["refinement_protocol"] = refinement_protocol
     if feedback_policy:
         study["feedback_policy"] = feedback_policy
+    if writer_interventions:
+        study["writer_interventions"] = writer_interventions
     histories = generate_pair(sandbox, provider, output, arms, contrast_mode, preflight_head=preflight_head,
                               base_examples=base_examples, prompt_profile=prompt_profile, evidence_router=evidence_router,
                               draft_access_context=draft_access_context, **study)
@@ -57,15 +60,20 @@ def run_paired(sandbox, provider, output, provenance, *, contrast=False, contras
             reason = "hardening_incumbent"
         else:
             selected, reason = select_candidate(histories[arm], prefer_revision_on_tie=contrast or matched)
-        candidate = (run / selected["artifact"]).read_bytes()
-        if sha(candidate) != selected["sha256"]:
-            raise ValueError(f"Screened candidate changed before scoring: {arm}")
-        (run / "selected.py").write_bytes(candidate)
         protocol = json.loads((run / "protocol.json").read_text())
+        selection_replays = None
         with span("candidate.score", arm=arm) as fields:
-            score = final_score(sandbox, candidate, audit=True)
+            candidate, score = score_screened(sandbox, run, selected)
+            if "qualified_fallback" in writer_interventions and hardening is None and not qualified(score):
+                restored, selection_replays = relaunch_incumbent(
+                    sandbox, run, histories[arm], selected, score, prefer_revision_on_tie=contrast or matched
+                )
+                if restored is not None:
+                    selected, candidate, score = restored
+                    reason = "qualified_incumbent_after_final_replay"
             fields.update(behavioral_candidate=score["behavioral_candidate"], p2p=score["p2p"]["passed"],
                           verdict=score.get("verdict"))
+        (run / "selected.py").write_bytes(candidate)
         recovery = target_recovery(histories["baseline"][0], score, protocol)
         report = {
             **provenance, "draft_target_recovery": recovery,
@@ -80,6 +88,8 @@ def run_paired(sandbox, provider, output, provenance, *, contrast=False, contras
         if arm == "judge" and refinement_protocol in {"probe", "repair_probe"}:
             from .generation.review_probes import conversion
             report["review_conversion"] = conversion(sandbox, run, histories[arm], selected)
+        if selection_replays is not None:
+            report["selection_replays"] = selection_replays
         if hardening is not None:
             report["hardening"] = hardening
         (run / "report.json").write_text(json.dumps(report, indent=2) + "\n")
@@ -120,6 +130,12 @@ def report_row(run: Path, instance: str, arm: str) -> dict:
     denominator = sum(len(lines["eligible"]) for lines in coverage.values())
     numerator = sum(len(lines["hit"]) for lines in coverage.values())
     row["draft_target_recovery"] = report.get("draft_target_recovery")
+    if "selection_replays" in report:
+        row["incumbent_restored"] = len(report["selection_replays"]) > 1 and bool(
+            score["behavioral_candidate"] and score["p2p"]["passed"]
+        )
+    if "api_failure_evidence" in score:
+        row["api_failure_evidence"] = score["api_failure_evidence"]
     if hardening := report.get("hardening"):
         row["hardening"] = {"trials": len(hardening["attempts"]) - 1,
                             "promotions": sum(bool(a.get("promotion", {}).get("promoted")) for a in hardening["attempts"]),

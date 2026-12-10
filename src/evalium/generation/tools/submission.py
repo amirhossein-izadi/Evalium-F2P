@@ -5,6 +5,7 @@ from openhands.sdk import Action, ToolDefinition
 from openhands.sdk.tool import ToolExecutor
 from pydantic import Field
 
+from ...artifacts import write_json
 from ...case import sha
 from ...evaluation import screening_verdict
 from ...observability import span
@@ -24,19 +25,23 @@ REPAIR_HINTS = {
 }
 
 
-class SubmitTest(Action):
-    behavior: str = Field(min_length=10, max_length=1500, description="Setup, expected public behavior, and why the issue requires it")
+class CheckTest(Action):
     source: str = Field(min_length=1, max_length=10000, description="Complete Python file defining one unittest test method")
+
+
+class SubmitTest(CheckTest):
+    behavior: str = Field(min_length=10, max_length=1500, description="Setup, expected public behavior, and why the issue requires it")
 
 
 class CandidateReviewer(ToolExecutor):
     def __init__(self, sandbox: Sandbox, output: Path, guided: bool, *,
-                 feedback_policy=None, grounded_tools=False, adaptive_writer=False):
+                 feedback_policy=None, grounded_tools=False, adaptive_writer=False, api_diagnostics=False):
         self.sandbox = sandbox
         self.output = output
         self.guided = guided
         self.feedback_policy = feedback_policy
         self.adaptive_writer = adaptive_writer
+        self.api_diagnostics = api_diagnostics
         self.symbol_index = None
         if grounded_tools:
             from .symbols import SymbolIndex
@@ -44,6 +49,8 @@ class CandidateReviewer(ToolExecutor):
             self.symbol_index = SymbolIndex(sandbox.case.base, sandbox.case.head,
                                             sandbox.case.instance.context, sandbox.changed)
         self.attempts = []
+        self.previews = []
+        self.preview_cache = {}
         self.limit = 2
 
     @span("tool.submit_test")
@@ -60,6 +67,24 @@ class CandidateReviewer(ToolExecutor):
         }
         self.attempts.append(row)
         self.save_screening()
+        return Feedback(payload=json.dumps(self.feedback(verification)))
+
+    @span("tool.check_test")
+    def preview(self, source):
+        candidate = source.encode()
+        digest = sha(candidate)
+        if digest in self.preview_cache:
+            return Feedback(payload=json.dumps(self.preview_cache[digest]))
+        observed = self.sandbox.verify(candidate, repeats=1)
+        evidence = self.feedback(observed, preview=True)
+        payload = {"preview": True, "sha256": digest, **evidence}
+        self.previews.append({"sha256": digest, "observations": observed["observations"], "feedback": payload})
+        write_json(self.output / "previews.json", self.previews)
+        if evidence["screening_verdict"] != "infrastructure_failure":
+            self.preview_cache[digest] = payload
+        return Feedback(payload=json.dumps(payload))
+
+    def feedback(self, verification, *, preview=False):
         observations = verification["observations"]
         feedback = {
             "behavioral_candidate": verification["behavioral_candidate"],
@@ -74,17 +99,17 @@ class CandidateReviewer(ToolExecutor):
                 from .diagnostics import diagnostic
 
                 feedback[f"first_{side}_failure"] = diagnostic(first, self.symbol_index)
-            elif self.feedback_policy == "structured":
+            elif preview or self.feedback_policy == "structured":
                 feedback[f"first_{side}_failure"] = ({key: first[key] for key in (
                     "status", "test_line", "exception",
                 ) if key in first} if first["status"] != "passed" else None)
             else:
                 feedback[f"first_{side}_detail"] = first.get("detail", "")[-900:]
-        if self.symbol_index is not None or self.feedback_policy == "structured":
+        if preview or self.symbol_index is not None or self.feedback_policy == "structured":
             hint = REPAIR_HINTS.get(feedback["screening_verdict"])
             if hint:
                 feedback["repair_hint"] = hint
-        if self.adaptive_writer:
+        if self.adaptive_writer and not preview:
             repair = writer_triage(verification, coverage_visible=self.guided)
             if repair:
                 feedback["writer_triage"] = repair
@@ -93,7 +118,13 @@ class CandidateReviewer(ToolExecutor):
             holes = coverage_feedback(verification)
             if holes is not None:
                 feedback["uncovered_changed_lines"] = holes
-        return Feedback(payload=json.dumps(feedback))
+        if self.api_diagnostics and (api_evidence := verification.get("api_failure_evidence")):
+            feedback["api_failure_evidence"] = api_evidence
+        if preview:
+            feedback.pop("behavioral_candidate")
+            if feedback["screening_verdict"] == "behavioral_candidate_pending_review":
+                feedback["screening_verdict"] = "observed_flip_requires_replays"
+        return feedback
 
     def save_screening(self):
         self.output.joinpath("screening.json").write_text(json.dumps(self.attempts, indent=2))
@@ -114,3 +145,18 @@ class ConversationReviewer(ToolExecutor):
         if reviewer is None:
             raise RuntimeError("Bind a candidate reviewer before running this OpenHands conversation")
         return reviewer(action, conversation)
+
+
+class CheckTestTool(ToolDefinition[CheckTest, Feedback]):
+    @classmethod
+    def create(cls, conv_state):
+        return [cls(description="Run one provisional base/head check without selecting or submitting the test.",
+                    action_type=CheckTest, observation_type=Feedback, executor=ConversationPreview())]
+
+
+class ConversationPreview(ToolExecutor):
+    def __call__(self, action: CheckTest, conversation) -> Feedback:
+        reviewer = conversation.agent._candidate_reviewer
+        if reviewer is None:
+            raise RuntimeError("Bind a candidate reviewer before running this OpenHands conversation")
+        return reviewer.preview(action.source)

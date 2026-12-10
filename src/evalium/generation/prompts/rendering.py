@@ -67,7 +67,8 @@ def draft_usage_guidance(evidence: dict) -> str:
     return _assets(asset).decode().strip() + "\n" + json.dumps(evidence, ensure_ascii=False)
 
 
-def prompt_manifest(profile: PromptProfile, refinement_protocol="legacy", judge=False, *, draft_access_context=False) -> dict:
+def prompt_manifest(profile: PromptProfile, refinement_protocol="legacy", judge=False, *,
+                    draft_access_context=False, writer_interventions=()) -> dict:
     if profile not in {"core", "testing"}:
         raise ValueError(f"Unknown prompt profile: {profile}")
     names = ["messages.toml", "testing.md"] if profile == "testing" else ["messages.toml"]
@@ -77,6 +78,10 @@ def prompt_manifest(profile: PromptProfile, refinement_protocol="legacy", judge=
         names.append("draft_usage.md")
     if draft_access_context == "grounded_v3":
         names.extend(["writer_secondary_scenario.md", "writer_triage.toml"])
+    if "focused_refinement" in writer_interventions:
+        names.append("focused_refinement.md")
+    if "check_test" in writer_interventions:
+        names.append("check_test.md")
     if refinement_protocol == "repair_probe":
         names.append("shared_repair.md")
     if refinement_protocol != "legacy":
@@ -94,6 +99,14 @@ def prompt_manifest(profile: PromptProfile, refinement_protocol="legacy", judge=
         "profile": profile,
         "asset_sha256": {name: sha256(_assets(name)).hexdigest() for name in names},
     }
+
+
+def focused_refinement_context(**values):
+    return Template(_assets("focused_refinement.md").decode()).substitute(values)
+
+
+def check_test_guidance():
+    return _assets("check_test.md").decode().strip()
 
 
 def refinement(arm: str, lines, arcs, predicates, examples) -> str:

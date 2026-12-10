@@ -23,16 +23,18 @@ from .tools.base_examples import FindBaseExamplesTool
 from .tools.entry_points import FindEntryPointsTool
 from .tools.routed_examples import RouteEvidenceTool
 from .tools.source import ReadSourceTool
-from .tools.submission import SubmitTestTool
+from .prompts.rendering import check_test_guidance
+from .tools.submission import CheckTestTool, SubmitTestTool
 
 register_tool(RouteEvidenceTool.name, RouteEvidenceTool)
 register_tool(ReadSourceTool.name, ReadSourceTool)
 register_tool(FindEntryPointsTool.name, FindEntryPointsTool)
 register_tool(SubmitTestTool.name, SubmitTestTool)
+register_tool(CheckTestTool.name, CheckTestTool)
 register_tool(FindBaseExamplesTool.name, FindBaseExamplesTool)
 
 
-def source_context(allowed, profile: PromptProfile = "testing"):
+def source_context(allowed, profile: PromptProfile = "testing", *, check_test=False):
     """Keep the first context hint bounded even when the production diff is large."""
     paths = sorted(set(allowed))
     listed = []
@@ -49,6 +51,8 @@ def source_context(allowed, profile: PromptProfile = "testing"):
         parts.append(render("more_paths"))
     if profile == "testing":
         parts.append(testing_guidance())
+    if check_test:
+        parts.append(check_test_guidance())
     return AgentContext(system_message_suffix="\n\n".join(parts))
 
 
@@ -89,6 +93,7 @@ def create_conversation(
     iterations_per_turn=ITERATIONS_PER_TURN,
     grounded_tools=False,
     class_summaries=False,
+    check_test=False,
 ):
     llm = create_model(provider)
     base = str(sandbox.case.base.resolve()) if base_examples else None
@@ -103,6 +108,8 @@ def create_conversation(
         },
     )
     tools = [reader, Tool(name=SubmitTestTool.name)]
+    if check_test:
+        tools.append(Tool(name=CheckTestTool.name))
     if base_examples:
         tools.append(Tool(name=FindBaseExamplesTool.name, params={"base": base, **tool_context}))
     if grounded_tools:
@@ -117,7 +124,7 @@ def create_conversation(
         llm=llm,
         tools=tools,
         include_default_tools=["FinishTool"],
-        agent_context=source_context(reader.params["allowed"], prompt_profile),
+        agent_context=source_context(reader.params["allowed"], prompt_profile, check_test=check_test),
     )
     workspace = output / "workspace"
     workspace.mkdir()

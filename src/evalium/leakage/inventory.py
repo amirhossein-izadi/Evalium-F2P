@@ -19,9 +19,13 @@ def _verify_trace(stage, usage):
             raise ValueError("invalid conversation id")
         end = turn["start_event_index"] + turn["event_count"]
         expected[cid] = max(end, expected.get(cid, 0))
+    protocol = _json(stage / "protocol.json") if stage.name != "draft" else {}
+    focused = protocol.get("revision_context") == "focused"
+    if focused and set(expected) != {protocol["revision_conversation"]}:
+        raise ValueError("unexpected focused SDK conversation")
+    trace_root = stage if focused else stage.parent / "draft"
     for cid, end in expected.items():
-        # SDK forks persist next to the shared draft.
-        trace = stage.parent / "draft" / "trajectory" / cid
+        trace = trace_root / "trajectory" / cid
         state = _json(trace / "base_state.json")
         events = sorted((trace / "events").glob("event-*.json"))
         if (not end or len(events) != end or state["id"].replace("-", "") != cid
@@ -30,6 +34,21 @@ def _verify_trace(stage, usage):
         for index, event in enumerate(events):
             if event.name != f"event-{index:05}-{_json(event)['id']}.json":
                 raise ValueError("missing or mismatched SDK event")
+
+
+def _verify_previews(stage, turns):
+    count = sum(turn.get("tool_actions", {}).get("check_test", 0) for turn in turns)
+    path = stage / "previews.json"
+    if not count and not path.exists():
+        return
+    ledger = _json(path)
+    if not isinstance(ledger, list) or not 0 < len(ledger) <= count:
+        raise ValueError("incomplete preview ledger")
+    for row in ledger:
+        if (not re.fullmatch(r"[0-9a-f]{64}", row["sha256"])
+                or row["feedback"]["sha256"] != row["sha256"] or row["feedback"]["preview"] is not True
+                or [ob["revision"] for ob in row["observations"]] != ["base", "head"]):
+            raise ValueError("inconsistent preview entry")
 
 
 def _inventory(root):
@@ -57,7 +76,8 @@ def _inventory(root):
         if (cohort["model"] != model["model"] or cohort["instances"] != instances
                 or set(cohort["arms"]) != set(arms)
                 or cohort.get("draft_access_context") != manifest.get("draft_access_context")
-                or cohort.get("feedback_policy") != manifest.get("feedback_policy")):
+                or cohort.get("feedback_policy") != manifest.get("feedback_policy")
+                or cohort.get("writer_interventions", []) != manifest.get("writer_interventions", [])):
             problems.append(f"{folder.name}: inconsistent cohort")
         for instance in instances:
             case = folder / instance
@@ -71,10 +91,14 @@ def _inventory(root):
                     and manifest.get("refinement_protocol") == "historical" and manifest.get("base_examples", True))):
                 problems.extend(_draft_context_errors(case, stages[1:],
                                                       expect_access=manifest.get("draft_access_context", False)))
-            if manifest.get("feedback_policy"):
-                for arm in stages[1:]:
-                    if _json(case / arm / "protocol.json").get("feedback_policy") != manifest["feedback_policy"]:
-                        problems.append(f"{case.name}/{arm}: inconsistent feedback policy")
+            interventions = manifest.get("writer_interventions", [])
+            for arm in stages[1:]:
+                protocol = _json(case / arm / "protocol.json")
+                if (protocol.get("writer_interventions", []) != interventions
+                        or (protocol.get("revision_context") == "focused") != ("focused_refinement" in interventions)):
+                    problems.append(f"{case.name}/{arm}: inconsistent writer interventions")
+                if manifest.get("feedback_policy") and protocol.get("feedback_policy") != manifest["feedback_policy"]:
+                    problems.append(f"{case.name}/{arm}: inconsistent feedback policy")
             if manifest.get("refinement_protocol") == "repair_probe":
                 problems.extend(_shared_repair_errors(case, stages[1:], cohort["review_protocol"]["draft_call_limit"]))
             if manifest.get("refinement_protocol") == "hardening" and "judge" in stages:
@@ -185,6 +209,7 @@ def _stage_errors(root, case, stages, no_draft):
         try:
             usage = _json(stage / "usage.json")
             _verify_trace(stage, usage)
+            _verify_previews(stage, usage["sdk_turns"])
             if name != "draft":
                 protocol = _json(stage / "protocol.json")
                 if (protocol["arm"] != name or

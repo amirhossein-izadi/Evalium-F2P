@@ -108,7 +108,8 @@ def evaluate_instance(args, row, case_dir, provider, control):
                    refinement_protocol=getattr(args, "refinement_protocol", "legacy"), base_examples=args.base_examples,
                    prompt_profile=args.prompt_profile, evidence_router=getattr(args, "evidence_router", None),
                    draft_access_context=getattr(args, "draft_access_context", False),
-                   feedback_policy=getattr(args, "feedback_policy", None))
+                   feedback_policy=getattr(args, "feedback_policy", None),
+                   writer_interventions=getattr(args, "writer_interventions", ()))
                 record["solved_by_arm"] = {
                     arm["arm"]: bool(arm.get("behavioral_candidate") and arm.get("p2p"))
                     for arm in record["runs"]
@@ -147,13 +148,15 @@ def verified(args, output):
     revision = protocol_revision(refinement, writer_settings is not None)
     draft_access = args.generate and getattr(args, "draft_access_context", False)
     feedback_policy = getattr(args, "feedback_policy", None) if args.generate else None
+    interventions = list(getattr(args, "writer_interventions", ())) if args.generate else []
     spec = {"protocol_revision": revision, "instances": args.instances, "dataset_revision": DATASET_REVISION, "arms": arms,
             "base_examples": args.base_examples if args.generate else None,
             **({"evidence_router": args.evidence_router} if args.generate and getattr(args, "evidence_router", None) else {}),
             **({"draft_access_context": draft_access} if draft_access else {}),
             **({"feedback_policy": feedback_policy} if feedback_policy else {}),
+            **({"writer_interventions": interventions} if interventions else {}),
             "prompts": prompt_manifest(args.prompt_profile, refinement, "judge" in arms,
-                                       draft_access_context=draft_access) if args.generate else None,
+                                       draft_access_context=draft_access, writer_interventions=interventions) if args.generate else None,
             "contrast_mode": args.contrast_mode if args.contrast else None,
             "model": args.model if args.generate else None, "budget_usd": args.budget_usd,
             "control_sha256": sha(control) if control is not None else None}
@@ -184,6 +187,7 @@ def verified(args, output):
         if args.resume and (
             previous.get("feedback_policy") != feedback_policy
             or previous.get("draft_access_context", False) != draft_access
+            or previous.get("writer_interventions", []) != interventions
             or any(previous.get(k, "published" if k == "image_source" else None) != v for k, v in spec.items())
         ):
             raise ValueError("Resume requires the original cohort, model, intervention, budget and control")

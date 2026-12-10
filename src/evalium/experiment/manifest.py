@@ -11,6 +11,7 @@ from ..case import sha
 from ..cohort import protocol_revision
 from ..environments.verified import DATASET_REVISION
 from ..generation.access_context import DraftAccess
+from ..generation.interventions import WriterIntervention
 from ..generation.prompts import PromptProfile, prompt_manifest
 
 TokenCeiling = Annotated[int, Field(strict=True, gt=0)] | Literal["catalog"]
@@ -75,6 +76,7 @@ class Experiment(BaseModel):
     base_examples: bool = True
     draft_access_context: DraftAccess = False
     feedback_policy: Literal["structured"] | None = None
+    writer_interventions: list[WriterIntervention] = Field(default_factory=list)
     prompt_profile: PromptProfile = "testing"
     panels: list[str] = Field(default_factory=list)
 
@@ -88,6 +90,8 @@ class Experiment(BaseModel):
             raise ValueError("Draft access context requires base examples")
         if self.evidence_router and not self.base_examples:
             raise ValueError("Evidence routing requires base examples")
+        if len(set(self.writer_interventions)) != len(self.writer_interventions):
+            raise ValueError("Writer interventions must be unique")
         for values in (self.instances, self.panels, [m.label for m in self.models], [m.model for m in self.models]):
             if len(set(values)) != len(values):
                 raise ValueError("Instances, model IDs, labels and panel paths must be unique")
@@ -104,9 +108,11 @@ def load_experiment(path):
         manifest.pop("refinement_protocol")
     if not plan.draft_access_context:
         manifest.pop("draft_access_context")
+    if not plan.writer_interventions:
+        manifest.pop("writer_interventions")
     manifest["prompts"] = prompt_manifest(
         plan.prompt_profile, plan.refinement_protocol, plan.judge,
-        draft_access_context=plan.draft_access_context,
+        draft_access_context=plan.draft_access_context, writer_interventions=plan.writer_interventions,
     )
     for name in plan.panels:
         panel = (path.parent / name).resolve()

@@ -103,7 +103,14 @@ class Sandbox:
     def verify(self, candidate, repeats):
         observations = [self.observe(side, candidate)
                         for _ in range(repeats) for side in ("base", "head")]
-        return reference_verdict(observations, self.case.instance)
+        result = reference_verdict(observations, self.case.instance)
+        if result["failure_kind"] == "unattributed_exception":
+            from .generation.api_evidence import public_keyword_change
+
+            evidence = public_keyword_change(self.case, self.changed, candidate, result)
+            if evidence:
+                result["api_failure_evidence"] = evidence
+        return result
 
 
 def failure_signature(observation):

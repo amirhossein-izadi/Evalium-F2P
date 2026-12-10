@@ -11,6 +11,7 @@ _MATCHED_SETTINGS = (
     ("base_examples", "Model comparison requires the same base-example tool setting"),
     ("evidence_router", "Model comparison requires matching auxiliary decision models"),
     ("draft_access_context", "Model comparison requires the same draft access treatment"),
+    ("writer_interventions", "Model comparison requires the same writer interventions"),
     ("feedback_policy", "Model comparison requires the same screening feedback policy"),
     ("prompts", "Model comparison requires matching prompt profiles and asset digests"),
     ("contrast_mode", "Model comparison requires matching contrast modes"),

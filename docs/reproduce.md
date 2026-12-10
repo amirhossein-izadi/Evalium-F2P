@@ -155,3 +155,39 @@ This design uses [CoverUp's scoped symbol lookup](https://github.com/plasma-umas
 and [ChatUniTest's generation, validation and repair loop](https://arxiv.org/abs/2305.04764)
 as starting points. The Evalium adaptation attaches revision-specific
 execution evidence and keeps developer PR tests in the post-freeze pipeline.
+
+
+### Writer interventions after the ten-PR replay
+
+The experiment manifest accepts an optional top-level list. Enable one setting
+per comparison to isolate its effect. Historical manifests keep their existing
+writer behavior and protocol.
+
+| Setting | What changes | Primary check |
+| --- | --- | --- |
+| `check_test` | The writer can request one provisional execution on each revision before submitting. The preview returns structured status and avoids raw exception values. Runs use the same sandbox and tool-call accounting. A repeated identical preview reuses the stage-local result. Infrastructure failures can be retried. Preview attempts are recorded in `previews.json`. | Compare first submitted draft qualification and final behavioral F2P with P2P. Include dispatches, sandbox work, and wall time that previews add. |
+| `focused_refinement` | Each refinement arm starts an independent conversation with the issue, patch, shared draft, structured screening and digest-checked base usage when available. The arm still receives its assigned feedback. | Compare first refinement prompt size, billed and cached tokens, and final F2P with P2P. Report paired gains and losses and the number of sandbox executions. |
+| `qualified_fallback` | If a preferred revision fails final F2P attribution or P2P, an earlier screened behavioral candidate can be restored only after fresh final qualification. The hardening arm retains its own promotion ledger. | Replay final failures using the same screened bytes. Count restored F2P+P2P tests and the extra independent executions. See `selection_replays` in `report.json`. |
+| `api_change_diagnostics` | The writer sees corroborating evidence when a base failure calls an issue-named public keyword added by the patch. The evaluator can record this evidence even with the writer option omitted. | Manually check issue relevance, bindings and assertion strength on a frozen sample. Score the cohort under the same F2P rule. The evidence alone gives zero F2P credit. |
+
+Run a paired comparison with the same frozen PR selection, model settings,
+images, stage budgets, and base-context mode. To test the v3 writer directly,
+use `draft_access_context = "grounded_v3"` with `refinement_protocol = "legacy"`
+on both sides. Direct-draft protocols restrict initial submission, so compare
+preview availability during refinement separately when using those protocols.
+
+For example, add the following to one copy of a verified experiment manifest.
+
+```toml
+writer_interventions = ["focused_refinement"]
+```
+
+Use separate output directories for the two manifests and keep the cohorts
+immutable. Report results by arm, plus the per-PR union as a secondary number.
+Incomplete runs and missing measurements should stay visible in the denominator.
+
+The preview adapts the execution-and-repair loop from
+[CoverUp](https://alphaxiv.org/abs/2403.16218).
+The incumbent fallback adapts the promotion gate from
+[KITE](https://alphaxiv.org/abs/2607.11573) to independent qualification of the
+prior test artifact. Fault detection for the hardening arm remains separately measured.
