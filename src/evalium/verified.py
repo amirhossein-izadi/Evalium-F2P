@@ -11,6 +11,7 @@ from copy import copy
 
 from .artifacts import write_json
 from .case import sha
+from .cohort import protocol_revision
 from .environments.swebench import require_swebench
 from .environments.verified import (
     DATASET_REVISION,
@@ -44,13 +45,6 @@ __all__ = [
     "protocol_revision",
     "verified",
 ]
-
-
-def protocol_revision(refinement, has_writer_settings):
-    # Older plans retain their recorded revision and remain resumable.
-    if refinement == "hardening":
-        return 10
-    return 9 if has_writer_settings or refinement == "repair_probe" else 8
 
 
 def evaluate_instance(args, row, case_dir, provider, control):

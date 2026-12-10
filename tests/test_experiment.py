@@ -102,7 +102,7 @@ class ExperimentTests(unittest.TestCase):
                 model=model, runtime_settings=lambda: {"input_cap": None, "output_cap": None, "reasoning_effort": None},
                 reserved_cost_usd=lambda arms: arms * 0.1)))
             stack.enter_context(patch("evalium.agent.generate_pair", agent))
-            stack.enter_context(patch("evalium.experiment.compare_developer", original_tests))
+            stack.enter_context(patch("evalium.experiment.runner.compare_developer", original_tests))
             self.assertEqual(run_experiment(config, out, root / "cache", None, False), 1)
             pin = ImagePin(Adapter.image, Adapter.digest)
             self.assertEqual(events, [("environment", None), ("generation", "fake-one"),

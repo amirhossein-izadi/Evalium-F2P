@@ -1,0 +1,125 @@
+"""Validate the experiment plan and fingerprint its reproducibility inputs."""
+
+import json
+import tomllib
+from pathlib import Path
+from typing import Annotated, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+from ..case import sha
+from ..cohort import protocol_revision
+from ..environments.verified import DATASET_REVISION
+from ..generation.access_context import DraftAccess
+from ..generation.prompts import PromptProfile, prompt_manifest
+
+TokenCeiling = Annotated[int, Field(strict=True, gt=0)] | Literal["catalog"]
+# Reasoning effort, named as in the provider catalogs and OpenHands:
+# "default" sends no override (the model's own default), "none"/"off" is no
+# thinking. Any other single token is a per-model effort name (minimal, low,
+# ultra, max, ...); Provider.load validates it against that model's catalog.
+Effort = Annotated[str, Field(min_length=1)]
+
+
+class WriterSettings(BaseModel):
+    """Pinned transport settings take precedence over the worker environment.
+
+    Defaults are deliberately uncapped and provider-default: token ceilings
+    are "catalog" and effort is "default" (no override sent) unless a
+    manifest explicitly pins an effort level. The legacy writer_thinking
+    field ("default"/"disabled") is still accepted for older manifests.
+    """
+    model_config = ConfigDict(extra="forbid")
+    writer_thinking: Literal["default", "disabled"] | None = None
+    effort: Effort = "default"
+    input_cap: TokenCeiling = "catalog"
+    output_cap: TokenCeiling = "catalog"
+    request_timeout_seconds: Annotated[int, Field(strict=True, gt=0)] | None = None
+
+    @field_validator("effort")
+    @classmethod
+    def _effort_token(cls, value):
+        token = value.strip()
+        if not token or any(ch.isspace() for ch in token):
+            raise ValueError("effort must be a single token")
+        return token
+
+    @model_validator(mode="after")
+    def check_effort(self):
+        if self.writer_thinking == "disabled" and self.effort.strip().lower() not in {"default", "none", "off"}:
+            raise ValueError("effort conflicts with disabled writer thinking")
+        return self
+
+
+class ModelRun(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+    label: str = Field(pattern=r"^[a-z0-9][a-z0-9_-]*$")
+    model: str = Field(min_length=1)
+    budget_usd: float = Field(gt=0)
+    writer_settings: WriterSettings | None = None
+
+
+class Experiment(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+    version: Literal[1]
+    instances: list[str] = Field(min_length=1)
+    models: list[ModelRun] = Field(min_length=1)
+    judge: bool = False
+    refinement_protocol: Literal["legacy", "matched", "probe", "repair_probe", "contract", "historical", "hardening"] = "legacy"
+    calls_per_stage: Annotated[int, Field(strict=True, ge=2)] | None = None
+    contrast: Literal["off", "condition", "disagreement"] = "disagreement"
+    image_source: Literal["published", "build"] = "published"
+    image_policy: Literal["missing", "cached"] = "missing"
+    compare_originals: bool = True
+    evidence_router: str | None = Field(default=None, min_length=1, max_length=160)
+    base_examples: bool = True
+    draft_access_context: DraftAccess = False
+    feedback_policy: Literal["structured"] | None = None
+    prompt_profile: PromptProfile = "testing"
+    panels: list[str] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def check_inputs(self):
+        if self.calls_per_stage is not None and self.refinement_protocol == "legacy" and not self.judge:
+            raise ValueError("calls_per_stage applies to matched runs with a reviewer or refinement protocol")
+        if self.refinement_protocol in {"probe", "repair_probe", "contract", "historical", "hardening"} and not self.judge:
+            raise ValueError("Reviewer protocols require judge = true")
+        if self.draft_access_context and not self.base_examples:
+            raise ValueError("Draft access context requires base examples")
+        if self.evidence_router and not self.base_examples:
+            raise ValueError("Evidence routing requires base examples")
+        for values in (self.instances, self.panels, [m.label for m in self.models], [m.model for m in self.models]):
+            if len(set(values)) != len(values):
+                raise ValueError("Instances, model IDs, labels and panel paths must be unique")
+        if any(not v or v in {".", ".."} or Path(v).name != v for v in self.instances):
+            raise ValueError("Invalid instance ID")
+        return self
+
+
+def load_experiment(path):
+    plan = Experiment.model_validate(tomllib.loads(path.read_text()))
+    panels = {}
+    manifest = plan.model_dump(exclude_none=True)
+    if plan.refinement_protocol == "legacy":
+        manifest.pop("refinement_protocol")
+    if not plan.draft_access_context:
+        manifest.pop("draft_access_context")
+    manifest["prompts"] = prompt_manifest(
+        plan.prompt_profile, plan.refinement_protocol, plan.judge,
+        draft_access_context=plan.draft_access_context,
+    )
+    for name in plan.panels:
+        panel = (path.parent / name).resolve()
+        raw = panel.read_bytes()
+        instance = json.loads(raw)["instance"]
+        if instance not in plan.instances or instance in panels:
+            raise ValueError("Each panel must target a distinct instance in the experiment")
+        panels[instance] = (panel, sha(raw))
+    revision = protocol_revision(plan.refinement_protocol, any(m.writer_settings for m in plan.models))
+    manifest.update(
+        protocol_revision=revision,
+        dataset_revision=DATASET_REVISION,
+        panel_hashes={instance: value[1] for instance, value in panels.items()},
+        maximum_estimated_budget_usd=sum(model.budget_usd for model in plan.models),
+    )
+    return plan, panels, manifest

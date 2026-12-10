@@ -9,6 +9,13 @@ _UNPAID_PHASES = {"prepare_environment", "preflight", "control"}
 _RUNNER_FAILURES = {"timeout", "runner_error"}
 
 
+def protocol_revision(refinement, has_writer_settings):
+    # Older plans retain their recorded revision and remain resumable.
+    if refinement == "hardening":
+        return 10
+    return 9 if has_writer_settings or refinement == "repair_probe" else 8
+
+
 def retryable_before_generation(record):
     """Retry only failures recorded before the durable model-call boundary."""
     if record.get("phase") not in _UNPAID_PHASES or record.get("runs"):
