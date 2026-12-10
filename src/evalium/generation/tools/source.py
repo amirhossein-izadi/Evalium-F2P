@@ -52,11 +52,11 @@ class SourceReader(ToolExecutor):
 
 
 class InspectSourceReader(SourceReader):
-    def __init__(self, base, head, allowed, preferred):
+    def __init__(self, base, head, allowed, preferred, *, class_summaries=False):
         from .symbols import SymbolIndex
 
         super().__init__(Path(head), allowed)
-        self.index = SymbolIndex(base, head, allowed, preferred)
+        self.index = SymbolIndex(base, head, allowed, preferred, class_summaries=class_summaries)
 
     @span("tool.inspect_source")
     def __call__(self, action: InspectSource, conversation=None):
@@ -92,12 +92,15 @@ class InspectSourceReader(SourceReader):
 
 class ReadSourceTool(ToolDefinition[ReadSource, Feedback]):
     @classmethod
-    def create(cls, conv_state, root, allowed, base=None, preferred=()):
+    def create(cls, conv_state, root, allowed, base=None, preferred=(), class_summaries=False):
         if base is not None:
-            return [cls(description="Inspect a production symbol or numbered lines. Read cited old tests and "
-                                    "docs by path on base. Head reads are limited to allowlisted production. A symbol "
-                                    "lookup yields signatures, source locations and bounded excerpts.",
+            description = ("Inspect a production symbol or numbered lines. Read cited old tests and "
+                           "docs by path on base. Head reads are limited to allowlisted production. A symbol "
+                           "lookup yields signatures, source locations and bounded excerpts.")
+            if class_summaries:
+                description += " Class lookup summarizes members and includes constructor source where it fits."
+            return [cls(description=description,
                         action_type=InspectSource, observation_type=Feedback,
-                        executor=InspectSourceReader(base, root, allowed, preferred))]
+                        executor=InspectSourceReader(base, root, allowed, preferred, class_summaries=class_summaries))]
         return [cls(description="Read a slice of a permitted source or pre-PR test file.",
                     action_type=ReadSource, observation_type=Feedback, executor=SourceReader(Path(root), allowed))]

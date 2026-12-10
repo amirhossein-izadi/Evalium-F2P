@@ -88,6 +88,7 @@ def create_conversation(
     study_manifest=None,
     iterations_per_turn=ITERATIONS_PER_TURN,
     grounded_tools=False,
+    class_summaries=False,
 ):
     llm = create_model(provider)
     base = str(sandbox.case.base.resolve()) if base_examples else None
@@ -98,6 +99,7 @@ def create_conversation(
             "root": str(sandbox.case.head.resolve()),
             "allowed": list(sandbox.case.instance.context),
             **tool_context,
+            **({"class_summaries": True} if class_summaries else {}),
         },
     )
     tools = [reader, Tool(name=SubmitTestTool.name)]

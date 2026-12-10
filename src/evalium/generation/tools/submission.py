@@ -10,6 +10,7 @@ from ...evaluation import screening_verdict
 from ...observability import span
 from ...sandbox import Sandbox
 from ..selection import coverage_feedback
+from ..triage import writer_triage
 from .feedback import Feedback
 
 
@@ -29,11 +30,13 @@ class SubmitTest(Action):
 
 
 class CandidateReviewer(ToolExecutor):
-    def __init__(self, sandbox: Sandbox, output: Path, guided: bool, *, feedback_policy=None, grounded_tools=False):
+    def __init__(self, sandbox: Sandbox, output: Path, guided: bool, *,
+                 feedback_policy=None, grounded_tools=False, adaptive_writer=False):
         self.sandbox = sandbox
         self.output = output
         self.guided = guided
         self.feedback_policy = feedback_policy
+        self.adaptive_writer = adaptive_writer
         self.symbol_index = None
         if grounded_tools:
             from .symbols import SymbolIndex
@@ -81,6 +84,11 @@ class CandidateReviewer(ToolExecutor):
             hint = REPAIR_HINTS.get(feedback["screening_verdict"])
             if hint:
                 feedback["repair_hint"] = hint
+        if self.adaptive_writer:
+            repair = writer_triage(verification, coverage_visible=self.guided)
+            if repair:
+                feedback["writer_triage"] = repair
+                feedback.pop("repair_hint", None)
         if self.guided:
             holes = coverage_feedback(verification)
             if holes is not None:

@@ -61,6 +61,34 @@ class GroundedWriterTests(unittest.TestCase):
         self.assertNotIn("HIDDEN", reader(InspectSource(path="pkg/leak.py")).payload)
         self.assertEqual(json.loads(reader(InspectSource(symbol="pkg.leak.unrelated")).payload)["matches"], [])
 
+    def test_class_lookup_returns_constructor_and_decorated_member_signatures(self):
+        self.write(self.base, "pkg/api.py",
+                   "class Client(Parent):\n    category = 'base'\n"
+                   "    def __init__(self, config):\n"
+                   + "".join(f"        self.field_{i} = config\n" for i in range(15))
+                   + "    @property\n    def key(self) -> str:\n        return unrelated_work()\n")
+        reader = InspectSourceReader(self.base, self.head, self.allowed, self.changed, class_summaries=True)
+        result = json.loads(reader(InspectSource(symbol="pkg.api.Client")).payload)["matches"][0]
+        self.assertIn("class Client(Parent):", result["source"])
+        self.assertIn("self.field_14 = config", result["source"])
+        self.assertIn("@property\n    def key(self) -> str:", result["source"])
+        self.assertNotIn("unrelated_work", result["source"])
+        self.assertNotIn("NEW_VALUE", result["source"])
+        self.assertFalse(result["source_truncated"])
+        legacy = InspectSourceReader(self.base, self.head, self.allowed, self.changed)
+        self.assertNotIn("field_14", legacy(InspectSource(symbol="pkg.api.Client")).payload)
+
+    def test_class_lookup_reports_omitted_members_under_utf8_byte_budget(self):
+        self.write(self.base, "pkg/api.py", "class Client:\n    def __init__(self):\n"
+                   "        self.large = '" + "λ" * 4000 + "'\n"
+                   "    def send(self, item):\n        return item\n")
+        index = SymbolIndex(self.base, self.head, self.allowed, class_summaries=True)
+        result = index.lookup("pkg.api.Client")["matches"][0]
+        self.assertLessEqual(len(result["source"].encode()), 6000)
+        self.assertTrue(result["source_truncated"])
+        self.assertEqual(result["next_start"], 2)
+        self.assertIn("def send(self, item):", result["source"])
+
     def test_call_examples_cite_import_invocation_and_local_input(self):
         search = GroundedExamples(self.base, self.changed)
         result = json.loads(search(FindGroundedExamples(query="pkg.api.Client.send", corpus="tests")).payload)

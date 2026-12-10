@@ -124,6 +124,23 @@ coverage, and dispatches and tokens. Review actual tool actions in the
 trajectories. Compare each refinement arm with its counterpart. The treatment
 changes multiple tools together, so a difference estimates the package effect.
 
+The `grounded_v3` setting tests three writer changes against `grounded`.
+Class lookup includes constructor source and a summary of other methods.
+If a member exceeds the byte budget, the response gives a numbered line to
+continue reading. Repair feedback can cite the types in a repeatable
+`unittest.assertEqual` failure on head. In guided refinement, it also
+distinguishes a passing test that misses the change from one that reaches it.
+Unavailable coverage stays unknown. Failed-test coverage is diagnostic only and
+the baseline receives no coverage counts. Once the shared draft has a behavioral
+flip, refinement can ask for another issue-supported case that preserves the
+original check. The existing verifier and selection rules apply.
+
+Compare these modes with identical manifests except for `draft_access_context`.
+Inspect `writer_triage_shown` in each refinement protocol and distinguish draft
+delivery, rescue of a failed draft, and a stronger revision of a working draft.
+Use the same frozen draft in a diagnostic replay to isolate repair feedback
+from differences in what the first writer submitted.
+
 This design uses [CoverUp's scoped symbol lookup](https://github.com/plasma-umass/coverup),
 [DiffTestGen's caller analysis](https://github.com/sola-st/DiffTestGen),
 [ChaCo's recovery of caller tests](https://github.com/UCLA-SEAL/Change-Cover),

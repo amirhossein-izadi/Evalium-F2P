@@ -1,0 +1,6 @@
+different_operand_types = "Both revisions were screened. The fixed revision failed this assertion with different operand types. Check whether the issue requires type identity or semantic equality. If type is incidental, compare the public behavior in a common representation. Keep the expected value grounded in the issue."
+assertion_on_head = "The fixed revision reached an assertion that failed. Inspect the assertion and the public API. Preserve the issue's expected behavior and avoid substituting the observed fixed-revision value."
+head_runtime_failure = "The fixed revision failed before the test completed. Diagnose the exception, call or setup first. Keep the issue's expected behavior while you repair it."
+pass_on_both_reaches_change = "The test passed on both revisions and reached changed code. Preserve the working entry point and setup. Choose an issue-supported case or assertion that distinguishes the buggy behavior."
+pass_on_both_misses_change = "The test passed on both revisions and no changed line was reached consistently in its body. Preserve the working setup and find an issue-supported input or public entry point that exercises the relevant path."
+pass_on_both = "The test passed on both revisions. Keep the working setup and identify an issue-supported input and assertion that distinguish them."

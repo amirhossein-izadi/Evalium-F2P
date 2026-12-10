@@ -36,7 +36,8 @@ def _module_paths(symbol):
 class SymbolIndex:
     """Use qualified modules directly and bound the fallback to nearby modules."""
 
-    def __init__(self, base, head, allowed, preferred=()):
+    def __init__(self, base, head, allowed, preferred=(), *, class_summaries=False):
+        self.class_summaries = class_summaries
         self.roots = {"base": Path(base).resolve(), "head": Path(head).resolve()}
         self.allowed = {Path(path) for path in allowed if production_path(Path(path))}
         self.preferred = {Path(path) for path in preferred if production_path(Path(path))}
@@ -88,7 +89,11 @@ class SymbolIndex:
                 break
         if include_body:
             for match in matches:
-                match["source"] = self._excerpt(revision, match)
+                summary = self._class_summary(revision, match) if self.class_summaries else None
+                if summary is None:
+                    match["source"] = self._excerpt(revision, match)
+                else:
+                    match.update(summary)
         status = ("ambiguous" if len(matches) > 1 else "found") if matches else (
             "lookup_limit" if remaining == 0 else "not_found"
         )
@@ -109,6 +114,17 @@ class SymbolIndex:
             return sorted(self.allowed, key=lambda path: (path not in self.preferred, path))
         anchors = self.preferred or self.allowed
         return base_paths(self.roots["base"], anchors) if anchors else ()
+
+    def _class_summary(self, revision, match):
+        from .class_view import class_view
+
+        relative = Path(match["path"])
+        tree = self._module(revision, relative)
+        if tree is not None:
+            node = next((n for n in tree.body if isinstance(n, ast.ClassDef) and n.lineno == match["line"]), None)
+            if node is not None:
+                return class_view(self.roots[revision] / relative, node)
+        return None
 
     def _excerpt(self, revision, match):
         path = self.roots[revision] / match["path"]

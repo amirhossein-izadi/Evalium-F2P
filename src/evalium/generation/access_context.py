@@ -13,7 +13,9 @@ FUNCTION = (ast.FunctionDef, ast.AsyncFunctionDef)
 MAX_FILES = 16
 MAX_FILE_BYTES = 192 * 1024
 MAX_ENTRIES = 6
-DraftAccess = Annotated[bool, Strict()] | Literal["routes", "observables", "dynamic", "grounded"]
+GROUNDED_WRITER_MODES = {"grounded", "grounded_v3"}
+ROUTE_MODES = {"routes", "dynamic"} | GROUNDED_WRITER_MODES
+DraftAccess = Annotated[bool, Strict()] | Literal["routes", "observables", "dynamic", "grounded", "grounded_v3"]
 
 
 def definitions(body, owner=None):
@@ -129,7 +131,7 @@ def access_hints(base, head, changed_paths, *, mode=True):
     entries = entries[:MAX_ENTRIES]
     evidence = {"kind": "static_base_access", "status": "found" if entries else "no_base_definition",
                 "entries": entries}
-    if mode in {"routes", "dynamic", "grounded"}:
+    if mode in ROUTE_MODES:
         from .access_routes import add_routes
 
         evidence["route_search"] = add_routes(base, entries)

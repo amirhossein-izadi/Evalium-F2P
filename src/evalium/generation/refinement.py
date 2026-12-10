@@ -9,8 +9,10 @@ from ..observability import span
 from ..provider import Provider
 from .behavior_judge import feedback, review_draft
 from .prompts import refinement
+from .prompts.rendering import secondary_scenario_guidance
 from .runtime import create_model, run_turn
 from .tools.submission import CandidateReviewer
+from .triage import writer_triage
 from .usage import save_model_usage, save_usage
 
 
@@ -23,6 +25,7 @@ class RefinementSettings:
     judge_provider: Provider | None
     feedback_policy: str | None
     grounded_tools: bool = False
+    adaptive_writer: bool = False
 
 
 @dataclass(frozen=True)
@@ -71,7 +74,7 @@ def _review_feedback(branch, sandbox, provider, draft, arm, output, settings):
 def refine_arm(source, sandbox, provider, output, arm, draft, settings):
     output.mkdir()
     reviewer = CandidateReviewer(sandbox, output, guided=False, feedback_policy=settings.feedback_policy,
-                                 grounded_tools=settings.grounded_tools)
+                                 grounded_tools=settings.grounded_tools, adaptive_writer=settings.adaptive_writer)
     anchor = draft.candidate
     if draft.anchor_name != anchor["artifact"]:
         anchor = {**anchor, "artifact": draft.anchor_name}
@@ -85,6 +88,14 @@ def refine_arm(source, sandbox, provider, output, arm, draft, settings):
     predicates = changed_predicates(sandbox.case.head, sandbox.changed) if arm == "contrast" else []
     examples = disagreement_examples(predicates) if arm == "contrast" and settings.contrast_mode == "disagreement" else []
     prompt = refinement(arm, holes, missing_arcs, predicates, examples)
+    triage = None
+    if settings.adaptive_writer:
+        if anchor["behavioral_candidate"]:
+            prompt += "\n" + secondary_scenario_guidance()
+        else:
+            triage = writer_triage(anchor, coverage_visible=guided)
+            if triage:
+                prompt += "\nDraft repair evidence:\n" + json.dumps(triage)
     if draft.repair is not None and arm in {"repair", "review", "judge"}:
         prompt += "\nBase-revision usage and draft diagnosis:\n" + json.dumps(draft.repair, ensure_ascii=False)
 
@@ -103,6 +114,7 @@ def refine_arm(source, sandbox, provider, output, arm, draft, settings):
                 "uncovered_changed_lines_shown": holes or [],
                 "uncovered_changed_branches_shown": missing_arcs,
                 "arm": arm,
+                **({"writer_triage_shown": triage} if triage else {}),
                 "changed_predicates_shown": predicates,
                 "revision_prompt": prompt,
                 "contrast_mode": settings.contrast_mode if arm == "contrast" else None,

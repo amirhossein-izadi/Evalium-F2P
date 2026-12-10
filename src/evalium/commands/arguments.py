@@ -95,7 +95,7 @@ def build_parser():
     official.add_argument("--secrets-file", type=Path)
     official.add_argument("--contrast-mode", choices=["condition", "disagreement"], default="condition")
     official.add_argument("--refinement-protocol", choices=["legacy", "matched", "probe", "repair_probe", "contract", "historical", "hardening"], default="legacy")
-    official.add_argument("--draft-access-context", choices=["routes", "observables", "dynamic", "grounded"], default=False)
+    official.add_argument("--draft-access-context", choices=["routes", "observables", "dynamic", "grounded", "grounded_v3"], default=False)
     official.add_argument("--judge", action="store_true", help="Add a same-budget pre-freeze review fork")
     official.add_argument("--contrast", action="store_true", help="Compare three forks including changed-predicate feedback")
     official.add_argument("--budget-usd", type=float)

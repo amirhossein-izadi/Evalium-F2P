@@ -15,6 +15,7 @@ DRAFT_ACCESS_ASSETS = {
     "observables": "draft_access_experimental.md",
     "dynamic": "draft_access_dynamic.md",
     "grounded": "draft_access_grounded.md",
+    "grounded_v3": "draft_access_grounded.md",
 }
 
 
@@ -45,6 +46,19 @@ def hardening_guidance() -> str:
     return _assets("hardening.md").decode().strip()
 
 
+def writer_triage_guidance(kind: str) -> str:
+    return _writer_triage()[kind]
+
+
+@cache
+def _writer_triage() -> dict[str, str]:
+    return tomllib.loads(_assets("writer_triage.toml").decode())
+
+
+def secondary_scenario_guidance() -> str:
+    return _assets("writer_secondary_scenario.md").decode().strip()
+
+
 def draft_usage_guidance(evidence: dict) -> str:
     access = evidence.get("access")
     asset = "draft_usage.md"
@@ -61,6 +75,8 @@ def prompt_manifest(profile: PromptProfile, refinement_protocol="legacy", judge=
         names.append(DRAFT_ACCESS_ASSETS[draft_access_context])
     elif refinement_protocol == "historical":
         names.append("draft_usage.md")
+    if draft_access_context == "grounded_v3":
+        names.extend(["writer_secondary_scenario.md", "writer_triage.toml"])
     if refinement_protocol == "repair_probe":
         names.append("shared_repair.md")
     if refinement_protocol != "legacy":

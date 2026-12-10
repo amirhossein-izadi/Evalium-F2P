@@ -1,12 +1,12 @@
-"""Comparable coverage across independent passing replays."""
+"""Comparable coverage across independent replays."""
 
 
-def stable_coverage(observations, metric="changed_lines"):
+def stable_coverage(observations, metric="changed_lines", *, status="passed"):
     """Intersect observed hits on a fixed denominator for the requested scope."""
     if metric not in {"changed_lines", "changed_branches", "test_body_changed_lines", "test_body_changed_branches"}:
         raise ValueError(f"Unknown patch coverage metric {metric!r}")
     if not observations or any(
-        ob["status"] != "passed" or not ob.get("coverage_measured", True) or metric not in ob
+        ob["status"] != status or not ob.get("coverage_measured", True) or metric not in ob
         or (metric.startswith("test_body_") and not ob.get("test_body_coverage_measured", True))
         for ob in observations
     ):

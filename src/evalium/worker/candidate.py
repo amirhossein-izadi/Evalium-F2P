@@ -11,6 +11,31 @@ import unittest
 
 from ..developer_selectors import production_frames
 
+_ASSERT_EQUAL = unittest.TestCase.assertEqual.__code__
+
+
+def _type_name(value):
+    value_type = type(value)
+    module = type.__getattribute__(value_type, "__module__")
+    name = type.__getattribute__(value_type, "__qualname__")
+    if type(module) is not str or type(name) is not str or len(module) + len(name) >= 160:
+        return None
+    qualified = module + "." + name
+    return qualified if all(part.isidentifier() for part in qualified.split(".")) else None
+
+
+def _assertion_operands(tb):
+    # Read only trusted unittest frames. Never call user code or serialize values.
+    while tb is not None:
+        frame = tb.tb_frame
+        if frame.f_code is _ASSERT_EQUAL:
+            names = {side + "_type": _type_name(frame.f_locals[operand])
+                     for side, operand in (("left", "first"), ("right", "second"))
+                     if operand in frame.f_locals}
+            return names if len(names) == 2 and all(names.values()) else None
+        tb = tb.tb_next
+    return None
+
 
 def load_candidate(path="/candidate.py"):
     spec = importlib.util.spec_from_file_location("test_candidate", path)
@@ -56,33 +81,39 @@ class Result(unittest.TestResult):
         super().stopTest(test)
 
     def addFailure(self, test, err):
+        # unittest trims internal frames while recording the failure.
+        operands = _assertion_operands(err[2])
         super().addFailure(test, err)
-        self.failure = self.failure_record(test, err, "assertion_failure")
+        self.failure = self.failure_record(test, err, "assertion_failure", operands)
 
     def addError(self, test, err):
         super().addError(test, err)
         self.failure = self.failure_record(test, err, "error")
 
     def addSubTest(self, test, subtest, err):
+        operands = _assertion_operands(err[2]) if err is not None and err[0] is AssertionError else None
         super().addSubTest(test, subtest, err)
         identity = subtest.id()
         self.subtest_counts[identity] += 1
         if err is not None:
             status = "assertion_failure" if err[0] is AssertionError else "error"
-            record = self.failure_record(test, err, status)
+            record = self.failure_record(test, err, status, operands)
             record.update(subtest=identity, occurrence=self.subtest_counts[identity], message=str(err[1]))
             self.subtest_failures.append(record)
 
-    def failure_record(self, test, err, status):
+    def failure_record(self, test, err, status, operands=None):
         frames = traceback.extract_tb(err[2])
         method = getattr(test, "_testMethodName", None)
         test_lines = [f.lineno for f in frames if f.filename == self.candidate and f.name == method]
         in_body = bool(test_lines)
         production = production_frames((frame.filename, frame.lineno, frame.name) for frame in frames)
-        return dict(status=status, test=test.id(), in_test_body=in_body, production_frames=production[-4:],
-                            test_line=test_lines[-1] if test_lines else None,
-                            exception_bases=[cls.__name__ for cls in err[0].__mro__],
-                            exception=err[0].__name__, detail=self._exc_info_to_string(err, test)[-3500:])
+        record = dict(status=status, test=test.id(), in_test_body=in_body, production_frames=production[-4:],
+                      test_line=test_lines[-1] if test_lines else None,
+                      exception_bases=[cls.__name__ for cls in err[0].__mro__],
+                      exception=err[0].__name__, detail=self._exc_info_to_string(err, test)[-3500:])
+        if in_body and operands:
+            record["assertion_operands"] = operands
+        return record
 
 
 def run_suite(suite, candidate, body_context):

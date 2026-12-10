@@ -5,7 +5,7 @@ from contextlib import closing
 from pathlib import Path
 
 from .case import sha
-from .generation.access_context import DraftAccess
+from .generation.access_context import GROUNDED_WRITER_MODES, DraftAccess
 from .generation.behavior_judge import judge_guidance
 from .generation.model import BudgetedLLM
 from .generation.prompts import (
@@ -133,9 +133,10 @@ def generate_pair(
         raise ValueError("Draft dispatch limit must be positive")
     draft_dir = output / "draft"
     draft_dir.mkdir()
-    grounded_tools = draft_access_context == "grounded"
+    grounded_tools = draft_access_context in GROUNDED_WRITER_MODES
+    adaptive_writer = draft_access_context == "grounded_v3"
     initial = CandidateReviewer(sandbox, draft_dir, guided=False, feedback_policy=feedback_policy,
-                                grounded_tools=grounded_tools)
+                                grounded_tools=grounded_tools, adaptive_writer=adaptive_writer)
     initial.limit = 1
     histories = {}
     manifest = prompt_manifest(prompt_profile, refinement_protocol, "judge" in arms,
@@ -151,6 +152,7 @@ def generate_pair(
             prompt_profile=prompt_profile,
             study_manifest=manifest,
             grounded_tools=grounded_tools,
+            class_summaries=adaptive_writer,
             iterations_per_turn=max(ITERATIONS_PER_TURN, dispatch_limit, draft_dispatch_limit if direct_draft else 0),
         )
     ) as source:
@@ -230,6 +232,7 @@ def generate_pair(
             judge_provider=judge_provider,
             feedback_policy=feedback_policy,
             grounded_tools=grounded_tools,
+            adaptive_writer=adaptive_writer,
         )
         for arm in arms:
             histories[arm] = refine_arm(source, sandbox, provider, output / arm, arm, shared, settings)
