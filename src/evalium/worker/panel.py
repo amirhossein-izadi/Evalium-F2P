@@ -1,0 +1,99 @@
+"""Run native pre-existing test panels and report exact selector outcomes."""
+
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import traceback
+
+from ..developer_selectors import django_result, production_frames
+from .trace_access import run_native
+
+
+def run_panel(selectors, body_context, *, inline=False):
+    if isinstance(selectors, dict) and "sympy_selectors" in selectors:
+        from ..sympy_selectors import run_sympy_panel
+        return run_sympy_panel(selectors, body_context, production_frames)
+    if isinstance(selectors, dict) and "command" in selectors:
+        return run_native_panel(selectors, inline=inline)
+    if isinstance(selectors, dict):
+        return run_pytest_panel(selectors["pytest"], selectors["options"], body_context)
+    return run_pytest_panel(selectors, [], body_context)
+
+
+def run_native_panel(selectors, *, inline):
+    env = dict(os.environ, **selectors.get("env", {}))
+    env["PATH"] = str(Path(sys.executable).parent) + os.pathsep + env.get("PATH", "")
+    if selectors.get("family") == "tox":
+        # The sandbox mounts the repository read-only; tox must keep its
+        # work directory on the writable tmpfs instead of /repo/.tox.
+        env.setdefault("TOX_WORK_DIR", "/tmp/toxwork")
+    if inline:
+        command = selectors["command"]
+        if selectors["family"] == "sympy" and "--no-subprocess" not in command:
+            command = [*command[:2], "--no-subprocess", *command[2:]]
+        proc = run_native(command, env)
+    else:
+        proc = subprocess.run(selectors["command"], stdout=subprocess.PIPE, env=env,
+                              stderr=subprocess.STDOUT, universal_newlines=True)
+    if "django_selectors" in selectors:
+        return django_result(proc.stdout, proc.returncode, selectors["django_selectors"])
+    patterns = {"django": r"Ran [1-9]\d* tests?", "sympy": r"(?:tests finished:\s*[1-9]\d* passed\b|\b[1-9]\d* tests? passed\b)",
+                "tox": r"[1-9]\d* passed"}
+    passed = proc.returncode == 0 and re.search(patterns[selectors["family"]], proc.stdout)
+    return {"status": "passed" if passed else "panel_failure", "detail": proc.stdout[-4000:],
+            "exit_code": proc.returncode, "coverage_measured": False}
+
+
+def run_pytest_panel(selectors, options, body_context):
+    import pytest
+
+    class PanelResults:
+        def __init__(self):
+            self.calls = {}
+            self.errors = []
+            self.failure_details = {}
+            self.failures = {}
+
+        @pytest.hookimpl(hookwrapper=True)
+        def pytest_runtest_call(self, item):
+            body_context.expect(getattr(item, "obj", None))
+            try:
+                yield
+            finally:
+                body_context.finish()
+
+        def pytest_runtest_makereport(self, item, call):
+            if call.when == "call" and call.excinfo is not None:
+                info = call.excinfo
+                name = getattr(item, "originalname", None) or item.name.split("[")[0]
+                body = any(str(frame.path) == str(item.fspath) and frame.name == name for frame in info.traceback)
+                tb = info.value.__traceback__
+                frames = traceback.extract_tb(tb)
+                detail = "".join(traceback.format_exception(info.type, info.value, tb))[-3500:]
+                self.failures[item.nodeid] = {
+                    "production_frames": production_frames((f.filename, f.lineno, f.name) for f in frames),
+                    "exception": info.type.__name__, "exception_bases": [cls.__name__ for cls in info.type.__mro__],
+                    "in_test_body": body, "detail": detail, "message": str(info.value)[-1200:],
+                }
+
+        def pytest_runtest_logreport(self, report):
+            if report.when == "call":
+                self.calls[report.nodeid] = report.outcome
+                if report.failed:
+                    self.failure_details[report.nodeid] = report.longreprtext[-2200:]
+            elif report.outcome != "passed":
+                self.errors.append(report.nodeid)
+
+    os.environ["PYTEST_DISABLE_PLUGIN_AUTOLOAD"] = "1"
+    outcomes = PanelResults()
+    code = pytest.main(["-p", "no:cacheprovider", *options, *selectors], plugins=[outcomes])
+    passed = code == 0 and all(
+        any(node == target or node.startswith(target + "[") for node in outcomes.calls) for target in selectors
+    ) and not outcomes.errors
+    passed = passed and all(status == "passed" for status in outcomes.calls.values())
+    return {"status": "passed" if passed else "panel_failure", "calls": outcomes.calls,
+            "setup_or_teardown_errors": outcomes.errors, "failure_details": outcomes.failure_details,
+            "call_failures": outcomes.failures,
+            "exit_code": int(code)}

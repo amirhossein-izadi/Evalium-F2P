@@ -62,7 +62,7 @@ class Sandbox:
     def _observe(self, revision, candidate, mode, focus=None):
         snapshot = {"base": self.case.base, "head": self.case.head}[revision]
         name = "evalium-" + uuid.uuid4().hex
-        worker = Path(__file__).with_name("worker") / "observe.py"
+        worker = Path(__file__).with_name("worker")
         args = ["docker", "run", "--rm", "--name", name, "--network", "none", "--read-only",
                 "--user", "65534:65534", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
                 "--memory", "256m", "--pids-limit", "64", "--cpus", "1",
@@ -74,12 +74,11 @@ class Sandbox:
         with tempfile.TemporaryDirectory() as tmp:
             test = Path(tmp) / "candidate.py"
             test.write_bytes(candidate)
-            mounts = [(snapshot, "/repo"), (worker, "/observe.py"),
+            mounts = [(snapshot, "/repo"), (worker / "observe.py", "/observe.py"),
+                      (worker, "/worker-lib/evalium_runtime/worker"),
                       (test, "/candidate.py"), (self.case.coverage_lib, "/coverage-lib")]
             for module in ("developer_selectors.py", "sympy_selectors.py"):
-                mounts.append((Path(__file__).with_name(module), "/worker-lib/" + module))
-            if focus is not None:
-                mounts.append((worker.with_name("trace_access.py"), "/worker-lib/trace_access.py"))
+                mounts.append((Path(__file__).with_name(module), "/worker-lib/evalium_runtime/" + module))
             if self.platform:
                 mounts.append((snapshot, "/testbed"))
             for source, dest in mounts:

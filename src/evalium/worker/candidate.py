@@ -1,0 +1,116 @@
+"""Load a submitted unittest and attribute its failures to the test body."""
+
+from collections import Counter
+from hashlib import sha256
+import importlib.util
+import json
+from pathlib import Path
+import sys
+import traceback
+import unittest
+
+from ..developer_selectors import production_frames
+
+
+def load_candidate(path="/candidate.py"):
+    spec = importlib.util.spec_from_file_location("test_candidate", path)
+    module = importlib.util.module_from_spec(spec)
+    # Candidates that set ROOT_URLCONF=__name__ resolve it through sys.modules.
+    sys.modules.setdefault("test_candidate", module)
+    source = Path(path).read_text(errors="ignore")
+    if "django" in source:
+        # Django TestCase subclasses cannot run under a bare unittest loader:
+        # settings must exist before override_settings/decorators apply. Use a
+        # throwaway in-memory configuration; candidates needing the project's
+        # own test settings still fail as errors, as they would without it.
+        try:
+            from django.conf import settings as django_settings
+            if not django_settings.configured:
+                django_settings.configure(
+                    DATABASES={"default": {"ENGINE": "django.db.backends.sqlite3", "NAME": ":memory:"}},
+                    INSTALLED_APPS=["django.contrib.contenttypes"],
+                    LANGUAGE_CODE="en-us", USE_I18N=True, SECRET_KEY="evalium-screening")
+                import django
+                django.setup()
+        except Exception:
+            pass
+    spec.loader.exec_module(module)
+    return unittest.defaultTestLoader.loadTestsFromModule(module)
+
+
+class Result(unittest.TestResult):
+    def __init__(self, candidate, body_context):
+        super().__init__()
+        self.body_context = body_context
+        self.candidate = str(Path(candidate).resolve())
+        self.subtest_counts = Counter()
+        self.subtest_failures = []
+
+    def startTest(self, test):
+        super().startTest(test)
+        self.test_id = test.id()
+        self.body_context.expect(getattr(test, getattr(test, "_testMethodName", ""), None))
+
+    def stopTest(self, test):
+        self.body_context.finish()
+        super().stopTest(test)
+
+    def addFailure(self, test, err):
+        super().addFailure(test, err)
+        self.failure = self.failure_record(test, err, "assertion_failure")
+
+    def addError(self, test, err):
+        super().addError(test, err)
+        self.failure = self.failure_record(test, err, "error")
+
+    def addSubTest(self, test, subtest, err):
+        super().addSubTest(test, subtest, err)
+        identity = subtest.id()
+        self.subtest_counts[identity] += 1
+        if err is not None:
+            status = "assertion_failure" if err[0] is AssertionError else "error"
+            record = self.failure_record(test, err, status)
+            record.update(subtest=identity, occurrence=self.subtest_counts[identity], message=str(err[1]))
+            self.subtest_failures.append(record)
+
+    def failure_record(self, test, err, status):
+        frames = traceback.extract_tb(err[2])
+        method = getattr(test, "_testMethodName", None)
+        test_lines = [f.lineno for f in frames if f.filename == self.candidate and f.name == method]
+        in_body = bool(test_lines)
+        production = production_frames((frame.filename, frame.lineno, frame.name) for frame in frames)
+        return dict(status=status, test=test.id(), in_test_body=in_body, production_frames=production[-4:],
+                            test_line=test_lines[-1] if test_lines else None,
+                            exception_bases=[cls.__name__ for cls in err[0].__mro__],
+                            exception=err[0].__name__, detail=self._exc_info_to_string(err, test)[-3500:])
+
+
+def run_suite(suite, candidate, body_context):
+    if suite.countTestCases() != 1:
+        return {"status": "invalid_test_count"}
+    result = Result(candidate, body_context)
+    suite.run(result)
+    unknown = {"status": "nonstandard_outcome"}
+    if result.skipped or result.expectedFailures or result.unexpectedSuccesses or result.testsRun != 1:
+        return unknown
+    if result.subtest_failures:
+        cases = result.subtest_failures
+        if (result.errors or len(result.failures) != len(cases) or hasattr(result, "failure")
+                or any(c["status"] != "assertion_failure" or not c["in_test_body"] for c in cases)):
+            return unknown
+        keys = sorted((c["subtest"], c["occurrence"], c["test_line"], c["message"]) for c in cases)
+        digest = sha256(json.dumps(keys, separators=(",", ":")).encode()).hexdigest()
+        # Store one readable representative trace and the exact identity of all
+        # failures. Replay matching compares the digest across base/variant runs.
+        failure = cases[0].copy()
+        lines = {case["test_line"] for case in cases}
+        failure.update(test_line=next(iter(lines)) if len(lines) == 1 else None,
+                       subtest_failure_digest=digest, subtest_failure_count=len(keys),
+                       subtest_failures=[{"id": key[0], "occurrence": key[1], "line": key[2],
+                                          "message": key[3][-500:]} for key in keys[:8]])
+        return failure
+    if result.errors or result.failures:
+        if hasattr(result, "failure") and len(result.errors) + len(result.failures) == 1:
+            return result.failure
+        return unknown
+    return {"status": "passed", "test": result.test_id}
