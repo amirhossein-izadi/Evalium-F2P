@@ -109,7 +109,8 @@ class DraftContextAudit(unittest.TestCase):
     def test_every_fork_is_bound_to_the_scanned_draft_context(self):
         import json
         from hashlib import sha256
-        from evalium.leakage import _draft_context_errors, _scan_files
+        from evalium.leakage.inventory import _draft_context_errors
+        from evalium.leakage.markers import _scan_files
 
         with tempfile.TemporaryDirectory() as tmp:
             case = Path(tmp) / "pr"

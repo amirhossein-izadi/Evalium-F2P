@@ -6,7 +6,7 @@ from unittest.mock import Mock, patch
 
 from evalium.case import sha
 from evalium.experiment import WriterSettings, load_experiment, run_experiment
-from evalium.leakage import _shared_repair_errors
+from evalium.leakage.inventory import _shared_repair_errors
 
 
 PLANS = Path(__file__).resolve().parents[1] / "experiments/writer-calibration"
