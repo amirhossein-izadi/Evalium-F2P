@@ -1,0 +1,137 @@
+"""Focused checks for source scope, execution evidence and OpenHands schemas."""
+
+import json
+import tempfile
+import unittest
+from contextlib import closing
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from litellm import ModelResponse
+from pydantic import SecretStr
+
+from evalium.generation.runtime import create_conversation, run_turn
+from evalium.generation.tools.base_examples import FindGroundedExamples, GroundedExamples
+from evalium.generation.tools.diagnostics import diagnostic
+from evalium.generation.tools.entry_points import EntryPoints, FindEntryPoints
+from evalium.generation.tools.source import InspectSource, InspectSourceReader
+from evalium.generation.tools.symbols import SymbolIndex
+from evalium.generation.writer_context import draft_context
+from evalium.provider import Provider
+
+
+class GroundedWriterTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.base, self.head = self.root / "base", self.root / "head"
+        self.write(self.base, "pkg/__init__.py", "from .api import Client as PublicClient\n")
+        self.write(self.base, "pkg/api.py", "class Client:\n    def send(self, item):\n        return item\n")
+        self.write(self.base, "pkg/entry.py",
+                   "from .api import Client\n\ndef relay(client, item):\n    return drive(client, item)\n"
+                   "\ndef drive(client, item):\n    return Client.send(client, item)\n")
+        self.write(self.head, "pkg/api.py", "class Client:\n    def send(self, item):\n        return NEW_VALUE\n")
+        self.write(self.head, "pkg/private.py", "def unrelated():\n    return HIDDEN\n")
+        self.write(self.head, "tests/test_added.py", "def test_hidden():\n    return HIDDEN_TEST\n")
+        self.write(self.base, "tests/test_api.py",
+                   "from pkg.api import Client as C\n\ndef test_send(fixture):\n"
+                   "    item = fixture\n    assert C().send(item)\n")
+        self.write(self.base, "tests/conftest.py", "import pytest\n\n@pytest.fixture\ndef fixture():\n    return 1\n")
+        self.changed = {"pkg/api.py": {3}}
+        self.allowed = ["pkg/api.py", "tests/test_added.py"]
+
+    @staticmethod
+    def write(root, relative, source):
+        path = root / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(source)
+
+    def test_qualified_and_reexported_symbols_obey_snapshot_scope(self):
+        reader = InspectSourceReader(self.base, self.head, self.allowed, self.changed)
+        result = json.loads(reader(InspectSource(symbol="pkg.PublicClient.send")).payload)
+        self.assertEqual(result["matches"][0]["signature"], "Client.send(self, item)")
+        self.assertNotIn("NEW_VALUE", str(result))
+        after = reader(InspectSource(symbol="pkg.api.Client.send", revision="head")).payload
+        self.assertIn("NEW_VALUE", after)
+        for name in ("pkg/private.py", "tests/test_added.py", "../head/pkg/api.py"):
+            self.assertIn("outside", reader(InspectSource(path=name, revision="head")).payload)
+        (self.base / "pkg" / "leak.py").symlink_to(self.head / "pkg" / "private.py")
+        self.assertNotIn("HIDDEN", reader(InspectSource(path="pkg/leak.py")).payload)
+        self.assertEqual(json.loads(reader(InspectSource(symbol="pkg.leak.unrelated")).payload)["matches"], [])
+
+    def test_call_examples_cite_import_invocation_and_local_input(self):
+        search = GroundedExamples(self.base, self.changed)
+        result = json.loads(search(FindGroundedExamples(query="pkg.api.Client.send", corpus="tests")).payload)
+        self.assertEqual(result["matches"][0]["match"], "import_binding")
+        self.assertEqual(result["matches"][0]["invocation"], "C().send(item)")
+        self.assertEqual([item["kind"] for item in result["matches"][0]["base_setup"]], ["import", "fixture"])
+        self.assertEqual(result["matches"][0]["local_setup"][0]["lines"], ["    item = fixture"])
+        evidence = draft_context(self.base, "The send(item) behavior changes.",
+                                 "@@ -1 +1 @@ def send(self, item):",
+                                 self.changed, head=self.head, access_mode="grounded")
+        self.assertEqual(evidence["status"], "found")
+        self.assertEqual(evidence["access"]["mode"], "grounded")
+        self.assertNotIn("NEW_VALUE", str(evidence))
+
+    def test_follow_citation_to_old_test_and_resolve_assigned_receiver(self):
+        self.write(self.base, "tests/test_api.py",
+                   "from pkg.api import Client as C\n\ndef test_send():\n"
+                   "    client = C()\n    client.send(1)\n")
+        result = json.loads(GroundedExamples(self.base, self.changed)(
+            FindGroundedExamples(query="Client.send", corpus="tests")
+        ).payload)
+        match = result["matches"][0]
+        self.assertEqual(match["symbol"], "pkg.api.Client.send")
+        self.assertEqual(match["match"], "import_binding")
+        self.assertEqual(match["local_setup"][0]["line"], 4)
+        reader = InspectSourceReader(self.base, self.head, self.allowed, self.changed)
+        self.assertIn("client.send(1)", reader(InspectSource(path=match["path"])).payload)
+        self.assertIn("outside", reader(InspectSource(path="tests/test_added.py", revision="head")).payload)
+
+    def test_lookup_recovers_cross_module_routes(self):
+        tool = EntryPoints(self.base, self.changed)
+        result = json.loads(tool(FindEntryPoints(path="pkg/api.py", symbol="Client.send")).payload)
+        self.assertEqual(result["status"], "found")
+        self.assertIn(["relay", "drive"], [[step["symbol"] for step in route] for route in result["routes"]])
+
+    def test_diagnostic_exposes_symbols_but_not_observed_values(self):
+        index = SymbolIndex(self.base, self.head, self.allowed, self.changed)
+        obs = {"status": "error", "revision": "head", "test_line": 12,
+               "exception": "NameError", "detail": "SECRET_TEXT\nNameError: name 'Client' is not defined",
+               "production_frames": [{"path": "pkg/api.py", "line": 3, "function": "send"},
+                                     {"path": "tests/test_added.py", "line": 2, "function": "test_hidden"}]}
+        result = diagnostic(obs, index)
+        self.assertEqual(result["base_definitions"]["matches"][0]["path"], "pkg/api.py")
+        self.assertEqual([frame["path"] for frame in result["source_frames"]], ["pkg/api.py"])
+        self.assertNotIn("SECRET_TEXT", str(result))
+
+    def test_openhands_dispatches_new_schema_and_receives_observation(self):
+        case = SimpleNamespace(base=self.base, head=self.head,
+                               instance=SimpleNamespace(context=self.allowed))
+        sandbox = SimpleNamespace(case=case, changed=self.changed)
+        out = self.root / "conversation"
+        out.mkdir()
+        provider = Provider("gpt-4o-mini", SecretStr("fixture"), {})
+        requests = []
+
+        def respond(**request):
+            requests.append(request)
+            name, args = ("read_source", {"symbol": "pkg.api.Client.send"}) if len(requests) == 1 else (
+                "finish", {"message": "Read completed."}
+            )
+            message = {"role": "assistant", "tool_calls": [{
+                "id": f"call-{len(requests)}", "type": "function",
+                "function": {"name": name, "arguments": json.dumps(args)},
+            }]}
+            return ModelResponse(choices=[{"message": message, "finish_reason": "tool_calls"}])
+
+        with closing(create_conversation(sandbox, provider, out, None, grounded_tools=True)) as conversation:
+            with patch("openhands.sdk.llm.llm.litellm_completion", side_effect=respond):
+                conversation.send_message("Find the signature.")
+                run_turn(conversation)
+        schemas = {tool["function"]["name"]: tool["function"]["parameters"] for tool in requests[0]["tools"]}
+        self.assertIn("find_entry_points", schemas)
+        self.assertIn("symbol", schemas["read_source"]["properties"])
+        self.assertIn("Client.send(self, item)", str(requests[1]["messages"]))

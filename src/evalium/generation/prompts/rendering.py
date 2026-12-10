@@ -14,6 +14,7 @@ DRAFT_ACCESS_ASSETS = {
     "routes": "draft_access_routes.md",
     "observables": "draft_access_experimental.md",
     "dynamic": "draft_access_dynamic.md",
+    "grounded": "draft_access_grounded.md",
 }
 
 

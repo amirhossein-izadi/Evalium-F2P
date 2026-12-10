@@ -92,3 +92,41 @@ python3 tools/build_release.py dist/evalium-worker.tar.gz
 ```
 
 Docker-enabled tests require the local development image built by the study guide. The archive contains worker source, the lockfile, public configuration and selected results. Supply credentials separately on the worker.
+
+### Writer tool pilot
+
+Set `draft_access_context = "grounded"` to enable the expanded writer tools. The
+shared draft gets the static routes and up to one cited AST call from the base
+test suite. That citation includes relevant imports, simple local input
+assignments, or pytest fixtures when identified statically.
+
+| Tool | Grounded capability |
+| --- | --- |
+| `read_source` | Inspect a qualified Python symbol or a numbered source range. Use `revision = "base"` for old production code, tests, or documentation, or `"head"` for an allowlisted production path. |
+| `find_base_examples` | Search literal text or find Python calls with import, fixture, and setup citations from base. Results distinguish resolved import bindings from name matches. |
+| `find_entry_points` | Follow bounded reverse static routes from a base definition to potential public callers. |
+| `submit_test` | Screen both revisions as usual and cite failure type, candidate line, available production frames and base definitions for unresolved names. |
+
+Qualified lookup follows explicit Python import aliases. Dynamic dispatch and
+runtime import resolution are outside the static analysis. Each search has a
+bounded scope and returns its status. The expected behavior comes from the issue
+and public contract. Old calls and declarations are evidence for constructing
+test inputs. The submission response omits raw assertion diffs and exception
+values.
+
+Run `routes` and `grounded` with the same model settings, protocol, PRs and image
+IDs. Use `feedback_policy = "structured"` on both sides. The `legacy` protocol
+allows tool calls during drafting and refinement and uses the same stage budgets
+for both conditions. With `matched`, the first draft sees the precomputed evidence
+and can only submit, with general tools available during refinement. Compare
+screened draft delivery, final behavioral F2P with P2P, changed line and branch
+coverage, and dispatches and tokens. Review actual tool actions in the
+trajectories. Compare each refinement arm with its counterpart. The treatment
+changes multiple tools together, so a difference estimates the package effect.
+
+This design uses [CoverUp's scoped symbol lookup](https://github.com/plasma-umass/coverup),
+[DiffTestGen's caller analysis](https://github.com/sola-st/DiffTestGen),
+[ChaCo's recovery of caller tests](https://github.com/UCLA-SEAL/Change-Cover),
+and [ChatUniTest's generation, validation and repair loop](https://arxiv.org/abs/2305.04764)
+as starting points. The Evalium adaptation attaches revision-specific
+execution evidence and keeps developer PR tests in the post-freeze pipeline.

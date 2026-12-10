@@ -23,6 +23,13 @@ class FindBaseExamples(Action):
     context_lines: int = Field(default=2, ge=0, le=10, description="Lines of context on either side")
 
 
+class FindGroundedExamples(FindBaseExamples):
+    mode: Literal["text", "call"] = Field(default="call",
+                                          description="Find actual Python calls or search literal text")
+    query: Annotated[str, StringConstraints(strip_whitespace=True, min_length=2, max_length=120)] = Field(
+        description="Python symbol for call mode or literal text for text mode")
+
+
 def corpus_for(path):
     directories = {part.lower() for part in path.parts[:-1]}
     name = path.name.lower()
@@ -200,6 +207,17 @@ class BaseExamples(ToolExecutor):
                                             "skipped_files": skipped, "matches": matches}, ensure_ascii=False))
 
 
+class GroundedExamples(BaseExamples):
+    @span("tool.find_grounded_examples")
+    def __call__(self, action: FindGroundedExamples, conversation=None):
+        if action.mode == "text" or action.corpus == "docs":
+            return super().__call__(action, conversation)
+        from .call_examples import call_examples
+
+        result = call_examples(self, action.query, path=action.path)
+        return Feedback(payload=json.dumps(result, ensure_ascii=False))
+
+
 def _fixture_defs(module):
     imports = {alias.asname or alias.name: alias.name for node in module.body if isinstance(node, ast.Import)
                for alias in node.names}
@@ -230,7 +248,13 @@ def _citation(kind, path, lines, first, last):
 
 class FindBaseExamplesTool(ToolDefinition[FindBaseExamples, Feedback]):
     @classmethod
-    def create(cls, conv_state, base):
+    def create(cls, conv_state, base, preferred=None):
+        if preferred is not None:
+            return [cls(description="Find old tests calling a Python symbol and cite the invocation, imports and "
+                                    "fixture definitions. Docs and text mode search literally. Treat old assertions "
+                                    "as setup evidence; use the issue for expected behavior.",
+                        action_type=FindGroundedExamples, observation_type=Feedback,
+                        executor=GroundedExamples(base, preferred))]
         return [cls(description="Search old tests or documentation at the PR's base commit for concrete API usage "
                                 "and expectations. Returns up to four cited excerpts. Refine the literal or path "
                                 "if the search hits a limit. Check the issue before adopting an old expectation.",

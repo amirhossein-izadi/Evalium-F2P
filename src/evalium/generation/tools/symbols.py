@@ -1,0 +1,138 @@
+"""Look up Python declarations without importing anything from the target repo."""
+
+import ast
+from collections import deque
+from functools import lru_cache
+from itertools import islice
+from pathlib import Path
+
+from ..access_context import definitions, read_module, signature
+from ..access_routes import base_paths, imports, module_name
+from .base_examples import corpus_for
+
+MAX_MATCHES = 4
+MAX_LOOKUPS = 64
+
+
+def production_path(path):
+    return (
+        path.suffix == ".py"
+        and not path.is_absolute()
+        and not any(part.startswith(".") for part in path.parts)
+        and path.name not in {"conftest.py", "pytest_plugins.py", "test.py"}
+        and corpus_for(path) is None
+    )
+
+
+def _module_paths(symbol):
+    parts = symbol.split(".")
+    for end in range(len(parts) - 1, 0, -1):
+        module = Path(*parts[:end])
+        for prefix in (Path(), Path("src")):
+            yield prefix / module.with_suffix(".py")
+            yield prefix / module / "__init__.py"
+
+
+class SymbolIndex:
+    """Use qualified modules directly and bound the fallback to nearby modules."""
+
+    def __init__(self, base, head, allowed, preferred=()):
+        self.roots = {"base": Path(base).resolve(), "head": Path(head).resolve()}
+        self.allowed = {Path(path) for path in allowed if production_path(Path(path))}
+        self.preferred = {Path(path) for path in preferred if production_path(Path(path))}
+        self._module = lru_cache(maxsize=MAX_LOOKUPS)(self._read_module)
+        self._nearby = lru_cache(maxsize=2)(self._nearby)
+
+    def _read_module(self, revision, path):
+        if not production_path(path) or (revision == "head" and path not in self.allowed):
+            return None
+        return read_module(self.roots[revision], path)
+
+    def lookup(self, symbol, *, revision="base", path=None, include_body=True):
+        if any(not part.isidentifier() for part in symbol.split(".")):
+            return {"revision": revision, "status": "invalid_symbol", "matches": []}
+        if path is not None and (
+            not production_path(Path(path)) or revision == "head" and Path(path) not in self.allowed
+        ):
+            return {"revision": revision, "status": "path_outside_source_scope", "matches": []}
+        matches, seen_paths, seen_queries = [], set(), set()
+        queries = deque([symbol])
+        remaining = MAX_LOOKUPS
+        while queries and remaining and len(matches) < MAX_MATCHES:
+            query = queries.popleft()
+            if query in seen_queries:
+                continue
+            seen_queries.add(query)
+            for relative, local_name in self._paths(query, revision, path):
+                if remaining == 0 or len(matches) == MAX_MATCHES or (local_name and queries):
+                    break
+                remaining -= 1
+                tree = self._module(revision, relative)
+                if tree is None:
+                    continue
+                module = module_name(relative)
+                bound = query.removeprefix(module + ".") if module else query
+                if not local_name and bound == query:
+                    continue
+                for node in _declarations(tree, bound):
+                    key = (relative, node["line"])
+                    if key not in seen_paths and len(matches) < MAX_MATCHES:
+                        seen_paths.add(key)
+                        matches.append({"path": relative.as_posix(), **node})
+                if path is None and not matches and bound != query:
+                    alias, _, tail = bound.partition(".")
+                    target = imports(tree, relative).get(alias)
+                    if target and target != alias:
+                        queries.append(target + ("." + tail if tail else ""))
+            if matches:
+                break
+        if include_body:
+            for match in matches:
+                match["source"] = self._excerpt(revision, match)
+        status = ("ambiguous" if len(matches) > 1 else "found") if matches else (
+            "lookup_limit" if remaining == 0 else "not_found"
+        )
+        return {"revision": revision, "status": status, "matches": matches}
+
+    def _paths(self, query, revision, path):
+        if path is not None:
+            yield Path(path), True
+            return
+        qualified = tuple(dict.fromkeys(_module_paths(query)))
+        yield from ((candidate, False) for candidate in qualified)
+        if query.count(".") <= 1:
+            # Class.method is also accepted as a local symbol in nearby modules.
+            yield from ((candidate, True) for candidate in self._nearby(revision) if candidate not in qualified)
+
+    def _nearby(self, revision):
+        if revision == "head":
+            return sorted(self.allowed, key=lambda path: (path not in self.preferred, path))
+        anchors = self.preferred or self.allowed
+        return base_paths(self.roots["base"], anchors) if anchors else ()
+
+    def _excerpt(self, revision, match):
+        path = self.roots[revision] / match["path"]
+        try:
+            with path.open(encoding="utf-8", errors="replace") as stream:
+                return "".join(line[:200] for line in islice(
+                    stream, match["line"] - 1, min(match["end_line"], match["line"] + 11)
+                ))
+        except OSError:
+            return ""
+
+
+def _declarations(tree, name):
+    for owner, node in definitions(tree.body):
+        description = signature(owner, node)
+        if description["symbol"] == name or ("." not in name and node.name == name):
+            yield {**description, "end_line": node.end_lineno}
+    for node in tree.body:
+        if isinstance(node, ast.ClassDef) and node.name == name:
+            constructor = next((child for _, child in definitions(node.body, node.name)
+                                if child.name == "__init__"), None)
+            yield {
+                "symbol": node.name,
+                "line": node.lineno,
+                "end_line": node.lineno,
+                "signature": signature(node.name, constructor)["signature"] if constructor else f"class {node.name}",
+            }

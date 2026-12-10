@@ -22,6 +22,7 @@ class RefinementSettings:
     no_provider_reasoning: bool
     judge_provider: Provider | None
     feedback_policy: str | None
+    grounded_tools: bool = False
 
 
 @dataclass(frozen=True)
@@ -69,7 +70,8 @@ def _review_feedback(branch, sandbox, provider, draft, arm, output, settings):
 
 def refine_arm(source, sandbox, provider, output, arm, draft, settings):
     output.mkdir()
-    reviewer = CandidateReviewer(sandbox, output, guided=False, feedback_policy=settings.feedback_policy)
+    reviewer = CandidateReviewer(sandbox, output, guided=False, feedback_policy=settings.feedback_policy,
+                                 grounded_tools=settings.grounded_tools)
     anchor = draft.candidate
     if draft.anchor_name != anchor["artifact"]:
         anchor = {**anchor, "artifact": draft.anchor_name}

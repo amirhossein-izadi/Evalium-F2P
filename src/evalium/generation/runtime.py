@@ -20,12 +20,14 @@ from ..sandbox import Sandbox
 from .model import BudgetedAgent, BudgetedLLM, DispatchLimitError
 from .prompts import PromptProfile, prompt_manifest, render, testing_guidance
 from .tools.base_examples import FindBaseExamplesTool
+from .tools.entry_points import FindEntryPointsTool
 from .tools.routed_examples import RouteEvidenceTool
 from .tools.source import ReadSourceTool
 from .tools.submission import SubmitTestTool
 
 register_tool(RouteEvidenceTool.name, RouteEvidenceTool)
 register_tool(ReadSourceTool.name, ReadSourceTool)
+register_tool(FindEntryPointsTool.name, FindEntryPointsTool)
 register_tool(SubmitTestTool.name, SubmitTestTool)
 register_tool(FindBaseExamplesTool.name, FindBaseExamplesTool)
 
@@ -85,20 +87,26 @@ def create_conversation(
     prompt_profile: PromptProfile = "testing",
     study_manifest=None,
     iterations_per_turn=ITERATIONS_PER_TURN,
+    grounded_tools=False,
 ):
     llm = create_model(provider)
+    base = str(sandbox.case.base.resolve()) if base_examples else None
+    tool_context = {"base": base, "preferred": sorted(sandbox.changed)} if grounded_tools else {}
     reader = Tool(
         name=ReadSourceTool.name,
         params={
             "root": str(sandbox.case.head.resolve()),
             "allowed": list(sandbox.case.instance.context),
+            **tool_context,
         },
     )
     tools = [reader, Tool(name=SubmitTestTool.name)]
     if base_examples:
-        tools.append(
-            Tool(name=FindBaseExamplesTool.name, params={"base": str(sandbox.case.base.resolve())})
-        )
+        tools.append(Tool(name=FindBaseExamplesTool.name, params={"base": base, **tool_context}))
+    if grounded_tools:
+        if not base_examples:
+            raise ValueError("Grounded tools require base examples")
+        tools.append(Tool(name=FindEntryPointsTool.name, params=tool_context))
     if evidence_router:
         if not base_examples:
             raise ValueError("Evidence routing requires base examples")

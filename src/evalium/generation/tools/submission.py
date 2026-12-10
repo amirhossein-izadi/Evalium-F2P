@@ -29,11 +29,17 @@ class SubmitTest(Action):
 
 
 class CandidateReviewer(ToolExecutor):
-    def __init__(self, sandbox: Sandbox, output: Path, guided: bool, *, feedback_policy=None):
+    def __init__(self, sandbox: Sandbox, output: Path, guided: bool, *, feedback_policy=None, grounded_tools=False):
         self.sandbox = sandbox
         self.output = output
         self.guided = guided
         self.feedback_policy = feedback_policy
+        self.symbol_index = None
+        if grounded_tools:
+            from .symbols import SymbolIndex
+
+            self.symbol_index = SymbolIndex(sandbox.case.base, sandbox.case.head,
+                                            sandbox.case.instance.context, sandbox.changed)
         self.attempts = []
         self.limit = 2
 
@@ -61,13 +67,17 @@ class CandidateReviewer(ToolExecutor):
         }
         for side in ("base", "head"):
             first = next(ob for ob in observations if ob["revision"] == side)
-            if self.feedback_policy == "structured":
+            if self.symbol_index is not None:
+                from .diagnostics import diagnostic
+
+                feedback[f"first_{side}_failure"] = diagnostic(first, self.symbol_index)
+            elif self.feedback_policy == "structured":
                 feedback[f"first_{side}_failure"] = ({key: first[key] for key in (
                     "status", "test_line", "exception",
                 ) if key in first} if first["status"] != "passed" else None)
             else:
                 feedback[f"first_{side}_detail"] = first.get("detail", "")[-900:]
-        if self.feedback_policy == "structured":
+        if self.symbol_index is not None or self.feedback_policy == "structured":
             hint = REPAIR_HINTS.get(feedback["screening_verdict"])
             if hint:
                 feedback["repair_hint"] = hint

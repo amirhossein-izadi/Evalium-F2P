@@ -20,7 +20,7 @@ def draft_context(base, issue, patch, changed_paths, *, head=None, access_mode=T
         access = access_hints(base, head, changed_paths, mode=access_mode)
         public_callers = [caller["symbol"].rsplit(".", 1)[-1]
                           for entry in access["entries"] for caller in entry["possible_callers"]]
-        if access_mode in {"routes", "dynamic"}:
+        if access_mode in {"routes", "dynamic", "grounded"}:
             route_names = [route[0]["symbol"].rsplit(".", 1)[-1]
                            for entry in access["entries"] for route in entry["possible_routes"]]
             public_callers = [*route_names, *public_callers]
@@ -48,7 +48,7 @@ def draft_context(base, issue, patch, changed_paths, *, head=None, access_mode=T
         if declaration:
             declarations.append(declaration[1])
     shared = [name for name in declarations if re.search(rf"\b{re.escape(name)}\b", issue)]
-    if access_mode in {"routes", "dynamic"}:
+    if access_mode in {"routes", "dynamic", "grounded"}:
         symbols = dict.fromkeys([*shared, *issue_calls[:1], *public_callers, *issue_calls, *declarations])
     else:
         symbols = dict.fromkeys([*public_callers, *shared, *issue_calls, *declarations])
@@ -59,6 +59,18 @@ def draft_context(base, issue, patch, changed_paths, *, head=None, access_mode=T
                 "queries": []}
     if head is not None:
         evidence["access"] = access
+    if access_mode == "grounded":
+        from .tools.call_examples import call_examples
+
+        for name in queries:
+            result = call_examples(search, name)
+            evidence["queries"].append({"symbol": name, "status": result["status"],
+                                        "scanned_files": result["scanned_files"]})
+            if result["matches"]:
+                match = next((item for item in result["matches"] if item["match"] == "import_binding"),
+                             result["matches"][0])
+                return {**evidence, "status": "found", "example": match}
+        return evidence
     for name in queries:
         query = FindBaseExamples(query=name + "(", corpus="tests", context_lines=1)
         result = json.loads(search(query).payload)
