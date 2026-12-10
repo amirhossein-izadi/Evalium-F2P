@@ -4,6 +4,8 @@ import json
 import math
 import os
 from pathlib import Path
+from time import sleep
+from urllib.error import HTTPError, URLError
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from dotenv import dotenv_values
@@ -12,8 +14,6 @@ from pydantic import SecretStr
 from .model_routes import ENDPOINT, GO, GO_ROUTE, ROUTER_ROUTE, native_metadata, route_for
 
 LOCAL_KEYS = Path.home() / ".config/evalium/providers.env"
-INPUT_LIMIT = 32768
-OUTPUT_LIMIT = 1800
 ITERATIONS_PER_TURN = 10
 TURNS = 2
 DEFAULT_REQUEST_TIMEOUT_SECONDS = 75
@@ -48,6 +48,34 @@ def check_effort_supported(model, effort, supported, *, thinking_off_translation
 class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, *args):
         return None
+
+
+def _catalog_rows(request):
+    opener = build_opener(NoRedirect())
+    # Catalog reads are idempotent. Generation requests have their own dispatch ledger.
+    for attempt in range(2):
+        try:
+            with opener.open(request, timeout=25) as response:
+                return json.load(response)["data"]
+        except HTTPError as exc:
+            if attempt or exc.code not in {502, 503, 504}:
+                raise
+        except (TimeoutError, URLError) as exc:
+            if attempt or isinstance(exc, URLError) and not isinstance(exc.reason, (TimeoutError, ConnectionError)):
+                raise
+        sleep(0.25)
+
+
+def _reasoning_overrides(value):
+    message = "EVALIUM_REASONING_BY_MODEL must be a JSON object mapping model IDs to effort strings or null"
+    try:
+        overrides = json.loads(value or "{}")
+    except json.JSONDecodeError as exc:
+        raise ValueError(message) from exc
+    if not isinstance(overrides, dict) or any(value is not None and not isinstance(value, str)
+                                              for value in overrides.values()):
+        raise ValueError(message)
+    return overrides
 
 
 def credential(name: str, secrets: Path | None = None):
@@ -154,6 +182,10 @@ class Provider:
     def load(cls, model: str, secrets: Path | None, *, writer_settings: dict | None = None):
         route = route_for(model)
         key = credential(route.key, secrets)
+        settings = None
+        if writer_settings is None:
+            settings = {**dotenv_values(secrets or LOCAL_KEYS, interpolate=False), **os.environ}
+            overrides = _reasoning_overrides(settings.get("EVALIUM_REASONING_BY_MODEL"))
         wire_id = model.removeprefix(route.prefix)
         if route.catalog is None:
             item = native_metadata(wire_id, route)
@@ -162,8 +194,7 @@ class Provider:
             if route != GO_ROUTE:
                 headers["Authorization"] = f"Bearer {key}"
             req = Request(route.catalog, headers=headers)
-            with build_opener(NoRedirect()).open(req, timeout=25) as response:
-                models = json.load(response)["data"]
+            models = _catalog_rows(req)
             item = next((row for row in models if row["id"] == wire_id), None)
             if not item:
                 raise ValueError(f"Model missing from selected catalog: {model}")
@@ -171,9 +202,7 @@ class Provider:
         context = limits.get("context") or item.get("context_length")
         catalog_input = limits.get("input") or context
         catalog_output = limits.get("output") or (item.get("top_provider") or {}).get("max_completion_tokens") or context
-        if writer_settings is None:
-            settings = {**dotenv_values(secrets or LOCAL_KEYS, interpolate=False), **os.environ}
-
+        if settings is not None:
             def optional_cap(key):
                 value = settings.get(key)
                 if not value or value.lower() == "none":
@@ -185,9 +214,6 @@ class Provider:
 
             input_cap = optional_cap("EVALIUM_MAX_INPUT_TOKENS")
             output_cap = optional_cap("EVALIUM_MAX_OUTPUT_TOKENS")
-            overrides = json.loads(settings.get("EVALIUM_REASONING_BY_MODEL") or "{}")
-            if not isinstance(overrides, dict):
-                raise ValueError("EVALIUM_REASONING_BY_MODEL must map model IDs to effort levels")
             effort = normalize_effort(overrides.get(model, settings.get("EVALIUM_REASONING_EFFORT")) or None)
             supported = item.get("capabilities", {}).get("reasoning", {}).get("effort")
             check_effort_supported(model, effort, supported,

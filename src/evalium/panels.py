@@ -8,6 +8,7 @@ from .environments.swebench import require_swebench
 
 TESTBED_PYTHON = "/opt/miniconda3/envs/testbed/bin/python"
 IGNORE = {"py", "tests", "test", "src", "lib", "core", "init", "contrib", "django"}
+RUNNER_FAMILIES = {"pytest": "pytest", "runtests.py": "django", "test": "sympy", "tox": "tox"}
 
 
 def words(text):
@@ -18,13 +19,25 @@ def runner(row):
     require_swebench()
     from swebench.harness.constants import MAP_REPO_VERSION_TO_SPECS
 
-    command = shlex.split(MAP_REPO_VERSION_TO_SPECS[row["repo"]][row["version"]]["test_cmd"])
+    repo, revision = row["repo"], row["version"]
+    recipe = MAP_REPO_VERSION_TO_SPECS.get(repo, {}).get(revision, {})
+    raw = recipe.get("test_cmd")
+    if not isinstance(raw, str):
+        raise ValueError(f"No supported test command for {repo} {revision} in the pinned SWE-bench recipe")
+    command = shlex.split(raw)
     env = {}
     while command and re.fullmatch(r"[A-Z_]+=.*", command[0]):
         key, value = command.pop(0).split("=", 1)
         env[key] = value
-    entry = PurePosixPath(command[0]).name
-    family = {"pytest": "pytest", "runtests.py": "django", "test": "sympy", "tox": "tox"}[entry]
+    if command and re.fullmatch(r"python(?:3(?:\.\d+)?)?", PurePosixPath(command[0]).name):
+        if command[1:2] == ["-m"] and len(command) > 2 and command[2] in {"pytest", "tox"}:
+            command = command[2:]
+        elif len(command) > 1 and PurePosixPath(command[1]).name == "runtests.py":
+            command = command[1:]
+    entry = PurePosixPath(command[0]).name if command else "<empty>"
+    family = RUNNER_FAMILIES.get(entry)
+    if family is None or any(token in {"&&", "||", "|", ";", ">", "<", ">>"} for token in command):
+        raise ValueError(f"Unsupported test runner {entry!r} for {repo} {revision}; no panel adapter for this recipe")
     return family, command, env
 
 

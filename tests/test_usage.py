@@ -15,7 +15,10 @@ from pydantic import SecretStr
 from evalium.agent import (BudgetedLLM, CandidateReviewer, ReadSource, SubmitTest,
                            create_conversation, generate_pair, run_turn, save_usage, source_context)
 from evalium.observability.journal import recording, status
-from evalium.provider import INPUT_LIMIT, ITERATIONS_PER_TURN, OUTPUT_LIMIT, TURNS, Provider
+from evalium.provider import ITERATIONS_PER_TURN, TURNS, Provider
+
+INPUT_LIMIT = 32768
+OUTPUT_LIMIT = 1800
 
 
 def priced_model(**rates):

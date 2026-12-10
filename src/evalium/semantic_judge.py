@@ -180,7 +180,11 @@ def judge_experiment(experiment_dir, provider: Provider, reviewer="deepseek-judg
         if rating is None:
             ratings[code] = {"relation": "uncertain", "expectation_basis": "unknown",
                              "failure_cause": "uncertain", "behaviors": ["insufficient_evidence"],
-                             "rationale": "Judge response was invalid or missing; routed to uncertainty."}
+                             "rationale": {
+                                 "unreviewable_source": "Blind review requires one parseable test method.",
+                                 "invalid_checklist": "The issue checklist could not be grounded in the issue.",
+                                 "invalid_response": "The judge returned a missing or invalid rating.",
+                             }[status]}
             details[code] = {"status": status, "response_id": getattr(response, "id", None)}
         else:
             ratings[code] = {

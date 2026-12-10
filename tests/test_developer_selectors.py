@@ -18,6 +18,21 @@ SKIP = "test_skip (app.tests.Case)"
 
 
 class DeveloperSelectorsTests(unittest.TestCase):
+    def test_pinned_recipe_diagnostics_and_python_module_runner(self):
+        from unittest.mock import patch
+
+        from evalium.panels import runner
+
+        recipes = {"example/project": {"1": {"test_cmd": "WARN=ignore python3 -m pytest -rA"},
+                                      "2": {"test_cmd": "pytest && true"}}}
+        with patch("swebench.harness.constants.MAP_REPO_VERSION_TO_SPECS", recipes):
+            row = {"repo": "example/project", "version": "1"}
+            self.assertEqual(runner(row), ("pytest", ["pytest", "-rA"], {"WARN": "ignore"}))
+            with self.assertRaisesRegex(ValueError, "Unsupported test runner.*no panel adapter"):
+                runner({**row, "version": "2"})
+            with self.assertRaisesRegex(ValueError, "No supported test command"):
+                runner({**row, "version": "3"})
+
     def test_existing_django_panel_proposes_and_checks_one_exact_node(self):
         from evalium.panels import proposals
 

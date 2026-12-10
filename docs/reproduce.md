@@ -65,9 +65,13 @@ Use `--image` and omit `--official` for candidates frozen in a development image
 
 `uv run evalium summarize <cohort-directory>` includes a reproduction funnel and SDK action census. The conditional executability rate is diagnostic and uses only candidates observed to execute on both revisions. A repeated behavioral pass-on-base/fail-on-head result is a reverse flip and requires review of the intended behavior. Missing observations remain visible in the counts.
 
+If the pinned coverage wheel cannot be provisioned or imported, observations still record base/head and P2P outcomes. Coverage is marked unmeasured, and the observation carries a `coverage_error`. An unsupported native test runner is reported as an environment error with the repository, release and detected command.
+
 Panel reports separate rejection of incomplete fixes from acceptance of correct alternatives and retain bounds for unresolved variants. When both tests meet the same reference and compatibility gates, each generated/developer test pair reports shared and unique rejections on the calibrated variants. Developer-rejection recall uses only jointly conclusive comparisons.
 
 `joint_validation_status` distinguishes `validated`, `failed_panel`, `incomplete_panel`, `ineligible_reference` and `unknown_reference`. The boolean `joint_validation` is set only for eligible tests with a conclusive joint result. Keep the full assigned denominator for delivery rates and use the status to interpret the panel result. Run `evalium rescore-panel <report.json>` to apply this schema to recorded observations.
+
+The leakage audit checks explicit evaluator markers, including qualified test selectors and contextual panel IDs. A clean inventory means the recorded evidence passed those checks. Semantic paraphrases require separate review.
 
 ## Generate and compare tests
 

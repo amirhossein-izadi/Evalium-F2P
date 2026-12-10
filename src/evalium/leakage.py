@@ -1,7 +1,9 @@
-"""Post-hoc grep of generator-visible artifacts for evaluator-only material."""
+"""Audit visible artifacts for explicit evaluator-only markers."""
 import json
 import re
 from pathlib import Path
+
+from .developer_selectors import django_label
 
 
 def _tokens(experiment_dir, study_panels=()):
@@ -19,9 +21,13 @@ def _tokens(experiment_dir, study_panels=()):
     if comparison_path.is_file():
         for row in json.loads(comparison_path.read_text()):
             for selector in row.get("developer_tests", []):
-                # Full selectors only: a bare function name also matches pre-PR
-                # tests in the base tree and substrings of candidate test names.
-                add("developer_selector", selector)
+                if not isinstance(selector, str):
+                    continue
+                native_label = django_label(selector)
+                if "::" in selector or native_label:
+                    add("developer_selector", selector)
+                if native_label:
+                    add("developer_selector", native_label)
             for source in (row.get("review_sources") or {}).values():
                 for line in str(source).splitlines():
                     line = line.strip()
@@ -32,8 +38,8 @@ def _tokens(experiment_dir, study_panels=()):
     for path in panels:
         doc = _json(path)
         for variant in doc.get("variants", []):
-            add("panel_variant", variant.get("id", ""))
-            add("panel_variant", variant.get("patch", ""))
+            add("panel_variant_id", variant.get("id", ""))
+            add("panel_patch", variant.get("patch", ""))
 
     manifest_path = experiment_dir / "experiment.json"
     if manifest_path.is_file():
@@ -59,6 +65,35 @@ def _scan_files(experiment_dir):
 
 def _json(path):
     return json.loads(path.read_text())
+
+
+_VARIANT_FIELDS = {"variant", "variant_id", "panel_variant", "held_out_variant"}
+
+
+def _visible_strings(value, field=None):
+    if isinstance(value, str):
+        yield field, value
+    elif isinstance(value, dict):
+        for key, child in value.items():
+            yield None, key
+            yield from _visible_strings(child, key)
+    elif isinstance(value, list):
+        for child in value:
+            yield from _visible_strings(child, field)
+
+
+def _marker_matches(token, kind, strings):
+    literal = re.escape(token)
+    if kind == "panel_variant_id":
+        names = "|".join(sorted(_VARIANT_FIELDS))
+        tagged = re.compile(rf"(?<![\w-])(?:{names})[\"']?\s*[:=]\s*[\"']?{literal}(?![\w.-])")
+        return any((field in _VARIANT_FIELDS and text == token) or tagged.search(text) for field, text in strings)
+    if kind == "developer_source_line":
+        return any(token in text for _, text in strings)
+    # Match complete identifiers and allow selectors followed by a call or
+    # a pytest parameter, without matching the prefix of another selector.
+    marker = re.compile(rf"(?<![\w.-]){literal}(?![\w.-]|::)")
+    return any(marker.search(text) for _, text in strings)
 
 
 def _verify_trace(stage, usage):
@@ -306,14 +341,17 @@ def audit_experiment(experiment_dir):
             errors.append(f"{path.relative_to(root)}: {type(exc).__name__}")
             continue
         scanned += 1
+        strings = [(None, text)]
         if path.suffix == ".json":
             try:
-                json.loads(text)
+                strings = list(_visible_strings(json.loads(text)))
             except ValueError:
                 errors.append(f"{path.relative_to(root)}: malformed JSON")
         for token, kinds in tokens.items():
-            if token in text:
-                hits.append({"file": str(path.relative_to(root)), "kind": sorted(kinds)[0], "token": token[:100]})
+            for kind in sorted(kinds):
+                if _marker_matches(token, kind, strings):
+                    hits.append({"file": str(path.relative_to(root)), "kind": kind, "token": token[:100]})
+                    break
     if not scanned:
         errors.append("no generator artifacts were read")
     return {"status": "findings" if hits else "insufficient_evidence" if errors else "clean",

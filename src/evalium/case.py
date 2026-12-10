@@ -86,6 +86,16 @@ def coverage_wheel(cache: Path, python_version) -> Path:
     return fetch(cache, name, url, digest)
 
 
+def prepare_coverage(cache, python_version, directory):
+    """Keep behavioral execution available if the pinned coverage wheel cannot be provisioned."""
+    directory.mkdir()
+    try:
+        with zipfile.ZipFile(coverage_wheel(cache, python_version)) as dist:
+            dist.extractall(directory)
+    except (OSError, ValueError, zipfile.BadZipFile) as exc:
+        return f"Coverage wheel unavailable for Python {python_version[0]}.{python_version[1]} ({type(exc).__name__})"
+    return None
+
 
 @dataclass(frozen=True)
 class Case:
@@ -94,6 +104,7 @@ class Case:
     head: Path
     coverage_lib: Path
     patch: str
+    coverage_error: str | None = None
 
 
 @contextmanager
@@ -101,7 +112,6 @@ def prepare(cache: Path, instance: Instance, *, production_patch: bytes | None =
     base_commit = instance.base_commit
     source = f"https://codeload.github.com/{instance.repo}/tar.gz/{base_commit}"
     archive = fetch(cache, f"{base_commit}.tar.gz", source, instance.archive_sha256)
-    wheel = coverage_wheel(cache, sys.version_info[:2])
     patch = production_patch if production_patch is not None else (MANIFESTS / f"{instance.instance_id}.patch").read_bytes()
     if sha(patch) != instance.patch_sha256:
         raise ValueError("Unexpected production patch")
@@ -114,6 +124,5 @@ def prepare(cache: Path, instance: Instance, *, production_patch: bytes | None =
         shutil.copytree(base, head)
         subprocess.run(["git", "apply", "-"], input=patch, cwd=head, check=True)
         coverage_lib = root / "coverage-lib"
-        with zipfile.ZipFile(wheel) as dist:
-            dist.extractall(coverage_lib)
-        yield Case(instance, base, head, coverage_lib, patch.decode())
+        coverage_error = prepare_coverage(cache, sys.version_info[:2], coverage_lib)
+        yield Case(instance, base, head, coverage_lib, patch.decode(), coverage_error)

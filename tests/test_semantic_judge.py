@@ -30,6 +30,29 @@ class SemanticJudgeTests(unittest.TestCase):
 
 
 class LeakageAuditTests(unittest.TestCase):
+    def test_bare_names_do_not_count_but_qualified_and_tagged_markers_do(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            developer = root / "developer"
+            panel = root / "panels" / "pr"
+            trajectory = root / "models" / "m" / "pr" / "draft" / "trajectory"
+            for directory in (developer, panel, trajectory):
+                directory.mkdir(parents=True)
+            (developer / "comparison.json").write_text(json.dumps([{"developer_tests": [
+                "test_Function", "test_module.py::test_private",
+                "test_hidden (module.tests.HiddenTest)",
+            ]}]))
+            (panel / "discrimination.json").write_text(json.dumps({"variants": [{"id": "delegate"}]}))
+            event = trajectory / "event-1.json"
+            event.write_text(json.dumps({"text": "delegate or test_Function or test_module.py::test_private_more"}))
+            self.assertEqual(audit_experiment(root)["hits"], [])
+            event.write_text(json.dumps({"text": 'variant_id="delegate" and test_module.py::test_private[a]'}))
+            self.assertEqual({hit["kind"] for hit in audit_experiment(root)["hits"]},
+                             {"developer_selector", "panel_variant_id"})
+            event.write_text(json.dumps({"text": "module.tests.HiddenTest.test_hidden: failed"}))
+            self.assertEqual([hit["token"] for hit in audit_experiment(root)["hits"]],
+                             ["module.tests.HiddenTest.test_hidden"])
+
     def test_developer_selector_in_trajectory_is_a_finding(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -58,6 +81,29 @@ class LeakageAuditTests(unittest.TestCase):
 
 
 class JudgeIsolationTests(unittest.TestCase):
+    def test_unreviewable_source_and_invalid_response_keep_distinct_reasons(self):
+        from unittest.mock import Mock, patch
+
+        from evalium.semantic_judge import judge_experiment
+
+        item = {"instance": "pr", "base_failure": {"exception": "AssertionError"}}
+        packet = {"problems": {"pr": {"issue": "One issue.", "production_diff": ""}},
+                  "items": {"bad_source": {**item, "source": "("},
+                            "bad_response": {**item, "source": "def test_item(): pass"}}}
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "review").mkdir()
+            provider = Mock(model="offline", token_rate=lambda _: None)
+            with (patch("evalium.semantic_judge.validated_packet", return_value=(packet, {"packet_id": "p"})),
+                  patch("evalium.semantic_judge.create_model", return_value=Mock(metrics=None, _dispatches=[])),
+                  patch("evalium.semantic_judge.build_checklist", return_value={
+                      "status": "ok", "scenarios": [], "blind_expected": ""}),
+                  patch("evalium.semantic_judge._call", return_value=(None, None)) as call):
+                report = judge_experiment(tmp, provider)
+            call.assert_called_once()
+            ballot = json.loads((Path(tmp) / "review/judge-ballot.json").read_text())["ratings"]
+            self.assertNotEqual(ballot["bad_source"]["rationale"], ballot["bad_response"]["rationale"])
+            self.assertEqual(report["unrated_by_reason"], {"invalid_response": 1, "unreviewable_source": 1})
+
     def test_rating_transport_is_origin_invariant_and_scoped_to_item_pr(self):
         from unittest.mock import Mock, patch
         from evalium.semantic_judge import judge_experiment

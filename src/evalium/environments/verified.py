@@ -10,7 +10,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 
 from ..cache import materialize
-from ..case import Case, coverage_wheel, fetch, sha
+from ..case import Case, fetch, prepare_coverage, sha
 from ..images import PLATFORM, recipe, resolve
 from ..observability import span
 from ..panels import proposals
@@ -66,8 +66,6 @@ def mode_only_changes(raw_delta):
 
 @contextmanager
 def prepare_verified(cache, row, pull=False, *, source="published", policy="missing", pinned=None):
-    import zipfile
-
     spec = recipe(cache, row, source)
     with span("image.resolve", source=source, policy=policy) as fields:
         image = resolve(cache, spec, source=source, policy="refresh" if pull else policy, pinned=pinned)
@@ -119,9 +117,7 @@ def prepare_verified(cache, row, pull=False, *, source="published", policy="miss
                             "import sys; print(f'{sys.version_info.major}.{sys.version_info.minor}')",
                             capture_output=True, text=True).stdout.strip()
         major, minor = (int(part) for part in version.split(".")[:2])
-        wheel = coverage_wheel(cache, (major, minor))
-        with zipfile.ZipFile(wheel) as dist:
-            dist.extractall(library)
+        coverage_error = prepare_coverage(cache, (major, minor), library)
         changed = added_lines(patch)
         options = proposals(row, base)
         context = {path for path in changed if (head / path).is_file()}
@@ -135,7 +131,7 @@ def prepare_verified(cache, row, pull=False, *, source="published", policy="miss
                 context.add(path)
         issue = re.sub(r"https?://[^\s)>]+", "[link omitted]", row["problem_statement"])
         task = PublicTask(row["instance_id"], revision, issue[:12000], sorted(context))
-        case = Case(task, base, head, library, patch)
+        case = Case(task, base, head, library, patch, coverage_error)
         sandbox = Sandbox(case, image_id, platform=PLATFORM, python=PYTHON,
                           native_panel=options[0] if options else None)
         sandbox.provisioning = {**asdict(image), "source_archive_cache_hit": hit, "source_tree": base_tree}

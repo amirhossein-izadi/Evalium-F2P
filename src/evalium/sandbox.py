@@ -69,6 +69,8 @@ class Sandbox:
                 "--tmpfs", "/tmp:rw,nosuid,nodev,size=16m", "--workdir", "/repo"]
         if self.platform:
             args.extend(["--platform", self.platform])
+        if self.case.coverage_error:
+            args.extend(["--env", "EVALIUM_COVERAGE_UNAVAILABLE=" + self.case.coverage_error])
         with tempfile.TemporaryDirectory() as tmp:
             test = Path(tmp) / "candidate.py"
             test.write_bytes(candidate)

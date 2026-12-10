@@ -17,8 +17,16 @@ if __package__:
     from ..developer_selectors import production_frames
 else:
     from developer_selectors import production_frames
-from coverage import Coverage, CoveragePlugin
-from coverage.python import PythonFileReporter
+_COVERAGE_ERROR = os.environ.get("EVALIUM_COVERAGE_UNAVAILABLE")
+Coverage = None
+CoveragePlugin = object
+PythonFileReporter = None
+if not _COVERAGE_ERROR:
+    try:
+        from coverage import Coverage, CoveragePlugin
+        from coverage.python import PythonFileReporter
+    except (ImportError, OSError) as exc:
+        _COVERAGE_ERROR = type(exc).__name__
 
 
 class TestBodyContext(CoveragePlugin):
@@ -297,10 +305,12 @@ def observe(mode, panel, changed, repo=Path("/repo"), candidate="/candidate.py")
             return collect(run_panel, panel, changed, roots)
         except Exception:
             return {"status": "trace_error", "routes": []}
-    cov = Coverage(data_file=None, config_file=False, timid=True, branch=True,
-                   include=[str(root / "*") for root in roots])
-    cov.set_option("run:plugins", [__name__])
-    cov.start()
+    cov = None
+    if not _COVERAGE_ERROR:
+        cov = Coverage(data_file=None, config_file=False, timid=True, branch=True,
+                       include=[str(root / "*") for root in roots])
+        cov.set_option("run:plugins", [__name__])
+        cov.start()
     try:
         if mode == "developer_combined":
             result = run_panel(panel["selected"])
@@ -315,7 +325,11 @@ def observe(mode, panel, changed, repo=Path("/repo"), candidate="/candidate.py")
         result = {"status": "load_error", "exception": type(exc).__name__,
                   "detail": traceback.format_exc()[-3500:]}
     finally:
-        cov.stop()
+        if cov is not None:
+            cov.stop()
+    if cov is None:
+        result.update(coverage_measured=False, test_body_coverage_measured=False, coverage_error=_COVERAGE_ERROR)
+        return result
     if not result.get("coverage_measured", True) or not result.get("panel", {}).get("coverage_measured", True):
         result.update(coverage_measured=False, test_body_coverage_measured=False)
         return result

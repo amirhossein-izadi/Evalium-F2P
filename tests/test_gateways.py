@@ -11,6 +11,37 @@ from evalium.provider import GO, Provider, go_rates
 
 
 class GatewayTests(unittest.TestCase):
+    def test_read_only_model_catalog_retries_transient_errors_only(self):
+        from io import BytesIO
+        from unittest.mock import Mock
+        from urllib.error import HTTPError
+        from urllib.request import Request
+
+        from evalium.provider import _catalog_rows
+
+        url = "https://example.invalid/models"
+        request = Request(url)
+        for code in (503, 403):
+            with self.subTest(code=code):
+                opener = Mock()
+                opener.open.side_effect = [HTTPError(url, code, "offline", None, None), BytesIO(b'{"data": []}')]
+                with patch("evalium.provider.build_opener", return_value=opener), patch("evalium.provider.sleep"):
+                    if code == 503:
+                        self.assertEqual(_catalog_rows(request), [])
+                        self.assertEqual(opener.open.call_count, 2)
+                    else:
+                        with self.assertRaises(HTTPError):
+                            _catalog_rows(request)
+                        opener.open.assert_called_once()
+
+    def test_malformed_reasoning_config_fails_before_catalog_access(self):
+        for value in ('{"model":', '{"model": 1}'):
+            with self.subTest(value=value), patch.dict("os.environ", {"EVALIUM_REASONING_BY_MODEL": value}), \
+                 patch("evalium.provider.credential", return_value="offline"), patch("evalium.provider._catalog_rows") as load:
+                with self.assertRaisesRegex(ValueError, "EVALIUM_REASONING_BY_MODEL.*JSON object"):
+                    Provider.load("opencode-go/deepseek-v4.1-flash", None)
+                load.assert_not_called()
+
     def test_responses_metering_and_conversation_identity(self):
         provider = Provider(
             "opencode-go/muse-ember-1.1-free",

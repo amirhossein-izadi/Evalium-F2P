@@ -65,6 +65,16 @@ class WorkerCoverageTests(unittest.TestCase):
     def test_candidate_excludes_import_and_setup_hits_from_body(self):
         self.check_scopes(self.observe_file())
 
+    def test_missing_coverage_leaves_candidate_and_panel_verdicts_available(self):
+        with patch("evalium.worker.observe._COVERAGE_ERROR", "Coverage wheel unavailable"):
+            result = self.observe_file("combined", panel=["test_patch_sample.py::Cases::test_answer"])
+        self.assertEqual(result["status"], "passed")
+        self.assertEqual(result["panel"]["status"], "passed")
+        self.assertFalse(result["coverage_measured"])
+        self.assertFalse(result["test_body_coverage_measured"])
+        self.assertNotIn("changed_lines", result)
+        self.assertEqual(result["coverage_error"], "Coverage wheel unavailable")
+
     def test_shared_method_decorator_does_not_attribute_setup_to_test(self):
         decorated = CANDIDATE.replace("class Cases", """\
 from functools import wraps
