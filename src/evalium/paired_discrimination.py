@@ -6,7 +6,8 @@ from fractions import Fraction
 from pathlib import Path
 
 from .case import sha
-from .discrimination import candidate_reference, outcome, variant_outcome
+from .discrimination.outcomes import outcome, variant_outcome
+from .discrimination.scoring import candidate_reference
 from .study import read_frozen
 
 ARMS = ("guided", "judge")

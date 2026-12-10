@@ -6,7 +6,8 @@ import unittest
 
 from evalium.agent import select_candidate
 from evalium.contrast import changed_predicates, disagreement_examples
-from evalium.discrimination import compare_developer_variants, outcome, panel_metrics
+from evalium.discrimination.outcomes import outcome
+from evalium.discrimination.scoring import compare_developer_variants, panel_metrics
 from evalium.evaluation import reproduction_evidence
 from evalium.results import compare_models, summarize
 from evalium.study import stable_coverage
@@ -228,7 +229,7 @@ class ResearchHarnessTests(unittest.TestCase):
 
 class CausalOutcomeTests(unittest.TestCase):
     def test_corroborated_product_error_and_ambiguous_failures(self):
-        from evalium.discrimination import variant_outcome
+        from evalium.discrimination.outcomes import variant_outcome
 
         trace = 'Traceback:\n  File "/repo/core.py", line 9, in render\nValueError: unexpected input'
         failure = {"status": "error", "exception": "ValueError", "detail": trace,

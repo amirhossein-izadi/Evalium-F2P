@@ -9,7 +9,7 @@ from pathlib import Path
 
 from evalium.agent import generate_pair, select_candidate
 from evalium.case import Instance, prepare, sha
-from evalium.discrimination import measure, panel_file
+from evalium.discrimination.replay import measure, panel_file
 from evalium.provider import (
     ITERATIONS_PER_TURN,
     TURNS,

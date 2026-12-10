@@ -151,7 +151,7 @@ def test_native(configured):
         self.assertIn("AssertionError: wrong", failure["detail"])
 
     def test_multiple_subtests_require_matching_failed_parameters_across_replays(self):
-        from evalium.discrimination import outcome
+        from evalium.discrimination.outcomes import outcome
         from evalium.sandbox import reference_verdict
 
         # Equal messages and source lines distinguish only the failing parameters.

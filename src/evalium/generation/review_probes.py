@@ -10,7 +10,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from ..case import sha
-from ..discrimination import outcome
+from ..discrimination.outcomes import outcome
 from ..sandbox import Sandbox
 
 

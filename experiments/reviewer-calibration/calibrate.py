@@ -11,7 +11,7 @@ from tempfile import TemporaryDirectory
 
 from evalium.agent import generate_pair, select_candidate
 from evalium.case import sha
-from evalium.discrimination import outcome
+from evalium.discrimination.outcomes import outcome
 from evalium.generation.tools.submission import SubmitTest
 from evalium.provider import Provider
 from evalium.results import write_json

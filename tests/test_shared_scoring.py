@@ -44,7 +44,7 @@ class SharedScoringTests(unittest.TestCase):
                                          "equiv": {"observations": [self.pass_record]*3}}}]}
 
     def test_multiline_assertion_diffs_keep_the_whole_message(self):
-        from evalium.discrimination import outcome
+        from evalium.discrimination.outcomes import outcome
         event = {"test": self.test_id, "exception": "AssertionError", "in_test_body": True,
                  "status": "assertion_failure", "detail": "AssertionError: A != B\n- A\n+ B\n? ^\n\n"}
         self.assertEqual(outcome([event]*3, self.test_id), "rejected")

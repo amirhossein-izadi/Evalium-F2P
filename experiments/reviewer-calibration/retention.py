@@ -5,7 +5,7 @@ from pathlib import Path
 
 from calibrate import CHECKS, INSTANCE, wrong_value
 from evalium.case import sha
-from evalium.discrimination import outcome
+from evalium.discrimination.outcomes import outcome
 from evalium.results import write_json
 from evalium.verified import load_public, prepare_verified
 

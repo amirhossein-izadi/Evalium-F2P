@@ -6,11 +6,10 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from evalium.case import sha
-from evalium.discrimination import shared_feedback_edit
+from evalium.discrimination.replay import shared_feedback_edit
 from evalium.experiment import load_experiment
 from evalium.generation.behavior_judge import feedback, review_draft
 from evalium.generation.review_probes import (
-    check_gap,
     conversion,
     public_rivals,
     review_with_probe,

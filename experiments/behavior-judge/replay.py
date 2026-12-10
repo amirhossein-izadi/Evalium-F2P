@@ -9,7 +9,7 @@ from tempfile import TemporaryDirectory
 from run import ROOT, public_instance, study_sandbox
 
 from evalium.case import sha
-from evalium.discrimination import measure
+from evalium.discrimination.replay import measure
 from evalium.results import write_json
 from evalium.study import read_frozen
 from evalium.verified import load_public
