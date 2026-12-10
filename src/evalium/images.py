@@ -6,7 +6,7 @@ from pathlib import Path
 
 from .cache import file_lock, materialize
 from .case import sha
-from .environments.mirror import mirror_image
+from .environments.mirror import is_sha256, mirror_image, official_repositories
 from .environments.swebench import require_swebench
 
 PLATFORM = "linux/amd64"
@@ -23,6 +23,34 @@ class Image:
     environment_image: str
     mirror_reference: str | None = None
     manifest_digest: str | None = None
+
+
+@dataclass(frozen=True)
+class ImagePin:
+    image_id: str
+    manifest_digest: str
+
+    def __post_init__(self):
+        if not is_sha256(self.image_id) or not is_sha256(self.manifest_digest):
+            raise ValueError("Image ID and recorded registry manifest must both be sha256 digests")
+
+
+def reported_image_pin(reports):
+    """Read the common image identity from frozen generation reports."""
+    ids = {report.get("image_id") or report["image"] for report in reports}
+    digests = {report["image_manifest_digest"] for report in reports if report.get("image_manifest_digest")}
+    if len(ids) != 1 or len(digests) > 1:
+        raise ValueError("Compare candidates from the same immutable environment and manifest digest")
+    image_id, = ids
+    return ImagePin(image_id, digests.pop()) if digests else image_id
+
+
+def _official_manifest_digest(reference, item):
+    repositories = official_repositories(reference)
+    digests = {digest for entry in item.get("RepoDigests") or ()
+               for repository, _, digest in [entry.partition("@")]
+               if repository in repositories and is_sha256(digest)}
+    return next(iter(digests)) if len(digests) == 1 else None
 
 
 def recipe(cache, row, source):
@@ -83,7 +111,10 @@ def _resolve_mirror(reference, mirror, policy):
             return upstream, "cache_hit"
         if policy == "cached":
             raise ValueError(f"Required cached image unavailable with trusted digest: {mirror.reference}")
+    return _pull_mirror(mirror), "pulled_mirror"
 
+
+def _pull_mirror(mirror):
     try:
         subprocess.run(["docker", "pull", "--platform", PLATFORM, mirror.reference], check=True, timeout=3600)
     except subprocess.CalledProcessError as exc:
@@ -91,7 +122,25 @@ def _resolve_mirror(reference, mirror, policy):
     item = inspect(mirror.reference)
     if not item or mirror.reference not in (item.get("RepoDigests") or ()):
         raise ValueError(f"Pulled mirror image lacks the expected manifest digest: {mirror.reference}")
-    return item, "pulled_mirror"
+    return item
+
+
+def _resolve_pin(reference, pinned, source, policy):
+    image_id = pinned.image_id if isinstance(pinned, ImagePin) else pinned
+    digest = pinned.manifest_digest if isinstance(pinned, ImagePin) else None
+    item = inspect(image_id)
+    mirror = None
+    action = "cache_hit"
+    if item is None and digest and source == "published" and policy != "cached":
+        mirror = mirror_image(reference, recorded_digest=digest)
+        if mirror:
+            item = _pull_mirror(mirror)
+            action = "restored_mirror"
+    if item is None:
+        raise ValueError(f"Required cached image unavailable: {image_id}")
+    if item["Id"] != image_id:
+        raise ValueError(f"Expected immutable image {image_id}, found {item['Id']}")
+    return item, action, mirror, digest
 
 
 def resolve(cache: Path, spec, *, source="published", policy="missing", pinned=None):
@@ -105,15 +154,20 @@ def resolve(cache: Path, spec, *, source="published", policy="missing", pinned=N
     # Upstream builds can share base and environment tags across instances.
     owner = "upstream-build" if source == "build" else sha(reference.encode())
     with file_lock(locks / (owner + ".lock")):
+        if pinned:
+            item, action, restored, digest = _resolve_pin(reference, pinned, source, policy)
+            digest = digest or (_official_manifest_digest(reference, item) if source == "published" else None)
+            return Image(reference, item["Id"], source, action, item.get("RepoDigests") or [],
+                         spec.base_image_key, spec.env_image_key, restored.reference if restored else None, digest)
         if mirror:
             item, action = _resolve_mirror(reference, mirror, policy)
             return Image(reference, item["Id"], source, action, item["RepoDigests"],
                          spec.base_image_key, spec.env_image_key, mirror.reference, mirror.digest)
-        item = inspect(pinned or reference)
+        item = inspect(reference)
         action = "cache_hit"
-        if item is None or (policy == "refresh" and not pinned):
-            if policy == "cached" or pinned:
-                raise ValueError(f"Required cached image unavailable: {pinned or reference}")
+        if item is None or policy == "refresh":
+            if policy == "cached":
+                raise ValueError(f"Required cached image unavailable: {reference}")
             if source == "build":
                 build_layers(spec)
                 action = "built"
@@ -123,7 +177,6 @@ def resolve(cache: Path, spec, *, source="published", policy="missing", pinned=N
             item = inspect(reference)
             if item is None:
                 raise RuntimeError(f"Image provisioning did not produce {reference}")
-        if pinned and item["Id"] != pinned:
-            raise ValueError(f"Expected immutable image {pinned}, found {item['Id']}")
+        digest = _official_manifest_digest(reference, item) if source == "published" else None
         return Image(reference, item["Id"], source, action, item.get("RepoDigests") or [],
-                     spec.base_image_key, spec.env_image_key)
+                     spec.base_image_key, spec.env_image_key, manifest_digest=digest)

@@ -10,6 +10,7 @@ from pathlib import Path
 
 from ..case import Instance, prepare, sha
 from ..developer_selectors import developer_panel, frozen_patch_paths
+from ..images import reported_image_pin
 from ..sandbox import Sandbox
 from ..study import VERIFIED_PARQUET_SHA256, compare_instance, read_frozen
 from .outcomes import PANEL_REPEATS, outcome
@@ -163,10 +164,11 @@ def discriminate(args):
         from ..verified import load_public, prepare_verified
         row, = load_public(args.cache, [instance_id])
         reports = [json.loads((args.frozen / entry["report"]).read_bytes()) for entry in matching]
-        images = {(r.get("image_id") or r["image"], r.get("image_source", "published")) for r in reports}
-        if len(images) != 1:
+        sources = {record.get("image_source", "published") for record in reports}
+        if len(sources) != 1:
             raise ValueError("Compare candidates from the same immutable environment in a discrimination panel")
-        pinned, source = images.pop()
+        source, = sources
+        pinned = reported_image_pin(reports)
         with prepare_verified(args.cache, row, pinned=pinned, source=source) as (_, sandbox, options):
             for option in options:
                 sandbox.native_panel = option

@@ -1,9 +1,30 @@
 """Exclusive worker ownership and recovery of a persisted Verified cohort."""
-from contextlib import contextmanager
 import fcntl
 import json
+from contextlib import contextmanager
 
 from .artifacts import write_json
+
+_UNPAID_PHASES = {"prepare_environment", "preflight", "control"}
+_RUNNER_FAILURES = {"timeout", "runner_error"}
+
+
+def retryable_before_generation(record):
+    """Retry only failures recorded before the durable model-call boundary."""
+    if record.get("phase") not in _UNPAID_PHASES or record.get("runs"):
+        return False
+    status = record.get("status")
+    if status == "error":
+        return True
+    if status == "preflight_failed":
+        return any(ob.get("status") in _RUNNER_FAILURES
+                   for attempt in record.get("panel_attempts", []) for ob in attempt.get("observations", []))
+    if status == "control_failed":
+        control = record.get("control", {})
+        p2p = control.get("p2p", {})
+        observations = [*control.get("observations", []), *p2p.get("baseline", []), p2p.get("with_candidate", {})]
+        return any(ob.get("status") in _RUNNER_FAILURES for ob in observations)
+    return False
 
 
 @contextmanager
@@ -38,9 +59,10 @@ def recovery_record(case_dir, arms):
     record = json.loads(path.read_text())
     if record.get("instance") != case_dir.name:
         raise ValueError(f"Checkpoint has the wrong instance ID in {case_dir}")
-    if record.get("finished") or record["phase"] == "complete":
+    phase = record["phase"]
+    if phase == "complete" or (record.get("finished") and not retryable_before_generation(record)):
         return record
-    if record["phase"] == "paired_generation":
+    if phase == "paired_generation":
         pair = case_dir / "pair.json"
         if pair.exists():
             result = json.loads(pair.read_text())
@@ -56,6 +78,10 @@ def recovery_record(case_dir, arms):
         record["finished"] = True
         write_json(path, record)
         return record
+    if phase not in _UNPAID_PHASES or record.get("runs") or any(
+        (case_dir / name).exists() for name in ("pair.json", "draft", *arms)
+    ):
+        raise ValueError(f"Cannot establish that {case_dir.name} stopped before generation; refusing automatic retry")
     # Preparation and control replay make no model calls. Keep the abandoned
     # checkpoint as evidence before rematerializing this instance.
     history = case_dir / "restarts"

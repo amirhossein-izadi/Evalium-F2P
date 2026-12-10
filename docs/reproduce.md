@@ -24,9 +24,13 @@ export EVALIUM_IMAGE_DIGESTS_FILE=/srv/evalium/config/official-image-digests.jso
 
 The JSON object maps each original tagged SWE-bench reference to its trusted **registry manifest digest**, obtained from Docker Hub or a release operator who verified the original. For example, the key for Requests #2931 is `swebench/sweb.eval.x86_64.psf_1776_requests-2931:latest`, and its value must be `sha256:` followed by 64 lowercase hex characters. Take the digest from the official registry reference or its trusted `RepoDigests` record.
 
-The worker pulls `mirror/official-repository@sha256:…` for linux/amd64 and verifies the exact repository digest reported by Docker before using the image. A missing lock entry or a mismatch stops provisioning. `cached` permits an existing mirror reference or an upstream tag with the trusted digest and performs no pulls. Replays pinned to an existing image ID keep their recorded image. Source-built images use their existing path.
+The worker pulls `mirror/official-repository@sha256:…` for linux/amd64 and verifies the exact repository digest reported by Docker before using the image. A missing lock entry or a mismatch stops provisioning. `cached` permits an existing mirror reference or an upstream tag with the trusted digest and performs no pulls. When a pinned image is missing, a worker with network image policy and a configured mirror can pull the registry digest recorded alongside the image ID. It verifies both identities and ignores newer lock-file entries for that pin. Older ID-only pins still require the recorded image in the Docker cache. Source-built images use their existing path.
 
 The official worker requires the pinned SWE-bench release and its harness interfaces. `evalium doctor` shows the compatibility result. An incompatible installation can be restored with `uv sync --locked --extra verified`.
+
+### Resume after a provisioning failure
+
+Use the same manifest and output directory with `--resume`. Before generation, recorded preparation errors and transient runner failures can be retried, with the old checkpoint preserved under the instance's `restarts/` directory. A slot that reached generation keeps its previous outcome or resumes from an already completed pair report. The worker won't send another model request for that slot. Experiments wait to freeze tests and open developer evidence while a pre-generation retry is pending. An already sealed experiment resumes its post-freeze evaluation only.
 
 ### Draft access context
 

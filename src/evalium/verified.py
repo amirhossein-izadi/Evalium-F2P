@@ -7,6 +7,7 @@ import platform
 import re
 import subprocess
 import time
+from copy import copy
 
 from .artifacts import write_json
 from .case import sha
@@ -23,6 +24,7 @@ from .environments.verified import (
     mode_only_changes,
     prepare_verified,
 )
+from .images import ImagePin
 from .observability import span
 from .results import summarize
 
@@ -66,13 +68,18 @@ def evaluate_instance(args, row, case_dir, provider, control):
     try:
         pins = getattr(args, "image_pins", None)
         locked = json.loads(pins.read_text()) if pins and pins.exists() else {}
+        entry = locked.get(row["instance_id"])
+        pinned = ImagePin(**entry) if isinstance(entry, dict) else entry
         with prepare_verified(args.cache, row, args.pull, source=args.image_source, policy=args.image_policy,
-                              pinned=locked.get(row["instance_id"])) as (image, sandbox, options):
-            if pins and row["instance_id"] not in locked:
-                locked[row["instance_id"]] = sandbox.image
+                              pinned=pinned) as (image, sandbox, options):
+            digest = sandbox.provisioning.get("manifest_digest")
+            if pins and (entry is None or digest and isinstance(entry, str)):
+                locked[row["instance_id"]] = {"image_id": sandbox.image, "manifest_digest": digest} if digest else sandbox.image
                 write_json(pins, locked)
             record.update(image_source=args.image_source, provisioning=sandbox.provisioning, image=image, image_id=sandbox.image, base_commit=row["base_commit"],
                           patch_sha256=sha(row["patch"].encode()), phase="preflight")
+            if digest:
+                record["image_manifest_digest"] = digest
             record["panel_attempts"] = []
             record["status"] = "no_preexisting_test_found" if not options else "preflight_failed"
             for option in options:
@@ -98,7 +105,8 @@ def evaluate_instance(args, row, case_dir, provider, control):
                     key: record[key] for key in (
                         "instance", "dataset_revision", "base_commit", "patch_sha256", "image", "image_id", "image_source"
                     )
-                }, preflight_head=next(ob for ob in record["preflight"] if ob["revision"] == "head"),
+                } | ({"image_manifest_digest": digest} if digest else {}),
+                   preflight_head=next(ob for ob in record["preflight"] if ob["revision"] == "head"),
                    contrast=args.contrast, contrast_mode=args.contrast_mode, judge=getattr(args, "judge", False),
                    calls_per_stage=getattr(args, "calls_per_stage", None) or MATCHED_CALLS,
                    refinement_protocol=getattr(args, "refinement_protocol", "legacy"), base_examples=args.base_examples,
@@ -171,6 +179,9 @@ def verified(args, output):
     spec["host"] = {"platform": platform.platform(), "machine": platform.machine(),
                     "cpu_count": os.cpu_count(), "python": platform.python_version()}
     output = output.resolve()
+    if getattr(args, "image_pins", None) is None:
+        args = copy(args)
+        args.image_pins = output / "images.json"
     with cohort_directory(output, args.resume):
         manifest_path = output / "cohort.json"
         previous = json.loads(manifest_path.read_text()) if args.resume else {}
@@ -252,6 +263,7 @@ def evaluate_submission(args):
         "instance": row["instance_id"], "dataset_revision": DATASET_REVISION,
         "base_commit": row["base_commit"], "patch_sha256": sha(row["patch"].encode()),
         "candidate_sha256": sha(candidate), "image_id": record.get("image_id"),
+        **({"image_manifest_digest": record["image_manifest_digest"]} if "image_manifest_digest" in record else {}),
         "image_source": args.image_source, "status": record["status"], "phase": record["phase"],
         "verdict": score.get("verdict", "environment_unavailable"), "score": score,
     })

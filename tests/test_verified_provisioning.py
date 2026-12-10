@@ -87,6 +87,39 @@ def test_mirror_pull_error_does_not_try_a_mutable_tag(monkeypatch, digest_lock):
     assert [args.args[0][-1] for args in pull.call_args_list] == [MIRRORED]
 
 
+@pytest.mark.parametrize("wrong_id", [False, True])
+def test_evicted_pin_uses_original_digest_even_when_the_lock_has_changed(monkeypatch, digest_lock, wrong_id):
+    digest_lock.write_text(json.dumps({REFERENCE: IMAGE_ID}))
+    inspect = Mock(side_effect=[None, {"Id": DIGEST if wrong_id else IMAGE_ID, "RepoDigests": [MIRRORED]}])
+    pull = Mock()
+    monkeypatch.setattr(images, "inspect", inspect)
+    monkeypatch.setattr(images.subprocess, "run", pull)
+    pin = images.ImagePin(IMAGE_ID, DIGEST)
+    if wrong_id:
+        with pytest.raises(ValueError, match="Expected immutable image"):
+            images.resolve(digest_lock.parent, SPEC, pinned=pin)
+    else:
+        result = images.resolve(digest_lock.parent, SPEC, pinned=pin)
+        assert (result.image_id, result.manifest_digest, result.action) == (IMAGE_ID, DIGEST, "restored_mirror")
+    assert [args.args[0] for args in inspect.call_args_list] == [IMAGE_ID, MIRRORED]
+    pull.assert_called_once_with(["docker", "pull", "--platform", "linux/amd64", MIRRORED], check=True, timeout=3600)
+
+
+def test_cache_only_pin_never_pulls(monkeypatch, digest_lock):
+    monkeypatch.setattr(images, "inspect", Mock(return_value=None))
+    pull = Mock()
+    monkeypatch.setattr(images.subprocess, "run", pull)
+    with pytest.raises(ValueError, match="Required cached image unavailable"):
+        images.resolve(digest_lock.parent, SPEC, policy="cached", pinned=images.ImagePin(IMAGE_ID, DIGEST))
+    pull.assert_not_called()
+
+
+def test_published_image_records_the_upstream_manifest_digest(monkeypatch, tmp_path):
+    monkeypatch.delenv("EVALIUM_IMAGE_MIRROR", raising=False)
+    monkeypatch.setattr(images, "inspect", Mock(return_value={"Id": IMAGE_ID, "RepoDigests": [UPSTREAM, MIRRORED]}))
+    assert images.resolve(tmp_path, SPEC).manifest_digest == DIGEST
+
+
 def test_wrong_swebench_version_stops_verified_before_dataset_or_docker(monkeypatch, tmp_path):
     monkeypatch.setattr(swebench, "version", lambda _: "5.0.0")
     load = Mock()

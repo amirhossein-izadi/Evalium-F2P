@@ -1,15 +1,16 @@
 """Freeze generated tests before accessing developer test patches."""
-from contextlib import contextmanager
-from dataclasses import replace
 import json
-from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+from contextlib import contextmanager
+from dataclasses import replace
+from pathlib import Path
 
 from .case import Instance, available_cases, prepare, sha
-from .sandbox import Sandbox, reference_verdict
 from .coverage import stable_coverage
+from .images import reported_image_pin
+from .sandbox import Sandbox, reference_verdict
 
 VERIFIED_PARQUET_SHA256 = "a45b1fe4e2f0c8390b2b2938ac83e92ed5979000856808f3679c07812e9e6dcd"
 
@@ -116,7 +117,11 @@ def compare_instance(frozen, rows, original, sandbox, native):
     patch = original["test_patch"].encode()
     report = {"instance": instance_id, "developer_patch_sha256": sha(patch),
               "developer_tests": selectors, "image_id": sandbox.image}
-    from .developer_selectors import developer_panel, frozen_patch_paths, selector_observations
+    from .developer_selectors import (
+        developer_panel,
+        frozen_patch_paths,
+        selector_observations,
+    )
     paths = frozen_patch_paths(sandbox.case.base, patch)
     selection = developer_panel(native, selectors, changed_files=paths)
     if selection is None:
@@ -220,8 +225,10 @@ def compare_developer(frozen: Path, dataset: Path, output: Path, cache: Path, im
             if row["instance"] == instance_id:
                 record = json.loads((frozen / row["report"]).read_bytes())
                 identity = (record.get("image_id") or record["image"], record.get("image_source", "published"))
-                groups.setdefault(identity, []).append(row)
-        for (pinned, source), matched in groups.items():
+                groups.setdefault(identity, []).append((row, record))
+        for (_, source), matches in groups.items():
+            matched, reports = zip(*matches, strict=True)
+            pinned = reported_image_pin(reports) if official else None
             with comparison_sandbox(instance_id, cache, image, official, pinned=pinned, source=source) as (sandbox, native):
                 comparisons.append(compare_instance(frozen, matched, original, sandbox, native))
         pending = output / "comparison.pending"

@@ -11,7 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from .artifacts import write_json
 from .behavior_overlap import write_behavior_overlap
 from .case import sha
-from .cohort import cohort_directory
+from .cohort import cohort_directory, retryable_before_generation
 from .environments.swebench import require_swebench
 from .generation.access_context import DraftAccess
 from .generation.prompts import PromptProfile, prompt_manifest
@@ -159,6 +159,9 @@ def execute_models(plan, panels, output, cache, secrets_file):
     write_json(report_path, report)
     candidates = []
     complete = True
+    frozen = output / "frozen"
+    sealed = frozen.is_dir()
+    pending = []
     for model in plan.models:
         destination = output / "models" / model.label
         args = SimpleNamespace(instances=plan.instances, cache=cache, model=model.model, control=None,
@@ -169,24 +172,36 @@ def execute_models(plan, panels, output, cache, secrets_file):
             writer_settings=model.writer_settings.model_dump(exclude_none=True) if model.writer_settings else None,
             secrets_file=secrets_file, budget_usd=model.budget_usd, resume=(destination / "cohort.json").exists())
         with span("model.cohort", model=model.model) as fields:
-            result = verified(args, destination)
-            fields["outcome"] = "complete" if result == 0 else "complete_with_gaps"
-        complete = complete and result == 0
-        summary = json.loads((destination / "summary.json").read_text())
+            if not sealed:
+                verified(args, destination)
+            summary = json.loads((destination / "summary.json").read_text())
+            model_complete = summary["infrastructure_counts"] == {"ready": len(plan.instances)}
+            fields["outcome"] = "complete" if model_complete else "complete_with_gaps"
+        complete = complete and model_complete
         report["models"][model.label] = summary
         for instance in summary["instances"]:
+            case_dir = destination / instance["instance"]
+            checkpoint = case_dir / "result.json"
+            if not sealed and checkpoint.exists() and retryable_before_generation(json.loads(checkpoint.read_text())):
+                pending.append({"model": model.label, "instance": instance["instance"]})
             for arm, outcome in instance["arms"].items():
                 if outcome["status"] == "evaluated":
-                    candidates.append(destination / instance["instance"] / arm)
+                    candidates.append(case_dir / arm)
         write_json(report_path, report)
     report["paired_model_comparisons"] = compare_models(report["models"])
+    if pending:
+        report.update(stage="awaiting_pre_generation_retry", machine_stage="complete_with_gaps",
+                      pre_generation_retries_pending=pending)
+        write_json(report_path, report)
+        return report
+    if sealed:
+        return evaluate_frozen(plan, panels, output, cache, report, complete)
     if not candidates:
         report["stage"] = "no_candidates"
         if panels and plan.compare_originals:
             report["behavior_overlap"] = write_behavior_overlap(plan, panels, output, [])
         write_json(report_path, report)
         return report
-    frozen = output / "frozen"
     publish_stage(frozen, lambda stage: freeze(candidates, stage, cache))
     return evaluate_frozen(plan, panels, output, cache, report, complete)
 
@@ -227,7 +242,7 @@ def evaluate_frozen(plan, panels, output, cache, report, complete):
             continue
         dest = output / "panels" / instance
         dest.parent.mkdir(exist_ok=True)
-        def audit(stage):
+        def audit(stage, panel=panel):
             discriminate(SimpleNamespace(frozen=frozen, panel=panel, output=stage, cache=cache, official=True,
                                          developer_dataset=dataset if plan.compare_originals else None))
         publish_stage(dest, audit)

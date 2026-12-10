@@ -1,17 +1,17 @@
 """Exercise the worker entry point with a synthetic PR and in-process adapters."""
-from contextlib import contextmanager, ExitStack
-from pathlib import Path
-import tempfile
-from types import SimpleNamespace
-import unittest
-from unittest.mock import patch
 import json
+import tempfile
+import unittest
+from contextlib import ExitStack, contextmanager
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
 
 from evalium.case import sha
 from evalium.experiment import load_experiment, run_experiment
+from evalium.images import ImagePin
 from evalium.results import write_json
 from evalium.study import read_frozen
-
 
 MANIFEST = """
 version = 1
@@ -30,8 +30,9 @@ SOURCE = b"def test_total(self):\n    self.assertEqual(total(), 7)\n"
 
 
 class Adapter:
-    image = "sha256:fixture"
-    provisioning = {"source": "published", "action": "cache_hit"}
+    image = "sha256:" + "a" * 64
+    digest = "sha256:" + "b" * 64
+    provisioning = {"source": "published", "action": "cache_hit", "manifest_digest": digest}
 
     def observe(self, revision, candidate, mode="candidate"):
         return {"revision": revision, "test": "test_total", "status": "passed",
@@ -52,6 +53,8 @@ class ExperimentTests(unittest.TestCase):
         @contextmanager
         def prepare(cache, row, pull, *, source, policy, pinned):
             events.append(("environment", pinned))
+            if len(events) == 3:
+                raise ValueError("temporary mirror failure")
             yield "synthetic:latest", Adapter(), [{"target": "old_test"}]
 
         def agent(sandbox, provider, output, arms, contrast_mode, *, base_examples, prompt_profile, evidence_router,
@@ -101,13 +104,27 @@ class ExperimentTests(unittest.TestCase):
             stack.enter_context(patch("evalium.agent.generate_pair", agent))
             stack.enter_context(patch("evalium.experiment.compare_developer", original_tests))
             self.assertEqual(run_experiment(config, out, root / "cache", None, False), 1)
+            pin = ImagePin(Adapter.image, Adapter.digest)
             self.assertEqual(events, [("environment", None), ("generation", "fake-one"),
-                                     ("environment", "sha256:fixture"), ("generation", "fake-two"), ("originals", 6)])
+                                     ("environment", pin)])
+            self.assertFalse((out / "frozen").exists())
+            self.assertEqual(json.loads((out / "results.json").read_text())["stage"], "awaiting_pre_generation_retry")
+            self.assertEqual(json.loads((out / "images.json").read_text()), {
+                "sample__calc-1": {"image_id": pin.image_id, "manifest_digest": pin.manifest_digest},
+            })
             self.assertEqual(run_experiment(config, out, root / "cache", None, True), 1)
-            self.assertEqual(len(events), 5)
+            self.assertEqual(events, [("environment", None), ("generation", "fake-one"), ("environment", pin),
+                                     ("environment", pin), ("generation", "fake-two"), ("originals", 6)])
+            archived = out / "models/second/sample__calc-1/restarts/checkpoint-1.json"
+            self.assertEqual(json.loads(archived.read_text())["detail"], "temporary mirror failure")
+            for entry in read_frozen(out / "frozen"):
+                saved = json.loads((out / "frozen" / entry["report"]).read_text())
+                self.assertEqual(saved["image_manifest_digest"], Adapter.digest)
+            self.assertEqual(run_experiment(config, out, root / "cache", None, True), 1)
+            self.assertEqual(len(events), 6)
             from evalium.observability.journal import status
             snapshot = status(out, timeline=True)
-            self.assertEqual(snapshot["attempts"], 2)
+            self.assertEqual(snapshot["attempts"], 3)
             self.assertEqual(snapshot["operations"]["candidate.score"], 6)
             self.assertEqual(snapshot["operations"]["artifact.frozen"], 1)
             self.assertTrue(all(r["worker_sha256"] for r in snapshot["timeline"] if r["operation"] == "experiment"))

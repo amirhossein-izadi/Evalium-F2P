@@ -1,12 +1,16 @@
 """Exercise worker orchestration without Docker, PR source code or model calls."""
 import json
-from pathlib import Path
 import tempfile
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from evalium.cohort import cohort_directory, recovery_record
+from evalium.cohort import (
+    cohort_directory,
+    recovery_record,
+    retryable_before_generation,
+)
 from evalium.results import write_json
 from evalium.verified import DATASET_REVISION, verified
 
@@ -28,6 +32,31 @@ class CohortTests(unittest.TestCase):
             record = recovery_record(root, ["baseline", "guided"])
             self.assertEqual(record["status"], "interrupted_generation")
             self.assertEqual(recovery_record(root, ["baseline", "guided"]), record)
+
+    def test_retry_requires_checkpoint_and_disk_to_agree_before_generation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            record = {"instance": root.name, "phase": "prepare_environment", "status": "error", "finished": True}
+            path = root / "result.json"
+            write_json(path, record)
+            self.assertIsNone(recovery_record(root, ["baseline", "guided"]))
+            self.assertEqual(json.loads((root / "restarts/checkpoint-1.json").read_text()), record)
+            (root / "draft").mkdir()
+            with self.assertRaisesRegex(ValueError, "refusing automatic retry"):
+                recovery_record(root, ["baseline", "guided"])
+            write_json(path, {**record, "phase": "paired_generation"})
+            self.assertEqual(recovery_record(root, ["baseline", "guided"])["status"], "error")
+
+    def test_only_runner_failures_make_a_completed_control_or_preflight_retryable(self):
+        for status in ("timeout", "assertion_failure"):
+            for record in (
+                {"phase": "preflight", "status": "preflight_failed",
+                 "panel_attempts": [{"observations": [{"status": status}]}]},
+                {"phase": "control", "status": "control_failed", "control": {
+                    "p2p": {"with_candidate": {"status": status}},
+                }},
+            ):
+                self.assertIs(retryable_before_generation(record), status == "timeout")
 
     def test_completed_pair_after_interruption_is_recovered(self):
         with tempfile.TemporaryDirectory() as tmp:
