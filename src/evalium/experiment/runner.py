@@ -11,6 +11,7 @@ from ..case import sha
 from ..cohort import cohort_directory, retryable_before_generation
 from ..environments.swebench import require_swebench
 from ..observability import recording, span
+from ..observability.journal import worker_digest
 from ..results import compare_models
 from ..study import compare_developer, freeze, read_frozen
 from ..verified import verified
@@ -102,6 +103,9 @@ def execute_models(plan, panels, output, cache, secrets_file):
         report.update(stage="awaiting_pre_generation_retry", machine_stage="complete_with_gaps",
                       pre_generation_retries_pending=pending)
         write_json(report_path, report)
+        if candidates:
+            report["partial_evaluation"] = evaluate_partial(candidates, plan, output, cache)
+            write_json(report_path, report)
         return report
     if sealed:
         return evaluate_frozen(plan, panels, output, cache, report, complete)
@@ -113,6 +117,36 @@ def execute_models(plan, panels, output, cache, secrets_file):
         return report
     publish_stage(frozen, lambda stage: freeze(candidates, stage, cache))
     return evaluate_frozen(plan, panels, output, cache, report, complete)
+
+
+def evaluate_partial(candidates, plan, output, cache):
+    """Freeze terminal candidates without sealing slots that still need generation."""
+    fingerprints = [
+        [source.relative_to(output).as_posix(), sha((source / "report.json").read_bytes()),
+         sha((source / "selected.py").read_bytes())]
+        for source in sorted(candidates)
+    ]
+    worker_sha256 = worker_digest()
+    key = sha(json.dumps([worker_sha256, fingerprints], separators=(",", ":")).encode())
+    root = output / "partial" / key
+    root.mkdir(parents=True, exist_ok=True)
+    frozen = root / "frozen"
+    publish_stage(frozen, lambda stage: freeze(candidates, stage, cache))
+    entries = read_frozen(frozen)
+    result = {
+        "status": "provisional",
+        "worker_sha256": worker_sha256,
+        "assigned_prs": len(plan.instances),
+        "instances_with_candidates": sorted({entry["instance"] for entry in entries}),
+        "frozen_candidates": len(entries),
+        "freeze": (frozen / "freeze.json").relative_to(output).as_posix(),
+    }
+    if plan.compare_originals:
+        dest = root / "developer"
+        dataset = cache / "verified.parquet"
+        publish_stage(dest, lambda stage: compare_developer(frozen, dataset, stage, cache, "", official=True))
+        result["developer_comparison"] = (dest / "comparison.json").relative_to(output).as_posix()
+    return result
 
 
 def evaluate_frozen(plan, panels, output, cache, report, complete):

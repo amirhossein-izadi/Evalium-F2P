@@ -41,7 +41,13 @@ def observe(mode, panel, changed, repo=Path("/repo"), candidate="/candidate.py")
             return collect(partial(run_panel, body_context=body_context), panel, changed, roots)
         except Exception:
             return {"status": "trace_error", "routes": []}
-    cov = None if _COVERAGE_ERROR else start_coverage(roots, __name__)
+    cov = None
+    coverage_error = _COVERAGE_ERROR
+    if not coverage_error and changed:
+        try:
+            cov = start_coverage(roots, changed, __name__)
+        except Exception as exc:
+            coverage_error = type(exc).__name__ + ": " + str(exc)
     try:
         if mode == "developer_combined":
             result = run_panel(panel["selected"], body_context)
@@ -59,7 +65,9 @@ def observe(mode, panel, changed, repo=Path("/repo"), candidate="/candidate.py")
         if cov is not None:
             cov.stop()
     if cov is None:
-        result.update(coverage_measured=False, test_body_coverage_measured=False, coverage_error=_COVERAGE_ERROR)
+        result.update(coverage_measured=False, test_body_coverage_measured=False)
+        if coverage_error:
+            result["coverage_error"] = coverage_error
         return result
     if not result.get("coverage_measured", True) or not result.get("panel", {}).get("coverage_measured", True):
         result.update(coverage_measured=False, test_body_coverage_measured=False)

@@ -16,6 +16,7 @@ from ..observability import span
 from ..panels import proposals
 from ..sandbox import Sandbox, added_lines
 from ..study import VERIFIED_PARQUET_SHA256
+from .build_artifacts import provision_artifacts
 
 PYTHON = "/opt/miniconda3/envs/testbed/bin/python"
 DATASET_REVISION = "c104f840cc67f8b6eec6f759ebc8b2693d585d4a"
@@ -49,11 +50,15 @@ def load_public(cache, ids):
     return [found[instance_id] for instance_id in ids]
 
 
-def image_run(image, *args, **kwargs):
-    return subprocess.run(
-        ["docker", "run", "--rm", "--pull=never", "--platform", PLATFORM, "--network", "none", image, *args],
-        timeout=120, check=True, **kwargs,
-    )
+def image_run(image, *args, mounts=(), timeout=120, **kwargs):
+    command = ["docker", "run", "--rm", "--pull=never", "--platform", PLATFORM, "--network", "none"]
+    if mounts:
+        command.extend(["--read-only", "--user", "65534:65534", "--cap-drop", "ALL",
+                        "--security-opt", "no-new-privileges", "--pids-limit", "256", "--memory", "4g",
+                        "--cpus", "4", "--tmpfs", "/tmp:rw,exec,nosuid,nodev,size=3g", "--env", "HOME=/tmp"])
+    for source, target in mounts:
+        command.extend(["--mount", f"type=bind,source={source.resolve()},target={target},readonly"])
+    return subprocess.run([*command, image, *args], timeout=timeout, check=True, **kwargs)
 
 
 def mode_only_changes(raw_delta):
@@ -112,6 +117,10 @@ def prepare_verified(cache, row, pull=False, *, source="published", policy="miss
         shutil.copytree(base, head)
         patch = row["patch"]
         subprocess.run(["git", "apply", "-"], input=patch.encode(), cwd=head, check=True)
+        with span("image.build_artifacts", instance=row["instance_id"]) as fields:
+            artifacts = provision_artifacts(cache, image_run, image_id, PYTHON, row["repo"],
+                                            revision, base, head, patch)
+            fields["outcome"] = "available" if artifacts else "not_required"
         library = root / "coverage"
         version = image_run(image_id, PYTHON, "-c",
                             "import sys; print(f'{sys.version_info.major}.{sys.version_info.minor}')",
@@ -135,4 +144,6 @@ def prepare_verified(cache, row, pull=False, *, source="published", policy="miss
         sandbox = Sandbox(case, image_id, platform=PLATFORM, python=PYTHON,
                           native_panel=options[0] if options else None)
         sandbox.provisioning = {**asdict(image), "source_archive_cache_hit": hit, "source_tree": base_tree}
+        if artifacts:
+            sandbox.provisioning["build_artifacts"] = artifacts
         yield image.reference, sandbox, options

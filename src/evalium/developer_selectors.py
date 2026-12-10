@@ -52,11 +52,19 @@ def developer_panel(native, selectors, *, changed_files=None):
     if (not selectors or any(not isinstance(s, str) or not s for s in selectors)
             or len(set(selectors)) != len(selectors)):
         return None
-    if "pytest" in native:
+    command = native.get("command", [])
+    current_env_tox = (native.get("family") == "tox" and "--current-env" in command
+                       and command[-2:-1] == ["--"])
+    if "pytest" in native or current_env_tox:
         for selector in selectors:
             path = PurePosixPath(selector.split("::")[0])
-            if "::" not in selector or path.is_absolute() or ".." in path.parts or selector.startswith("-"):
+            if ("::" not in selector or path.suffix != ".py" or path.is_absolute()
+                    or ".." in path.parts or selector.startswith("-")):
                 return None
+        if current_env_tox:
+            # Evaluate exact pytest IDs in the same testbed interpreter. Keep
+            # the original tox command for the independent pre-existing panel.
+            return {"pytest": list(selectors), "options": [], "env": native.get("env", {})}
         return {**native, "pytest": list(selectors)}
     if native.get("family") == "sympy":
         from .sympy_selectors import sympy_selector
@@ -68,7 +76,6 @@ def developer_panel(native, selectors, *, changed_files=None):
         return panel
     if native.get("family") != "django":
         return None
-    command = native.get("command", [])
     if not command or not re.fullmatch(IDENTIFIER + r"(?:\." + IDENTIFIER + r"){1,}", command[-1], re.ASCII):
         return None
     labels = {selector: django_label(selector) for selector in selectors}

@@ -2,6 +2,7 @@
 
 import inspect
 import os
+from glob import escape
 
 
 COVERAGE_ERROR = os.environ.get("EVALIUM_COVERAGE_UNAVAILABLE")
@@ -12,7 +13,8 @@ if not COVERAGE_ERROR:
     try:
         from coverage import Coverage, CoveragePlugin
         from coverage.python import PythonFileReporter
-    except (ImportError, OSError) as exc:
+    except Exception as exc:
+        # Coverage is optional even when a wheel imports on newer interpreters.
         COVERAGE_ERROR = type(exc).__name__
 
 
@@ -46,9 +48,11 @@ class TestBodyContext(CoveragePlugin):
         self.code = None
 
 
-def start_coverage(roots, plugin):
-    cov = Coverage(data_file=None, config_file=False, timid=True, branch=True,
-                   include=[str(root / "*") for root in roots])
+def start_coverage(roots, changed, plugin):
+    # Only these files contribute to the score. Native wheels can use the C
+    # tracer and pure Python wheels fall back to their available tracer.
+    cov = Coverage(data_file=None, config_file=False, branch=True,
+                   include=[escape(str(root / name)) for root in roots for name in changed])
     cov.set_option("run:plugins", [plugin])
     cov.start()
     return cov

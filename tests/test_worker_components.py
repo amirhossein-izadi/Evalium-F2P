@@ -171,3 +171,20 @@ class VerdictTests(unittest.TestCase):
                 observations = [{"revision": revision, "status": status}
                                 for revision, statuses in [("base", base), ("head", head)] for status in statuses]
                 self.assertEqual(verdict({"observations": observations}), expected)
+
+
+class DjangoCandidateTests(unittest.TestCase):
+    def test_explicit_configuration_takes_precedence_and_implicit_auth_is_available(self):
+        from evalium.worker.django_candidate import configure_candidate
+
+        settings = Mock(configured=False)
+        django = SimpleNamespace(setup=Mock())
+        modules = {"django": django, "django.conf": SimpleNamespace(settings=settings)}
+        with patch.dict("sys.modules", modules), patch.dict("os.environ", {}, clear=True):
+            configure_candidate("from django.conf import settings as local\nlocal.configure(INSTALLED_APPS=[])\n")
+            settings.configure.assert_not_called()
+            django.setup.assert_not_called()
+            configure_candidate("from django.contrib.auth.forms import AuthenticationForm\n")
+        self.assertEqual(settings.configure.call_args.kwargs["INSTALLED_APPS"],
+                         ["django.contrib.contenttypes", "django.contrib.auth"])
+        django.setup.assert_called_once()

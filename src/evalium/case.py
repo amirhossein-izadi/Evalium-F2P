@@ -18,8 +18,8 @@ INSTANCE = "psf__requests-1142"
 MANIFESTS = Path(__file__).with_name("cases")
 COVERAGE_URL = "https://files.pythonhosted.org/packages/fb/b2/f655700e1024dec98b10ebaafd0cedbc25e40e4abe62a3c8e2ceef4f8f0a/coverage-7.6.12-py3-none-any.whl"
 COVERAGE_HASH = "eb8668cfbc279a536c633137deeb9435d2962caec279c3f8cf8b91fff6ff8953"
-# coverage 7.6.12 requires Python >= 3.8. Older Verified images (e.g. Django on
-# 3.6) need the last compatible 6.2 wheels; observe.py uses only APIs present there.
+# The 7.6.12 pure Python wheel imports type[str], which fails on Python 3.8.
+# Use the verified 7.4.4 wheel on 3.8 and coverage 6.2 on 3.6/3.7.
 COVERAGE_WHEELS = {
     (3, 6): (
         "coverage-6.2-cp36.whl",
@@ -30,6 +30,11 @@ COVERAGE_WHEELS = {
         "coverage-6.2-cp37.whl",
         "https://files.pythonhosted.org/packages/e2/78/e7f9f4e28c237f3909ed184939cae5bf19e6507459185286afcacb730578/coverage-6.2-cp37-cp37m-manylinux_2_5_x86_64.manylinux1_x86_64.manylinux_2_12_x86_64.manylinux2010_x86_64.whl",
         "cfd9386c1d6f13b37e05a91a8583e802f8059bebfccde61a418c5808dea6bbfa",
+    ),
+    (3, 8): (
+        "coverage-7.4.4-cp38.whl",
+        "https://files.pythonhosted.org/packages/ad/6a/7eebb71ebdf5e56b6da69e5ca8f05b743e054ce9d4dfd440dbcb3f9be0f0/coverage-7.4.4-cp38-cp38-manylinux_2_5_x86_64.manylinux1_x86_64.manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
+        "a4cdc86d54b5da0df6d3d3a2f0b710949286094c3a6700c21e9015932b81447e",
     ),
 }
 
@@ -74,7 +79,7 @@ def fetch(cache: Path, name: str, url: str, expected: str) -> Path:
 def coverage_wheel_spec(python_version):
     """(filename, url, sha256) for a coverage wheel supporting the target Python."""
     version = tuple(python_version[:2])
-    if version >= (3, 8):
+    if version >= (3, 9):
         return "coverage-7.6.12.whl", COVERAGE_URL, COVERAGE_HASH
     if version in COVERAGE_WHEELS:
         return COVERAGE_WHEELS[version]

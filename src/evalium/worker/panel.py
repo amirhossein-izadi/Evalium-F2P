@@ -6,6 +6,7 @@ import re
 import subprocess
 import sys
 import traceback
+from unittest.mock import patch
 
 from ..developer_selectors import django_result, production_frames
 from .trace_access import run_native
@@ -18,7 +19,8 @@ def run_panel(selectors, body_context, *, inline=False):
     if isinstance(selectors, dict) and "command" in selectors:
         return run_native_panel(selectors, inline=inline)
     if isinstance(selectors, dict):
-        return run_pytest_panel(selectors["pytest"], selectors["options"], body_context)
+        with patch.dict(os.environ, selectors.get("env", {})):
+            return run_pytest_panel(selectors["pytest"], selectors["options"], body_context)
     return run_pytest_panel(selectors, [], body_context)
 
 

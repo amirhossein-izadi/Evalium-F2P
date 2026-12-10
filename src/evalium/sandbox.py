@@ -9,6 +9,7 @@ import uuid
 
 from .observability import span
 from .case import Case
+from .failure_paths import normalize_temp_paths
 
 
 def added_lines(patch: str) -> dict[str, list[int]]:
@@ -77,7 +78,7 @@ class Sandbox:
             mounts = [(snapshot, "/repo"), (worker / "observe.py", "/observe.py"),
                       (worker, "/worker-lib/evalium_runtime/worker"),
                       (test, "/candidate.py"), (self.case.coverage_lib, "/coverage-lib")]
-            for module in ("developer_selectors.py", "sympy_selectors.py"):
+            for module in ("developer_selectors.py", "failure_paths.py", "sympy_selectors.py"):
                 mounts.append((Path(__file__).with_name(module), "/worker-lib/evalium_runtime/" + module))
             if self.platform:
                 mounts.append((snapshot, "/testbed"))
@@ -115,7 +116,7 @@ def failure_signature(observation):
                 lines = lines[index:]
                 break
     return (observation.get("test"), kind, observation.get("test_line"),
-            observation.get("subtest_failure_digest"), "\n".join(lines))
+            observation.get("subtest_failure_digest"), normalize_temp_paths("\n".join(lines)))
 
 
 def reference_verdict(observations, instance):

@@ -30,7 +30,15 @@ The official worker requires the pinned SWE-bench release and its harness interf
 
 ### Resume after a provisioning failure
 
-Use the same manifest and output directory with `--resume`. Before generation, recorded preparation errors and transient runner failures can be retried, with the old checkpoint preserved under the instance's `restarts/` directory. A slot that reached generation keeps its previous outcome or resumes from an already completed pair report. The worker won't send another model request for that slot. Experiments wait to freeze tests and open developer evidence while a pre-generation retry is pending. An already sealed experiment resumes its post-freeze evaluation only.
+Use the same manifest and output directory with `--resume`. Before generation, recorded preparation errors and transient runner failures can be retried, with the old checkpoint preserved under the instance's `restarts/` directory. A slot that reached generation keeps its previous outcome or resumes from an already completed pair report.
+
+While retries are pending, `results.json` can point to a provisional freeze and developer comparison for completed candidates under `partial/`. Those artifacts preserve the original assigned PR count and the pending list. The main freeze and semantic review advance after retries finish. An already sealed experiment resumes its post-freeze evaluation only.
+
+### Compiled packages in official images
+
+The scikit-learn and Matplotlib adapters restore native extension files from the pinned image when its tracked bytes match the base revision. Matplotlib can also use the image's generated version module. For eligible Python-only changes, the head snapshot reuses the same build archive. Changes to build inputs trigger a separate, network-disabled build in the image. The provisioner records the artifact archive checksums and how each snapshot obtained them. A missing output or failed rebuild is an environment failure.
+
+Python 3.8 testbeds use a compatible coverage wheel. Coverage traces the changed production files and uses the native tracer when the wheel provides one. If the coverage library cannot load, base/head execution continues and coverage is marked unmeasured. Replay stability ignores random Python tempfile directory names in exception messages while preserving file names, line numbers and assertion contents.
 
 ### Draft access context
 

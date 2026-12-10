@@ -10,6 +10,8 @@ import traceback
 import unittest
 
 from ..developer_selectors import production_frames
+from ..failure_paths import normalize_temp_paths
+from .django_candidate import configure_candidate
 
 _ASSERT_EQUAL = unittest.TestCase.assertEqual.__code__
 
@@ -43,22 +45,7 @@ def load_candidate(path="/candidate.py"):
     # Candidates that set ROOT_URLCONF=__name__ resolve it through sys.modules.
     sys.modules.setdefault("test_candidate", module)
     source = Path(path).read_text(errors="ignore")
-    if "django" in source:
-        # Django TestCase subclasses cannot run under a bare unittest loader:
-        # settings must exist before override_settings/decorators apply. Use a
-        # throwaway in-memory configuration; candidates needing the project's
-        # own test settings still fail as errors, as they would without it.
-        try:
-            from django.conf import settings as django_settings
-            if not django_settings.configured:
-                django_settings.configure(
-                    DATABASES={"default": {"ENGINE": "django.db.backends.sqlite3", "NAME": ":memory:"}},
-                    INSTALLED_APPS=["django.contrib.contenttypes"],
-                    LANGUAGE_CODE="en-us", USE_I18N=True, SECRET_KEY="evalium-screening")
-                import django
-                django.setup()
-        except Exception:
-            pass
+    configure_candidate(source)
     spec.loader.exec_module(module)
     return unittest.defaultTestLoader.loadTestsFromModule(module)
 
@@ -130,7 +117,9 @@ def run_suite(suite, candidate, body_context):
                 or any(c["status"] != "assertion_failure" or not c["in_test_body"] for c in cases)):
             return unknown
         keys = sorted((c["subtest"], c["occurrence"], c["test_line"], c["message"]) for c in cases)
-        digest = sha256(json.dumps(keys, separators=(",", ":")).encode()).hexdigest()
+        normalized = sorted((normalize_temp_paths(test), occurrence, line, normalize_temp_paths(message))
+                            for test, occurrence, line, message in keys)
+        digest = sha256(json.dumps(normalized, separators=(",", ":")).encode()).hexdigest()
         # Store one readable representative trace and the exact identity of all
         # failures. Replay matching compares the digest across base/variant runs.
         failure = cases[0].copy()

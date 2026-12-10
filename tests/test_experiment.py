@@ -82,8 +82,9 @@ class ExperimentTests(unittest.TestCase):
 
         def original_tests(frozen, dataset, dest, cache, image, official):
             entries = read_frozen(frozen)
-            self.assertEqual({e["model"] for e in entries}, {"fake-one", "fake-two"})
-            self.assertEqual(len(entries), 6)
+            expected = {"fake-one"} if frozen.parent.parent.name == "partial" else {"fake-one", "fake-two"}
+            self.assertEqual({e["model"] for e in entries}, expected)
+            self.assertEqual(len(entries), 3 * len(expected))
             self.assertTrue(official)
             events.append(("originals", len(entries)))
             dest.mkdir()
@@ -106,27 +107,34 @@ class ExperimentTests(unittest.TestCase):
             self.assertEqual(run_experiment(config, out, root / "cache", None, False), 1)
             pin = ImagePin(Adapter.image, Adapter.digest)
             self.assertEqual(events, [("environment", None), ("generation", "fake-one"),
-                                     ("environment", pin)])
+                                     ("environment", pin), ("originals", 3)])
             self.assertFalse((out / "frozen").exists())
-            self.assertEqual(json.loads((out / "results.json").read_text())["stage"], "awaiting_pre_generation_retry")
+            partial = json.loads((out / "results.json").read_text())
+            self.assertEqual(partial["stage"], "awaiting_pre_generation_retry")
+            self.assertEqual(partial["pre_generation_retries_pending"], [{"model": "second", "instance": "sample__calc-1"}])
+            provisional = partial["partial_evaluation"]
+            self.assertEqual(provisional["status"], "provisional")
+            self.assertEqual(provisional["assigned_prs"], 1)
+            self.assertEqual(len(read_frozen((out / provisional["freeze"]).parent)), 3)
+            self.assertTrue((out / provisional["developer_comparison"]).is_file())
             self.assertEqual(json.loads((out / "images.json").read_text()), {
                 "sample__calc-1": {"image_id": pin.image_id, "manifest_digest": pin.manifest_digest},
             })
             self.assertEqual(run_experiment(config, out, root / "cache", None, True), 1)
             self.assertEqual(events, [("environment", None), ("generation", "fake-one"), ("environment", pin),
-                                     ("environment", pin), ("generation", "fake-two"), ("originals", 6)])
+                                     ("originals", 3), ("environment", pin), ("generation", "fake-two"), ("originals", 6)])
             archived = out / "models/second/sample__calc-1/restarts/checkpoint-1.json"
             self.assertEqual(json.loads(archived.read_text())["detail"], "temporary mirror failure")
             for entry in read_frozen(out / "frozen"):
                 saved = json.loads((out / "frozen" / entry["report"]).read_text())
                 self.assertEqual(saved["image_manifest_digest"], Adapter.digest)
             self.assertEqual(run_experiment(config, out, root / "cache", None, True), 1)
-            self.assertEqual(len(events), 6)
+            self.assertEqual(len(events), 7)
             from evalium.observability.journal import status
             snapshot = status(out, timeline=True)
             self.assertEqual(snapshot["attempts"], 3)
             self.assertEqual(snapshot["operations"]["candidate.score"], 6)
-            self.assertEqual(snapshot["operations"]["artifact.frozen"], 1)
+            self.assertEqual(snapshot["operations"]["artifact.frozen"], 2)
             self.assertTrue(all(r["worker_sha256"] for r in snapshot["timeline"] if r["operation"] == "experiment"))
             self.assertEqual(snapshot["open_spans"], [])
             report = json.loads((out / "results.json").read_text())

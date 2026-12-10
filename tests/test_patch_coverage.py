@@ -140,6 +140,28 @@ def test_native(configured):
             indent(body + "\n", "        ") + indent(extra, "    ")
         )
 
+    def test_tempfile_directory_identity_is_normalized_in_assertion_but_not_its_contents(self):
+        from evalium.sandbox import reference_verdict
+
+        self.write_subtests('import tempfile\nwith tempfile.TemporaryDirectory(dir="/tmp") as folder:\n'
+                            '    self.assertNotIn("duplicate term", "\\x1b[91m" + folder + '
+                            '"/known/input.rst:8: duplicate term")')
+        first, second = self.observe_file(), self.observe_file()
+        self.assertNotEqual(first["detail"], second["detail"])
+        before = [dict(r, revision="base") for r in (first, second)]
+        head = {"status": "passed", "test": first["test"], "revision": "head"}
+        self.assertTrue(reference_verdict(before + [head, head], None)["behavioral_candidate"])
+        before[-1]["detail"] = second["detail"].replace("input.rst:8", "input.rst:11")
+        self.assertFalse(reference_verdict(before + [head, head], None)["stable_flip"])
+
+    def test_tempfile_directory_identity_is_normalized_in_subtests(self):
+        self.write_subtests('import tempfile\nwith tempfile.TemporaryDirectory(dir="/tmp") as folder:\n'
+                            '    with self.subTest(path=folder + "/input.rst"):\n'
+                            '        self.fail(folder + "/input.rst:8: duplicate term")')
+        first, second = self.observe_file(), self.observe_file()
+        self.assertNotEqual(first["detail"], second["detail"])
+        self.assertEqual(first["subtest_failure_digest"], second["subtest_failure_digest"])
+
     def test_single_subtest_preserves_parent_id_and_actual_assertion_in_body(self):
         self.write_subtests('with self.subTest():\n    self.fail("wrong")')
         failure = self.observe_file()

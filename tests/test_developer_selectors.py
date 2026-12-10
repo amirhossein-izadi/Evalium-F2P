@@ -65,6 +65,17 @@ class DeveloperSelectorsTests(unittest.TestCase):
         self.assertEqual(developer_panel(pytest, ["new.py::test_new"])["pytest"], ["new.py::test_new"])
         self.assertIsNone(developer_panel(pytest, ["../x.py::test_new"]))
 
+    def test_sphinx_current_env_tox_keeps_exact_developer_pytest_ids(self):
+        native = {"family": "tox", "command": ["python", "-m", "tox", "--current-env",
+                                               "-epy39", "--", "tests/test_old.py::test_old"],
+                  "env": {"PYTHONWARNINGS": "default"}}
+        target = "tests/test_domain_std.py::test_glossary[param]"
+        self.assertEqual(developer_panel(native, [target]),
+                         {"pytest": [target], "options": [], "env": native["env"]})
+        self.assertIsNone(developer_panel(native, ["../x.py::test_new"]))
+        self.assertIsNone(developer_panel(native, ["tests/test_old.py"]))
+        self.assertEqual(native["command"][-1], "tests/test_old.py::test_old")
+
     def test_banner_extra_nodes_duplicate_nodes_and_truncated_run_abstain(self):
         mapping = {PASS: django_label(PASS)}
         line = PASS + " ... ok\n"
