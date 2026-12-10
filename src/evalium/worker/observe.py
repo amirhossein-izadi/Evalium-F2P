@@ -160,7 +160,7 @@ def run_suite(suite, candidate="/candidate.py"):
     return {"status": "passed", "test": result.test_id}
 
 
-def run_panel(selectors):
+def run_panel(selectors, *, inline=False):
     options = []
     if isinstance(selectors, dict) and "sympy_selectors" in selectors:
         from developer_selectors import production_frames
@@ -173,8 +173,15 @@ def run_panel(selectors):
             # The sandbox mounts the repository read-only; tox must keep its
             # work directory on the writable tmpfs instead of /repo/.tox.
             env.setdefault("TOX_WORK_DIR", "/tmp/toxwork")
-        proc = subprocess.run(selectors["command"], stdout=subprocess.PIPE, env=env,
-                              stderr=subprocess.STDOUT, universal_newlines=True)
+        if inline:
+            from trace_access import run_native
+            command = selectors["command"]
+            if selectors["family"] == "sympy" and "--no-subprocess" not in command:
+                command = [*command[:2], "--no-subprocess", *command[2:]]
+            proc = run_native(command, env)
+        else:
+            proc = subprocess.run(selectors["command"], stdout=subprocess.PIPE, env=env,
+                                  stderr=subprocess.STDOUT, universal_newlines=True)
         if "django_selectors" in selectors:
             from developer_selectors import django_result
             return django_result(proc.stdout, proc.returncode, selectors["django_selectors"])
@@ -282,6 +289,14 @@ def observe(mode, panel, changed, repo=Path("/repo"), candidate="/candidate.py")
     alias = Path("/testbed")
     if alias.exists() and alias != repo and repo.samefile(alias):
         roots.append(alias)
+    if mode == "trace_access":
+        from trace_access import collect
+        if isinstance(panel, dict) and "command" in panel and panel.get("family") not in {"django", "sympy"}:
+            return {"status": "unsupported_runner", "routes": []}
+        try:
+            return collect(run_panel, panel, changed, roots)
+        except Exception:
+            return {"status": "trace_error", "routes": []}
     cov = Coverage(data_file=None, config_file=False, timid=True, branch=True,
                    include=[str(root / "*") for root in roots])
     cov.set_option("run:plugins", [__name__])

@@ -166,7 +166,8 @@ def generate_pair(
                             usage = draft_context(sandbox.case.base, sandbox.case.instance.issue,
                                                   sandbox.case.patch, sandbox.changed,
                                                   head=sandbox.case.head if draft_access_context else None,
-                                                  access_mode=draft_access_context)
+                                                  access_mode=draft_access_context,
+                                                  sandbox=sandbox)
                             payload = (json.dumps(usage, indent=2, ensure_ascii=False) + "\n").encode()
                             (draft_dir / "base-usage.json").write_bytes(payload)
                             draft_usage_digest = sha(payload)

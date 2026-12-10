@@ -13,7 +13,7 @@ FUNCTION = (ast.FunctionDef, ast.AsyncFunctionDef)
 MAX_FILES = 16
 MAX_FILE_BYTES = 192 * 1024
 MAX_ENTRIES = 6
-DraftAccess = Annotated[bool, Strict()] | Literal["routes", "observables"]
+DraftAccess = Annotated[bool, Strict()] | Literal["routes", "observables", "dynamic"]
 
 
 def definitions(body, owner=None):
@@ -129,10 +129,53 @@ def access_hints(base, head, changed_paths, *, mode=True):
     entries = entries[:MAX_ENTRIES]
     evidence = {"kind": "static_base_access", "status": "found" if entries else "no_base_definition",
                 "entries": entries}
-    if mode == "routes":
+    if mode in {"routes", "dynamic"}:
         from .access_routes import add_routes
 
         evidence["route_search"] = add_routes(base, entries)
     if isinstance(mode, str):
         evidence["mode"] = mode
     return evidence
+
+
+def executed_access(sandbox, access):
+    """Match code-object starts to base declarations, including decorators."""
+    base = Path(sandbox.case.base).resolve()
+    head = Path(sandbox.case.head).resolve()
+
+    def descriptor(path, owner, node):
+        first = min((part.lineno for part in node.decorator_list), default=node.lineno)
+        return {"path": path, "first_line": first, "symbol": f"{owner}.{node.name}" if owner else node.name}
+
+    focus = []
+    scope = "changed_base_definition"
+    for entry in access["entries"]:
+        path = entry["path"]
+        module = read_module(base, Path(path))
+        if module is None:
+            continue
+        for owner, node in definitions(module.body):
+            if node.lineno == entry["focal"]["line"]:
+                focus.append(descriptor(path, owner, node))
+                break
+    if not focus:
+        scope = "enclosing_base_class"
+        for name, changed in sorted(sandbox.changed.items())[:MAX_FILES]:
+            path = Path(name)
+            if path.suffix != ".py" or path.is_absolute() or ".." in path.parts or corpus_for(path) is not None:
+                continue
+            after = read_module(head, path)
+            before = read_module(base, path)
+            if after is None or before is None:
+                continue
+            owners = {node.name for node in after.body if isinstance(node, ast.ClassDef)
+                      and any(node.lineno <= point <= node.end_lineno for point in changed)}
+            focus.extend(descriptor(name, owner, node) for owner, node in definitions(before.body)
+                         if owner in owners)
+            if len(focus) >= 24:
+                break
+    if not focus:
+        return {"status": "no_base_definition", "routes": []}
+    result = sandbox.trace_access(focus[:24])
+    return {"status": result["status"], "routes": result.get("routes", []), "focus_scope": scope,
+            "panel_target": (sandbox.native_panel or {}).get("target")}

@@ -48,6 +48,8 @@ __all__ = [
 
 def protocol_revision(refinement, has_writer_settings):
     # Older plans retain their recorded revision and remain resumable.
+    if refinement == "hardening":
+        return 10
     return 9 if has_writer_settings or refinement == "repair_probe" else 8
 
 

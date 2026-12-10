@@ -49,7 +49,7 @@ class ProtocolTest(unittest.TestCase):
 @unittest.skipUnless(os.getenv("EVALIUM_DOCKER_TESTS") == "1" and shutil.which("docker"),
                      "Container integration is enabled with EVALIUM_DOCKER_TESTS=1")
 class FeedbackIntegrationTest(unittest.TestCase):
-    def test_access_context_reaches_openhands_before_a_real_f2p_screen(self):
+    def test_dynamic_access_context_reaches_openhands_before_a_real_f2p_screen(self):
         from unittest.mock import patch
 
         from litellm import ModelResponse
@@ -81,14 +81,15 @@ class FeedbackIntegrationTest(unittest.TestCase):
             provider = Provider("gpt-4o-mini", SecretStr("fixture"), {})
             with patch("openhands.sdk.llm.llm.litellm_completion", side_effect=submit_control):
                 histories = generate_pair(sandbox, provider, root, direct_draft=True,
-                                          refinement_protocol="matched", draft_access_context="routes",
+                                          refinement_protocol="matched", draft_access_context="dynamic",
                                           feedback_policy="structured")
             raw = (root / "draft" / "base-usage.json").read_bytes()
             evidence = json.loads(raw)
             self.assertEqual(evidence["access"]["status"], "found")
-            self.assertEqual(evidence["access"]["mode"], "routes")
+            self.assertEqual(evidence["access"]["mode"], "dynamic")
             self.assertTrue(any(entry["possible_callers"] for entry in evidence["access"]["entries"]))
-            self.assertIn("static_base_access", str(requests[0]["messages"]))
+            self.assertIn("dynamic_base_access", str(requests[0]["messages"]))
+            self.assertIn(evidence["access"]["trace"]["status"], {"found", "no_observed_path"})
             self.assertIn("first_base_failure", str(requests[1]["messages"]))
             self.assertNotIn("first_base_detail", str(requests[1]["messages"]))
             for arm in ("baseline", "guided"):
@@ -96,7 +97,7 @@ class FeedbackIntegrationTest(unittest.TestCase):
                 protocol = json.loads((root / arm / "protocol.json").read_bytes())
                 self.assertEqual(protocol["draft_base_usage_sha256"], sha(raw))
                 self.assertEqual(protocol["feedback_policy"], "structured")
-                self.assertIn("draft_access_routes.md", protocol["prompts"]["asset_sha256"])
+                self.assertIn("draft_access_dynamic.md", protocol["prompts"]["asset_sha256"])
 
     def test_guided_arm_returns_a_real_missing_line(self):
         case = Instance.load("psf__requests-1142")

@@ -49,7 +49,7 @@ def _review_feedback(branch, sandbox, provider, draft, arm, output, settings):
             review = review_with_probe(judge, sandbox, draft.candidate, draft.source)
         else:
             review = review_draft(judge, sandbox.case.instance.issue, sandbox.case.patch,
-                                  draft.source.decode(), contract=protocol in {"contract", "historical"},
+                                  draft.source.decode(), contract=protocol in {"contract", "historical", "hardening"},
                                   challenges=draft.challenges if arm == "judge" else ())
     finally:
         if judge_provider:
@@ -107,9 +107,14 @@ def refine_arm(source, sandbox, provider, output, arm, draft, settings):
                 "disagreement_examples_shown": examples,
             }
             (output / "protocol.json").write_text(json.dumps(protocol, indent=2))
-            branch.send_message(prompt)
             with span("agent.refine", arm=arm):
-                run_turn(branch)
+                if arm == "judge" and settings.protocol == "hardening":
+                    from .hardening import Hardening
+
+                    Hardening(sandbox, output).run(branch, reviewer, prompt)
+                else:
+                    branch.send_message(prompt)
+                    run_turn(branch)
         finally:
             save_usage(branch, provider, output)
     return reviewer.attempts

@@ -9,7 +9,7 @@ from ..evaluation import screening_verdict
 from .tools.base_examples import BaseExamples, FindBaseExamples
 
 
-def draft_context(base, issue, patch, changed_paths, *, head=None, access_mode=True):
+def draft_context(base, issue, patch, changed_paths, *, head=None, access_mode=True, sandbox=None):
     """Select one cited base-test call before the shared draft's first dispatch."""
     search = BaseExamples(base, changed_paths)
     access = {}
@@ -20,10 +20,20 @@ def draft_context(base, issue, patch, changed_paths, *, head=None, access_mode=T
         access = access_hints(base, head, changed_paths, mode=access_mode)
         public_callers = [caller["symbol"].rsplit(".", 1)[-1]
                           for entry in access["entries"] for caller in entry["possible_callers"]]
-        if access_mode == "routes":
+        if access_mode in {"routes", "dynamic"}:
             route_names = [route[0]["symbol"].rsplit(".", 1)[-1]
                            for entry in access["entries"] for route in entry["possible_routes"]]
             public_callers = [*route_names, *public_callers]
+        if access_mode == "dynamic":
+            from .access_context import executed_access
+
+            if sandbox is None:
+                raise ValueError("Dynamic context requires a base sandbox")
+            access["kind"] = "dynamic_base_access"
+            access["trace"] = executed_access(sandbox, access)
+            observed = [frame["symbol"] for route in access["trace"]["routes"] for frame in route[:-1]
+                        if not frame["symbol"].startswith(("test_", "_"))]
+            public_callers = [*observed, *public_callers]
     # Prefer an API identified independently by the issue and changed source.
     issue_calls = re.findall(r"(?<!\w)([A-Za-z]\w{1,79})[ \t]*\(", issue)
     declarations = []
@@ -38,7 +48,7 @@ def draft_context(base, issue, patch, changed_paths, *, head=None, access_mode=T
         if declaration:
             declarations.append(declaration[1])
     shared = [name for name in declarations if re.search(rf"\b{re.escape(name)}\b", issue)]
-    if access_mode == "routes":
+    if access_mode in {"routes", "dynamic"}:
         symbols = dict.fromkeys([*shared, *issue_calls[:1], *public_callers, *issue_calls, *declarations])
     else:
         symbols = dict.fromkeys([*public_callers, *shared, *issue_calls, *declarations])

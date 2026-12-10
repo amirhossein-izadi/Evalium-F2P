@@ -54,6 +54,11 @@ def shared_feedback_edit(snapshot, edits):
     return False
 
 
+def feedback_edit_keys(report):
+    return {(edit["path"], edit["id"]) for evidence in ("review_conversion", "hardening")
+            for edit in report.get(evidence, {}).get("offered_edits", [])}
+
+
 def measure(sandbox, panel_path, frozen, entries, developer=None):
     from ..evaluation import final_score
 
@@ -85,8 +90,7 @@ def measure(sandbox, panel_path, frozen, entries, developer=None):
         if (stored["base_commit"] != task.base_commit or
                 stored["patch_sha256"] != panel["patch_sha256"]):
             raise ValueError("Frozen report targets a different production revision")
-        for edit in stored.get("review_conversion", {}).get("offered_edits", []):
-            feedback_edits.add((edit["path"], edit["id"]))
+        feedback_edits.update(feedback_edit_keys(stored))
         source = (frozen / entry["candidate"]).read_bytes()
         reference = final_score(sandbox, source)
         row = {**entry, "reference": reference, "variants": {}}
@@ -145,9 +149,12 @@ def measure(sandbox, panel_path, frozen, entries, developer=None):
     return score_panel(report)
 
 
-def discriminate(args):
+def replay_panel(args, evaluate=None, *, instance_id=None):
+    evaluate = evaluate or measure
+    panel_path = getattr(args, "panel", None)
     entries = read_frozen(args.frozen)
-    instance_id = json.loads(args.panel.read_bytes())["instance"]
+    if instance_id is None:
+        instance_id = json.loads(panel_path.read_bytes())["instance"]
     matching = [r for r in entries if r["instance"] == instance_id]
     if not matching:
         raise ValueError(f"No frozen candidates for {instance_id}")
@@ -176,10 +183,14 @@ def discriminate(args):
                     break
             else:
                 raise ValueError("No passing preexisting official test panel")
-            report = measure(sandbox, args.panel, args.frozen, matching, developer)
+            return evaluate(sandbox, panel_path, args.frozen, matching, developer)
     else:
         with prepare(args.cache, Instance.load(instance_id)) as case:
-            report = measure(Sandbox(case, args.image), args.panel, args.frozen, matching, developer)
+            return evaluate(Sandbox(case, args.image), panel_path, args.frozen, matching, developer)
+
+
+def discriminate(args):
+    report = replay_panel(args)
     args.output.mkdir(parents=True, exist_ok=False)
     (args.output / "discrimination.json").write_text(json.dumps(report, indent=2) + "\n")
     return 0 if report["status"] == "complete" else 1

@@ -72,7 +72,7 @@ class Experiment(BaseModel):
     instances: list[str] = Field(min_length=1)
     models: list[ModelRun] = Field(min_length=1)
     judge: bool = False
-    refinement_protocol: Literal["legacy", "matched", "probe", "repair_probe", "contract", "historical"] = "legacy"
+    refinement_protocol: Literal["legacy", "matched", "probe", "repair_probe", "contract", "historical", "hardening"] = "legacy"
     calls_per_stage: Annotated[int, Field(strict=True, ge=2)] | None = None
     contrast: Literal["off", "condition", "disagreement"] = "disagreement"
     image_source: Literal["published", "build"] = "published"
@@ -89,7 +89,7 @@ class Experiment(BaseModel):
     def check_inputs(self):
         if self.calls_per_stage is not None and self.refinement_protocol == "legacy" and not self.judge:
             raise ValueError("calls_per_stage applies to matched runs with a reviewer or refinement protocol")
-        if self.refinement_protocol in {"probe", "repair_probe", "contract", "historical"} and not self.judge:
+        if self.refinement_protocol in {"probe", "repair_probe", "contract", "historical", "hardening"} and not self.judge:
             raise ValueError("Reviewer protocols require judge = true")
         if self.draft_access_context and not self.base_examples:
             raise ValueError("Draft access context requires base examples")

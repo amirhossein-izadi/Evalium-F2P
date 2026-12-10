@@ -46,7 +46,7 @@ def _tokens(experiment_dir, study_panels=()):
 def _scan_files(experiment_dir):
     patterns = ("trajectory/**/event-*.json", "trajectory/**/base_state.json",
                 "screening.json", "candidate-*.py", "selected.py", "protocol.json", "behavior-review.json",
-                "base-usage.json", "shared-repair.json")
+                "base-usage.json", "shared-repair.json", "hardening.json")
     files = []
     seen = set()
     for pattern in patterns:
@@ -130,8 +130,49 @@ def _inventory(root):
                         problems.append(f"{case.name}/{arm}: inconsistent feedback policy")
             if manifest.get("refinement_protocol") == "repair_probe":
                 problems.extend(_shared_repair_errors(case, stages[1:], cohort["review_protocol"]["draft_call_limit"]))
+            if manifest.get("refinement_protocol") == "hardening" and "judge" in stages:
+                problems.extend(_hardening_errors(case / "judge"))
             problems.extend(_stage_errors(root, case, stages, all(v == "no_shared_draft" for v in statuses.values())))
     return problems
+
+
+def _hardening_errors(stage):
+    from .case import sha
+    from .discrimination.outcomes import outcome
+    from .generation.hardening import promotion
+
+    try:
+        ledger = _json(stage / "hardening.json")
+        screened = _json(stage / "screening.json")
+        report = _json(stage / "report.json")
+        rows = ledger["attempts"]
+        if not rows or len(rows) != len(screened) or report["hardening"] != ledger:
+            raise ValueError("incomplete hardening history")
+        incumbent = rows[0]
+        for index, (row, screen) in enumerate(zip(rows, screened, strict=True)):
+            if (row["artifact"] != screen["artifact"] or row["sha256"] != screen["sha256"]
+                    or sha((stage / row["artifact"]).read_bytes()) != row["sha256"]):
+                raise ValueError("hardening candidate mismatch")
+            test = screen["observations"][0].get("test")
+            measured = {key: outcome(runs, test) for key, runs in row["observations"].items()
+                        if ledger["controls"][key]["status"] == "passed" and len(runs) == 2}
+            head = row["head_joint"] or {}
+            eligible = bool(screen["behavioral_candidate"] and head.get("status") == "passed"
+                            and head.get("panel", {}).get("status") == "passed")
+            if row["outcomes"] != measured or row["reference_eligible"] != eligible:
+                raise ValueError("hardening evidence mismatch")
+            if index:
+                decision = promotion(incumbent, row)
+                if row["promotion"] != decision:
+                    raise ValueError("hardening promotion mismatch")
+                if decision["promoted"]:
+                    incumbent = row
+        if (ledger["selected"] != incumbent["artifact"] or ledger["selected_sha256"] != incumbent["sha256"]
+                or sha((stage / "selected.py").read_bytes()) != incumbent["sha256"]):
+            raise ValueError("hardening selection mismatch")
+    except (OSError, KeyError, TypeError, ValueError, IndexError, AttributeError) as exc:
+        return [f"{stage.parent.name}/judge: invalid hardening evidence ({type(exc).__name__})"]
+    return []
 
 
 def _draft_context_errors(case, arms, *, expect_access=False):
@@ -144,9 +185,12 @@ def _draft_context_errors(case, arms, *, expect_access=False):
         if evidence.get("revision") != "base" or evidence.get("status") not in {"found", "no_public_api", "no_cited_call"}:
             return [f"{case.name}: invalid base-test context"]
         access = evidence.get("access", {})
-        if expect_access and (access.get("kind") != "static_base_access"
+        kind = "dynamic_base_access" if expect_access == "dynamic" else "static_base_access"
+        if expect_access and (access.get("kind") != kind
                               or access.get("mode") != (expect_access if isinstance(expect_access, str) else None)):
-            return [f"{case.name}: missing or invalid static access context"]
+            return [f"{case.name}: missing or invalid base access context"]
+        if expect_access == "dynamic" and not isinstance(access.get("trace", {}).get("routes"), list):
+            return [f"{case.name}: missing dynamic access trace"]
         digest = sha(raw)
         return [f"{case.name}/{arm}: base-test context digest mismatch" for arm in arms
                 if _json(case / arm / "protocol.json").get("draft_base_usage_sha256") != digest]

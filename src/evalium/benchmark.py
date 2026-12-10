@@ -49,7 +49,14 @@ def run_paired(sandbox, provider, output, provenance, *, contrast=False, contras
         if arm not in histories:
             rows.append({"arm": arm, "status": "no_shared_draft"})
             continue
-        selected, reason = select_candidate(histories[arm], prefer_revision_on_tie=contrast or matched)
+        hardening = None
+        if arm == "judge" and refinement_protocol == "hardening":
+            hardening = json.loads((run / "hardening.json").read_bytes())
+            selected, = [row for row in histories[arm]
+                         if (row["artifact"], row["sha256"]) == (hardening["selected"], hardening["selected_sha256"])]
+            reason = "hardening_incumbent"
+        else:
+            selected, reason = select_candidate(histories[arm], prefer_revision_on_tie=contrast or matched)
         candidate = (run / selected["artifact"]).read_bytes()
         if sha(candidate) != selected["sha256"]:
             raise ValueError(f"Screened candidate changed before scoring: {arm}")
@@ -73,6 +80,8 @@ def run_paired(sandbox, provider, output, provenance, *, contrast=False, contras
         if arm == "judge" and refinement_protocol in {"probe", "repair_probe"}:
             from .generation.review_probes import conversion
             report["review_conversion"] = conversion(sandbox, run, histories[arm], selected)
+        if hardening is not None:
+            report["hardening"] = hardening
         (run / "report.json").write_text(json.dumps(report, indent=2) + "\n")
         row = report_row(run, provenance["instance"], arm)
         row["coverage_feedback_shown"] = bool(protocol["uncovered_changed_lines_shown"] or protocol.get("uncovered_changed_branches_shown"))
@@ -111,6 +120,10 @@ def report_row(run: Path, instance: str, arm: str) -> dict:
     denominator = sum(len(lines["eligible"]) for lines in coverage.values())
     numerator = sum(len(lines["hit"]) for lines in coverage.values())
     row["draft_target_recovery"] = report.get("draft_target_recovery")
+    if hardening := report.get("hardening"):
+        row["hardening"] = {"trials": len(hardening["attempts"]) - 1,
+                            "promotions": sum(bool(a.get("promotion", {}).get("promoted")) for a in hardening["attempts"]),
+                            "selected_sha256": hardening["selected_sha256"]}
     row["coverage_scopes"] = {
         metric: {"hit": sum(len(x["hit"]) for x in files.values()),
                  "eligible": sum(len(x["eligible"]) for x in files.values()),

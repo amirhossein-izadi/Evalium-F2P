@@ -39,10 +39,16 @@ def build_parser():
     rescore = sub.add_parser("rescore-panel", help="Regrade recorded variant observations without model calls")
     rescore.add_argument("report", type=Path)
     audit = sub.add_parser("discriminate", help="Replay frozen tests against a calibrated panel of partial fixes")
-    audit.add_argument("frozen", type=Path)
-    audit.add_argument("panel", type=Path)
-    audit.add_argument("--developer-dataset", type=Path, help="After freeze, profile original F2P pytest cases on each variant")
-    audit.add_argument("--official", action="store_true", help="Use the official image used by generation")
+    auto = sub.add_parser("validate-auto-panel", help="Compare automatic panel recipes against a sealed manual panel")
+    propose = sub.add_parser("auto-panel", help="Generate and calibrate a panel for frozen candidates using an independent witness")
+    for panel_command in (audit, auto, propose):
+        panel_command.add_argument("frozen", type=Path)
+        panel_command.add_argument("--developer-dataset", type=Path, help="After freeze, profile original F2P pytest cases on each variant")
+        panel_command.add_argument("--official", action="store_true", help="Use the official image used by generation")
+    for panel_command in (audit, auto):
+        panel_command.add_argument("panel", type=Path)
+    propose.add_argument("instance_id")
+    propose.add_argument("witness", type=Path)
     compare = sub.add_parser("compare-developer", help="Compare frozen tests with evaluator-only developer tests")
     compare.add_argument("--official", action="store_true", help="Replay on official instance images")
     compare.add_argument("frozen", type=Path)
@@ -94,7 +100,8 @@ def build_parser():
     official.add_argument("--model", default="deepseek/deepseek-v4.1-flash")
     official.add_argument("--secrets-file", type=Path)
     official.add_argument("--contrast-mode", choices=["condition", "disagreement"], default="condition")
-    official.add_argument("--refinement-protocol", choices=["legacy", "matched", "probe", "repair_probe", "contract", "historical"], default="legacy")
+    official.add_argument("--refinement-protocol", choices=["legacy", "matched", "probe", "repair_probe", "contract", "historical", "hardening"], default="legacy")
+    official.add_argument("--draft-access-context", choices=["routes", "observables", "dynamic"], default=False)
     official.add_argument("--judge", action="store_true", help="Add a same-budget pre-freeze review fork")
     official.add_argument("--contrast", action="store_true", help="Compare three forks including changed-predicate feedback")
     official.add_argument("--budget-usd", type=float)
@@ -233,10 +240,12 @@ def run_command(args, parser):
             parser.error("Conflicting image provisioning options")
         if args.control and len(args.instances) != 1:
             parser.error("--control requires one instance")
-        if args.refinement_protocol in {"probe", "repair_probe", "contract", "historical"} and not args.judge:
-            parser.error("probe and contract require --judge")
-        if (args.contrast or args.judge or args.refinement_protocol != "legacy") and not args.generate:
-            parser.error("--contrast and --judge require --generate")
+        if args.refinement_protocol in {"probe", "repair_probe", "contract", "historical", "hardening"} and not args.judge:
+            parser.error("The selected reviewer protocol requires --judge")
+        if (args.contrast or args.judge or args.draft_access_context or args.refinement_protocol != "legacy") and not args.generate:
+            parser.error("Generation options require --generate")
+        if args.draft_access_context and not args.base_examples:
+            parser.error("Draft access context requires base examples")
         return verified(args, args.output)
 
     if args.command == "batch":
@@ -253,6 +262,14 @@ def run_command(args, parser):
         if not args.output:
             parser.error("discriminate requires --output")
         return discriminate(args)
+
+    if args.command in {"validate-auto-panel", "auto-panel"}:
+        from .discrimination.automatic import automatic_panel, validate_automatic_panel
+
+        if not args.output:
+            parser.error(f"{args.command} requires --output")
+        evaluate = automatic_panel if args.command == "auto-panel" else validate_automatic_panel
+        return evaluate(args)
 
     if args.command == "freeze":
         from .study import freeze

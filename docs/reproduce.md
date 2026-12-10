@@ -44,6 +44,23 @@ The context uses added lines to locate changed definitions on head and cites mat
 
 Each treatment changes what the writer sees. Use the same models, PRs, image IDs and dispatch allowance, and account for independent drafts across treatments. Model comparisons within one experiment require the same treatments. On a cohort with panel evidence, report matched variant outcomes alongside draft delivery, behavioral F2P with pre-existing suite compatibility, and usage.
 
+### Runtime context, hardening and automatic panels
+
+`draft_access_context = "dynamic"` adds observed paths to the static `routes` treatment. The sandbox traces the selected pre-existing test on the base checkout. Only repository-relative paths, definition lines and symbol names reach the writer. pytest and in-process Django and SymPy scripts are supported. A failed or unsupported trace or a test that does not reach the focal function leaves the static evidence available. Inspect `draft/base-usage.json` for the traced target, status and paths. To isolate the tracing effect, compare `dynamic` with `routes` using the same refinement protocol and call allowance.
+
+Set `judge = true` and `refinement_protocol = "hardening"` to compare the hardening fork with coverage-guided refinement on the same draft. The review and subsequent revisions draw from the same per-fork dispatch allowance. The hardening fork evaluates the incumbent against public-patch training edits whose pre-existing tests pass. Revisions must preserve repeated F2P and head compatibility, retain all repeatable incumbent detections and turn at least one previously accepted rival into a repeatable rejection. A first eligible revision can rescue an ineligible draft. Read `judge/hardening.json` for the raw attempts, controls and promotion decisions. Run the held-out evaluation independently. The replayer marks exact training-edit overlap and excludes those observations from held-out scoring.
+
+Run automatic panel validation after freezing the candidates. Both panels use the same independent witness, pre-existing test, candidate bytes and pinned image. The manual panel supplies the witness in validation mode. The automatic generator proposes partial changes through patch reverts and guard edits. Its controls use AST-equivalent syntax changes. These controls probe sensitivity to representation and cannot substitute for independently authored correct implementations.
+
+```sh
+uv run evalium --output runs/panel-check-2931 validate-auto-panel \
+  runs/frozen src/evalium/audit_panels/psf__requests-2931/panel.json --official
+uv run evalium --output runs/auto-2931 auto-panel \
+  runs/frozen psf__requests-2931 path/to/independent-witness.py --official
+```
+
+Use `--image` and omit `--official` for candidates frozen in a development image. Automatic generation excludes exact matches to training edits before filling its proposal slots and records the excluded edit IDs. The replayer independently checks for overlap and preserves failed calibration and unresolved observations. When both roles calibrate, `automatic/calibrated-panel.json` contains the qualifying subset for a later replay. `comparison.json` pairs the candidate outcomes and includes the partial-detection and control-acceptance bounds. Agreement over a small set of sealed panels measures transfer on those cases only. An external witness is still required for new instances.
+
 ### Diagnostics on existing runs
 
 `uv run evalium summarize <cohort-directory>` includes a reproduction funnel and SDK action census. The conditional executability rate is diagnostic and uses only candidates observed to execute on both revisions. A repeated behavioral pass-on-base/fail-on-head result is a reverse flip and requires review of the intended behavior. Missing observations remain visible in the counts.

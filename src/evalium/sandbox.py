@@ -56,7 +56,10 @@ class Sandbox:
             fields["outcome"] = result["status"]
             return result
 
-    def _observe(self, revision, candidate, mode):
+    def trace_access(self, focus):
+        return self._observe("base", b"", "trace_access", focus)
+
+    def _observe(self, revision, candidate, mode, focus=None):
         snapshot = {"base": self.case.base, "head": self.case.head}[revision]
         name = "evalium-" + uuid.uuid4().hex
         worker = Path(__file__).with_name("worker") / "observe.py"
@@ -73,13 +76,15 @@ class Sandbox:
                       (test, "/candidate.py"), (self.case.coverage_lib, "/coverage-lib")]
             for module in ("developer_selectors.py", "sympy_selectors.py"):
                 mounts.append((Path(__file__).with_name(module), "/worker-lib/" + module))
+            if focus is not None:
+                mounts.append((worker.with_name("trace_access.py"), "/worker-lib/trace_access.py"))
             if self.platform:
                 mounts.append((snapshot, "/testbed"))
             for source, dest in mounts:
                 args.extend(["--mount", f"type=bind,src={source.resolve()},dst={dest},readonly"])
             args.extend([self.image, self.python, "-I", "-B", "/observe.py", mode,
                          json.dumps(self.native_panel or self.case.instance.panel),
-                         json.dumps(self.changed if revision == "head" else {})])
+                         json.dumps(focus if focus is not None else self.changed if revision == "head" else {})])
             start = time.monotonic()
             try:
                 proc = subprocess.run(args, capture_output=True, text=True, timeout=60)

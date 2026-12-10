@@ -1,0 +1,97 @@
+"""Improve a test against public training rivals with measured no-loss promotion."""
+
+import json
+
+from ..artifacts import write_json
+from ..case import sha
+from .prompts.rendering import hardening_guidance
+from .review_probes import observe_twice, public_rivals, variant_worker
+from .runtime import run_turn
+
+
+def promotion(incumbent, trial):
+    """An inconclusive replay cannot establish retention or a new detection."""
+    before = incumbent['outcomes']
+    after = trial['outcomes']
+    lost = sorted(key for key, result in before.items() if result == 'rejected' and after.get(key) != 'rejected')
+    gained = sorted(key for key, result in before.items() if result == 'accepted' and after.get(key) == 'rejected')
+    if not trial['reference_eligible']:
+        reason = 'reference_ineligible'
+    elif not incumbent['reference_eligible']:
+        reason = 'reference_recovered'
+    elif lost:
+        reason = 'lost_detection'
+    elif not gained:
+        reason = 'no_demonstrated_gain'
+    else:
+        reason = 'new_detection_without_loss'
+    return {'reason': reason, 'gained': gained, 'lost': lost,
+            'promoted': reason in {'reference_recovered', 'new_detection_without_loss'}}
+
+
+class Hardening:
+    def __init__(self, sandbox, directory):
+        self.sandbox = sandbox
+        self.directory = directory
+        self.rivals = public_rivals(sandbox)
+        self.controls = {}
+        self.rows = []
+
+    def measure(self, attempt):
+        source = (self.directory / attempt['artifact']).read_bytes()
+        if sha(source) != attempt['sha256']:
+            raise ValueError('Screened hardening candidate digest mismatch')
+        joint = None
+        if attempt['behavioral_candidate']:
+            joint = self.sandbox.observe('head', source, 'combined')
+        eligible = bool(joint and joint['status'] == 'passed' and joint.get('panel', {}).get('status') == 'passed')
+        row = {'artifact': attempt['artifact'], 'sha256': attempt['sha256'], 'reference_eligible': eligible,
+               'head_joint': joint, 'outcomes': {}, 'observations': {}}
+        if not eligible:
+            return row
+        test = attempt['observations'][0].get('test')
+        for key, rival in self.rivals.items():
+            if self.controls.get(key, {}).get('status', 'passed') != 'passed':
+                continue
+            with variant_worker(self.sandbox, rival) as worker:
+                if key not in self.controls:
+                    self.controls[key] = worker.observe('head', b'', 'panel')
+                if self.controls[key]['status'] != 'passed':
+                    continue
+                result = observe_twice(worker, source, test)
+            row['outcomes'][key] = result['outcome']
+            row['observations'][key] = result['runs']
+        return row
+
+    def run(self, branch, reviewer, first_prompt):
+        incumbent = self.measure(reviewer.attempts[0])
+        self.rows.append(incumbent)
+        writer = branch.agent.llm
+        reviewer.limit = writer._call_limit + 1
+        prompt = first_prompt
+        while len(writer._dispatches) < writer._call_limit:
+            source = (self.directory / incumbent['artifact']).read_text()
+            gaps = {key: value for key, value in incumbent['outcomes'].items() if value == 'accepted'}
+            if incumbent['reference_eligible'] and not gaps and len(self.rows) > 1:
+                break
+            feedback = [{'rival': self.rivals[key].describe(), 'incumbent': result}
+                        for key, result in incumbent['outcomes'].items()]
+            branch.send_message(hardening_guidance() + '\n' + prompt + '\nIncumbent:\n' + source
+                                + '\nTraining observations:\n' + json.dumps(feedback))
+            prompt = ''
+            previous = len(reviewer.attempts)
+            completed = run_turn(branch)
+            if len(reviewer.attempts) == previous:
+                break
+            trial = self.measure(reviewer.attempts[-1])
+            trial['promotion'] = promotion(incumbent, trial)
+            self.rows.append(trial)
+            if trial['promotion']['promoted']:
+                incumbent = trial
+            if not completed:
+                break
+        write_json(self.directory / 'hardening.json', {
+            'protocol': 'public-rivals-no-loss-v1', 'offered_edits': [r.describe() for r in self.rivals.values()],
+            'controls': self.controls, 'attempts': self.rows, 'selected': incumbent['artifact'],
+            'selected_sha256': incumbent['sha256'],
+        })
