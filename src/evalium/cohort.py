@@ -3,7 +3,7 @@ from contextlib import contextmanager
 import fcntl
 import json
 
-from .results import write_json
+from .artifacts import write_json
 
 
 @contextmanager

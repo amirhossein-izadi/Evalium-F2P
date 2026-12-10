@@ -15,7 +15,7 @@ from ..provider import (
     ITERATIONS_PER_TURN,
     Provider,
 )
-from ..results import write_json
+from ..artifacts import write_json
 from ..sandbox import Sandbox
 from .model import BudgetedAgent, BudgetedLLM, DispatchLimitError
 from .prompts import PromptProfile, prompt_manifest, render, testing_guidance

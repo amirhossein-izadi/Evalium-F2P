@@ -7,8 +7,9 @@ import sys
 
 from .observability import span
 from .case import Instance, prepare, sha
+from .evaluation import reproduction_evidence
 from .sandbox import Sandbox
-from .results import write_json
+from .artifacts import write_json
 
 ARMS = ("baseline", "guided")
 MATCHED_CALLS = 6
@@ -27,7 +28,7 @@ def generation_arms(*, contrast=False, judge=False, refinement_protocol="legacy"
 
 def run_paired(sandbox, provider, output, provenance, *, contrast=False, contrast_mode="condition", judge=False,
                base_examples=True, prompt_profile="testing", evidence_router=None, refinement_protocol="legacy",
-               preflight_head=None, calls_per_stage=MATCHED_CALLS):
+               preflight_head=None, calls_per_stage=MATCHED_CALLS, draft_access_context=False, feedback_policy=None):
     from .agent import generate_pair, select_candidate
     from .evaluation import final_score
     from .generation.selection import target_recovery
@@ -37,8 +38,11 @@ def run_paired(sandbox, provider, output, provenance, *, contrast=False, contras
     study = {"dispatch_limit": calls_per_stage, "draft_dispatch_limit": calls_per_stage, "direct_draft": True} if matched else {}
     if refinement_protocol != "legacy":
         study["refinement_protocol"] = refinement_protocol
+    if feedback_policy:
+        study["feedback_policy"] = feedback_policy
     histories = generate_pair(sandbox, provider, output, arms, contrast_mode, preflight_head=preflight_head,
-                              base_examples=base_examples, prompt_profile=prompt_profile, evidence_router=evidence_router, **study)
+                              base_examples=base_examples, prompt_profile=prompt_profile, evidence_router=evidence_router,
+                              draft_access_context=draft_access_context, **study)
     rows = []
     for arm in arms:
         run = output / arm
@@ -119,6 +123,7 @@ def report_row(run: Path, instance: str, arm: str) -> dict:
     row.update(
         status="evaluated", verdict=score.get("verdict"),
         assertion_audit=score.get("assertion_audit", {}).get("status"), raw_flip=score["raw_flip"], stable_flip=score["stable_flip"],
+        **reproduction_evidence(score),
         behavioral_candidate=score["behavioral_candidate"], p2p=score["p2p"]["passed"],
         changed_lines=denominator, hit=numerator,
         raw_changed_coverage=numerator / denominator if denominator else None,

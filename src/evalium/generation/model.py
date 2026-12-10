@@ -1,61 +1,32 @@
 """Pinned OpenHands model transport, token budgeting and stage usage ledger."""
+import json
 from contextlib import contextmanager
 from contextvars import ContextVar
 from inspect import getfile
 from pathlib import Path
 from threading import Lock
 from uuid import uuid4
-import json
 
 from litellm import token_counter
-from openhands.sdk import Agent, LLM
+from openhands.sdk import LLM, Agent
 from openhands.sdk.tool import ToolExecutor
 from pydantic import PrivateAttr
 
+from ..model_routes import ANTHROPIC, GO
 from ..observability import span
 from ..observability.journal import update_active
-from ..model_routes import ANTHROPIC, ENDPOINT, GO, ROUTER
 from ..provider import ITERATIONS_PER_TURN, TURNS
-from ..results import write_json
+from .request_policy import (
+    DispatchLimitError,
+    apply_chat_reasoning,
+    chat_purpose,
+    chat_telemetry,
+    restrict_chat_tools,
+)
+from .usage import record_response_usage, save_model_usage, save_usage
 
-
-class DispatchLimitError(ValueError):
-    """Local limit stopped the request before the model transport."""
-
-
-def record_response_usage(fields, response, input_rate=None, output_rate=None, request_fee=0):
-    chat = fields.get("chat_dispatch")
-    if chat is not None:
-        choices = getattr(response, "choices", None)
-        if choices:
-            choice = choices[0]
-            chat["finish_reason"] = getattr(choice, "finish_reason", None)
-            message = getattr(choice, "message", None)
-            if message is not None:
-                chat["returned_tools"] = [call.function.name for call in (getattr(message, "tool_calls", None) or [])]
-    usage = getattr(response, "usage", None)
-    # LiteLLM may normalize an empty usage object to zero counters. A chat
-    # exchange here always has a prompt. Preserve unavailable measurements.
-    if usage is None or not (getattr(usage, "prompt_tokens", 0) or getattr(usage, "input_tokens", 0)):
-        return
-    prompt = getattr(usage, "prompt_tokens_details", None) or getattr(usage, "input_tokens_details", None)
-    completion = getattr(usage, "completion_tokens_details", None) or getattr(usage, "output_tokens_details", None)
-    for key, source, name in (("input_tokens", usage, "prompt_tokens"), ("output_tokens", usage, "completion_tokens"),
-                              ("input_tokens", usage, "input_tokens"), ("output_tokens", usage, "output_tokens"),
-                              ("cache_read_tokens", prompt, "cached_tokens"),
-                              ("cache_write_tokens", usage, "cache_creation_input_tokens"),
-                              ("cache_write_tokens", prompt, "cache_write_tokens"),
-                              ("reasoning_tokens", completion, "reasoning_tokens")):
-        value = getattr(source, name, None)
-        if type(value) is int and value >= 0:
-            fields[key] = value
-    if chat is not None:
-        chat["completion_tokens"] = fields.get("output_tokens")
-        chat["reasoning_tokens"] = fields.get("reasoning_tokens")
-    if input_rate is not None and output_rate is not None and "output_tokens" in fields:
-        fields["estimated_input_usd"] = fields["input_tokens"] * input_rate
-        fields["estimated_output_usd"] = fields["output_tokens"] * output_rate
-        fields["estimated_cost_usd"] = fields["estimated_input_usd"] + fields["estimated_output_usd"] + request_fee
+__all__ = ["BudgetedAgent", "BudgetedLLM", "DispatchLimitError", "model_call",
+           "record_response_usage", "save_model_usage", "save_usage"]
 
 
 _attempt = ContextVar("evalium_dispatch", default=None)
@@ -155,50 +126,13 @@ class BudgetedLLM(LLM):
         # OpenHands 1.66 calls this for each sync and async chat transport attempt.
         request = super()._prepare_transport_kwargs(**kwargs)
         self._go_headers(request)
-        names = {t.get("function", {}).get("name") for t in request.get("tools") or []}
-        if "submit_test" in names:
-            purpose = "writer"
-        elif len(names) == 1 and names <= {"record_review", "record_probe", "record_contract"}:
-            purpose = "reviewer"
-        else:
-            purpose = "other"
-        deepseek_go = self.base_url == f"{GO}/openai/v1" and self.model == "openai/deepseek-v4.1-flash"
+        purpose = chat_purpose(request)
         effort = self.evalium_effort or ("none" if self._no_provider_reasoning else None)
-        request.pop("thinking", None)
-        request.pop("reasoning_effort", None)
-        if self.base_url in {ENDPOINT, ROUTER} and self.model.startswith("openai/openai/"):
-            # Both the SDK and LiteLLM strip a transport prefix; the second one
-            # belongs to the gateway's catalog ID and must be sent on the wire.
-            request["model"] = self.model
-        if self.base_url == ANTHROPIC and effort:
-            request["drop_params"] = False
-        if deepseek_go and (effort == "none" or self.evalium_writer_thinking == "disabled"):
-            request.pop("reasoning_effort", None)
-            request["extra_body"] = {**(request.get("extra_body") or {}), "thinking": {"type": "disabled"}}
-        elif effort and (self.base_url == ROUTER or self.base_url == ENDPOINT and self._no_provider_reasoning):
-            body = {**(request.get("extra_body") or {}), "reasoning": {"effort": effort}}
-            if self.base_url == ROUTER:
-                body["provider"] = {**body.get("provider", {}), "require_parameters": True}
-            request["extra_body"] = body
-        elif effort:
-            # LiteLLM translates this to native Anthropic parameters for the selected model.
-            request["reasoning_effort"] = effort
-        if self._submit_only:
-            allowed = [tool for tool in request.get("tools") or [] if tool["function"]["name"] == "submit_test"]
-            if len(allowed) != 1:
-                raise DispatchLimitError("submission_tool_missing")
-            request.update(tools=allowed, tool_choice={"type": "function", "function": {"name": "submit_test"}})
-        claude = self.base_url == ANTHROPIC or self.base_url == ROUTER and self.model.startswith("openai/anthropic/")
-        if claude and isinstance(request.get("tool_choice"), dict):
-            # Thinking Claude models require auto. Expose only the requested tool.
-            target = request["tool_choice"].get("function", {}).get("name")
-            if target:
-                request["tools"] = [t for t in request["tools"] if t["function"]["name"] == target]
-                request["tool_choice"] = "auto"
-        thinking = (request.get("extra_body") or {}).get("thinking") or {}
-        record = {"purpose": purpose, "thinking": thinking.get("type", "default"),
-                  "reasoning_effort": ((request.get("extra_body") or {}).get("reasoning") or {}).get("effort", request.get("reasoning_effort")), "finish_reason": None, "returned_tools": None,
-                  "completion_tokens": None, "reasoning_tokens": None}
+        apply_chat_reasoning(request, base_url=self.base_url, model=self.model, effort=effort,
+                             no_provider_reasoning=self._no_provider_reasoning,
+                             writer_thinking=self.evalium_writer_thinking)
+        restrict_chat_tools(request, base_url=self.base_url, model=self.model, submit_only=self._submit_only)
+        record = chat_telemetry(request, purpose)
         self._reserve(request["messages"], request.get("tools"), request.get("tool_choice"), chat=record)
         request["max_retries"] = 0
         # LiteLLM translates explicit completion limits for native Messages.
@@ -223,7 +157,7 @@ class BudgetedLLM(LLM):
                     estimate = token_counter(model=self.model, messages=messages,
                                              tools=tools, tool_choice=choice,
                                              use_default_image_token_count=True)
-                except Exception:
+                except Exception:  # noqa: BLE001 - unsupported tokenizers make the estimate unavailable
                     estimate = 0
                 if self.evalium_input_cap is not None and estimate <= 0:
                     self._blocked_reason = "input_count_unavailable"
@@ -253,43 +187,3 @@ class BudgetedAgent(Agent):
     def prompt_dir(self) -> str:
         # Retain the bundled Agent prompt preset across this local subclass.
         return str(Path(getfile(Agent)).with_name("prompts"))
-
-
-def save_usage(conversation, provider, output):
-    save_model_usage(conversation.agent.llm, provider, output, conversation.agent._sdk_turns)
-
-
-def save_model_usage(llm, provider, output, sdk_turns):
-    usage = llm.metrics.token_usages
-    totals = {name: sum(getattr(row, name) for row in usage) for name in
-              ("prompt_tokens", "completion_tokens", "cache_read_tokens", "cache_write_tokens", "reasoning_tokens")}
-    complete = len(usage) == len(llm._dispatches)
-    prompt, completion = provider.token_rate("prompt"), provider.token_rate("completion")
-    reported_estimate = adjusted = None
-    if prompt is not None and completion is not None:
-        request_fees = len(usage) * (provider.token_rate("request") or 0)
-        reported_estimate = totals["prompt_tokens"] * prompt + totals["completion_tokens"] * completion + request_fees
-        read, write = provider.token_rate("input_cache_read"), provider.token_rate("input_cache_write")
-        # On this chat endpoint cached tokens are buckets within input, and
-        # reasoning tokens a subset of completion. Never bill either twice.
-        if (all(row.cache_read_tokens + row.cache_write_tokens <= row.prompt_tokens for row in usage)
-                and (not totals["cache_read_tokens"] or read is not None)
-                and (not totals["cache_write_tokens"] or write is not None)):
-            ordinary = totals["prompt_tokens"] - totals["cache_read_tokens"] - totals["cache_write_tokens"]
-            adjusted = (ordinary * prompt + totals["completion_tokens"] * completion
-                        + totals["cache_read_tokens"] * (read or 0) + totals["cache_write_tokens"] * (write or 0) + request_fees)
-    write_json(output / "usage.json", {
-        "model": provider.model, "catalog_pricing": provider.pricing,
-        "sdk_turns": sdk_turns,
-        "writer_thinking": provider.writer_thinking,
-        "chat_dispatches": getattr(llm, "_chat_dispatches", []),
-        "calls": [row.model_dump(mode="json") for row in usage],
-        "reported_token_totals": totals, "usage_complete": complete,
-        "dispatch_limit": llm._call_limit, "dispatch_count": len(llm._dispatches),
-        "input_token_estimates": list(llm._dispatches), "blocked_reason": llm._blocked_reason,
-        "input_token_limit_per_call": provider.input_cap, "output_token_limit_per_call": provider.output_cap,
-        "reasoning_effort": provider.effort,
-        "reported_subtotal_usd_without_cache_discount": reported_estimate,
-        "estimated_cost_usd_without_cache_discount": reported_estimate if complete else None,
-        "estimated_cost_usd_with_cache_rates": adjusted if complete else None,
-    })

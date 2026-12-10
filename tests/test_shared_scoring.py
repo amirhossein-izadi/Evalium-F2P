@@ -89,6 +89,34 @@ class SharedScoringTests(unittest.TestCase):
             row = score_panel(report)["developer_scores"][self.test_id]
             self.assertIsNone(row["partial_fix_score"], kind)
 
+    def test_joint_validation_distinguishes_unknown_and_ineligible_references_for_both_origins(self):
+        for gate, expected in [(False, "ineligible_reference"), (None, "unknown_reference")]:
+            with self.subTest(gate=gate):
+                report = self.panel()
+                report["developer_reference"]["reference_by_selector"] = (
+                    {self.test_id: {"behavioral_candidate": gate}} if gate is False else {}
+                )
+                report["candidates"][0]["reference"]["behavioral_candidate"] = gate
+                scored = score_panel(report)
+                for row in [scored["developer_scores"][self.test_id], *scored["candidates"]]:
+                    self.assertIs(row["reference_eligible"], gate)
+                    self.assertIsNone(row["partial_fix_score"])
+                    profile = row["validation_profile"]
+                    self.assertIsNone(profile["joint_validation"])
+                    self.assertEqual(profile["joint_validation_status"], expected)
+                self.assertEqual(report, score_panel(deepcopy(report)))
+
+    def test_unknown_reference_keeps_a_known_bad_variant_as_diagnostic_only(self):
+        report = self.panel()
+        candidate, = report["candidates"]
+        del candidate["reference"]["p2p"]
+        candidate["variants"]["partial"]["observations"] = [self.pass_record] * 3
+        score_panel(report)
+        profile = candidate["validation_profile"]
+        self.assertEqual(profile["wrong_detection_bounds"], [0.0, 0.0])
+        self.assertEqual(profile["joint_validation_status"], "unknown_reference")
+        self.assertIsNone(profile["joint_validation"])
+
     def test_truncated_replay_and_foreign_evidence_cannot_gain_credit(self):
         report = self.panel()
         report["variants"][0]["developer"]["observations"].pop()

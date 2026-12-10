@@ -108,7 +108,9 @@ def _inventory(root):
         arms = generation_arms(contrast=manifest["contrast"] != "off", judge=manifest.get("judge", False),
                                refinement_protocol=manifest.get("refinement_protocol", "legacy"))
         if (cohort["model"] != model["model"] or cohort["instances"] != instances
-                or set(cohort["arms"]) != set(arms)):
+                or set(cohort["arms"]) != set(arms)
+                or cohort.get("draft_access_context") != manifest.get("draft_access_context")
+                or cohort.get("feedback_policy") != manifest.get("feedback_policy")):
             problems.append(f"{folder.name}: inconsistent cohort")
         for instance in instances:
             case = folder / instance
@@ -117,16 +119,22 @@ def _inventory(root):
             if result["instance"] != instance or not cohort["arms"] or set(statuses) != set(cohort["arms"]):
                 problems.append(f"{instance}: incomplete arm ledger")
             stages = ["draft", *(arm for arm in cohort["arms"] if statuses.get(arm) != "no_shared_draft")]
-            if (manifest.get("protocol_revision", 0) >= 8
-                    and manifest.get("refinement_protocol") == "historical" and manifest.get("base_examples", True)):
-                problems.extend(_draft_context_errors(case, stages[1:]))
+            if (manifest.get("draft_access_context") or (
+                    manifest.get("protocol_revision", 0) >= 8
+                    and manifest.get("refinement_protocol") == "historical" and manifest.get("base_examples", True))):
+                problems.extend(_draft_context_errors(case, stages[1:],
+                                                      expect_access=manifest.get("draft_access_context", False)))
+            if manifest.get("feedback_policy"):
+                for arm in stages[1:]:
+                    if _json(case / arm / "protocol.json").get("feedback_policy") != manifest["feedback_policy"]:
+                        problems.append(f"{case.name}/{arm}: inconsistent feedback policy")
             if manifest.get("refinement_protocol") == "repair_probe":
                 problems.extend(_shared_repair_errors(case, stages[1:], cohort["review_protocol"]["draft_call_limit"]))
             problems.extend(_stage_errors(root, case, stages, all(v == "no_shared_draft" for v in statuses.values())))
     return problems
 
 
-def _draft_context_errors(case, arms):
+def _draft_context_errors(case, arms, *, expect_access=False):
     from .case import sha
 
     path = case / "draft" / "base-usage.json"
@@ -135,6 +143,10 @@ def _draft_context_errors(case, arms):
         evidence = json.loads(raw)
         if evidence.get("revision") != "base" or evidence.get("status") not in {"found", "no_public_api", "no_cited_call"}:
             return [f"{case.name}: invalid base-test context"]
+        access = evidence.get("access", {})
+        if expect_access and (access.get("kind") != "static_base_access"
+                              or access.get("mode") != (expect_access if isinstance(expect_access, str) else None)):
+            return [f"{case.name}: missing or invalid static access context"]
         digest = sha(raw)
         return [f"{case.name}/{arm}: base-test context digest mismatch" for arm in arms
                 if _json(case / arm / "protocol.json").get("draft_base_usage_sha256") != digest]

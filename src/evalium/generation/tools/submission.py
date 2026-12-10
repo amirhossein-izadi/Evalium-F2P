@@ -13,16 +13,27 @@ from ..selection import coverage_feedback
 from .feedback import Feedback
 
 
+REPAIR_HINTS = {
+    "infrastructure_failure": "Keep the oracle unchanged. Diagnose the execution environment.",
+    "invalid_candidate": "Resolve syntax, imports, or test discovery on head before changing the assertion.",
+    "inconsistent_replays": "Make the inputs and setup deterministic before changing the oracle.",
+    "fails_on_fixed_revision": "Repair setup first. Derive the expected behavior from the issue.",
+    "passes_on_both": "Preserve the working setup and choose an input that distinguishes the issue behavior.",
+    "unattributed_failure": "Make the base failure come from the intended behavioral check.",
+}
+
+
 class SubmitTest(Action):
     behavior: str = Field(min_length=10, max_length=1500, description="Setup, expected public behavior, and why the issue requires it")
     source: str = Field(min_length=1, max_length=10000, description="Complete Python file defining one unittest test method")
 
 
 class CandidateReviewer(ToolExecutor):
-    def __init__(self, sandbox: Sandbox, output: Path, guided: bool):
+    def __init__(self, sandbox: Sandbox, output: Path, guided: bool, *, feedback_policy=None):
         self.sandbox = sandbox
         self.output = output
         self.guided = guided
+        self.feedback_policy = feedback_policy
         self.attempts = []
         self.limit = 2
 
@@ -47,9 +58,19 @@ class CandidateReviewer(ToolExecutor):
             "base_failure_kind": verification.get("failure_kind"),
             "base": [r["status"] for r in observations if r["revision"] == "base"],
             "head": [r["status"] for r in observations if r["revision"] == "head"],
-            "first_base_detail": observations[0].get("detail", "")[-900:],
-            "first_head_detail": observations[1].get("detail", "")[-900:],
         }
+        for side in ("base", "head"):
+            first = next(ob for ob in observations if ob["revision"] == side)
+            if self.feedback_policy == "structured":
+                feedback[f"first_{side}_failure"] = ({key: first[key] for key in (
+                    "status", "test_line", "exception",
+                ) if key in first} if first["status"] != "passed" else None)
+            else:
+                feedback[f"first_{side}_detail"] = first.get("detail", "")[-900:]
+        if self.feedback_policy == "structured":
+            hint = REPAIR_HINTS.get(feedback["screening_verdict"])
+            if hint:
+                feedback["repair_hint"] = hint
         if self.guided:
             holes = coverage_feedback(verification)
             if holes is not None:

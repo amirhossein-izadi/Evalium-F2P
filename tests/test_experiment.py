@@ -55,11 +55,13 @@ class ExperimentTests(unittest.TestCase):
             yield "synthetic:latest", Adapter(), [{"target": "old_test"}]
 
         def agent(sandbox, provider, output, arms, contrast_mode, *, base_examples, prompt_profile, evidence_router,
-                  preflight_head):
+                  preflight_head, draft_access_context, feedback_policy):
             self.assertEqual(preflight_head, sandbox.observe("head", b"", "panel"))
             self.assertTrue(base_examples)
             self.assertEqual(prompt_profile, "core")
             self.assertEqual(evidence_router, "decision-fixture")
+            self.assertEqual(draft_access_context, "routes")
+            self.assertEqual(feedback_policy, "structured")
             events.append(("generation", provider.model))
             usage = {"model": provider.model, "calls": [], "estimated_cost_usd_without_cache_discount": 0}
             (output / "draft").mkdir()
@@ -87,7 +89,8 @@ class ExperimentTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, ExitStack() as stack:
             root = Path(tmp)
             config = root / "experiment.toml"
-            config.write_text('base_examples = true\nprompt_profile = "core"\nevidence_router = "decision-fixture"\n' + MANIFEST)
+            config.write_text('base_examples = true\ndraft_access_context = "routes"\nfeedback_policy = "structured"\n'
+                              'prompt_profile = "core"\nevidence_router = "decision-fixture"\n' + MANIFEST)
             out = root / "results"
             stack.enter_context(patch("evalium.verified.load_public", return_value=[
                 {"instance_id": "sample__calc-1", "base_commit": "base", "patch": "delta", "problem_statement": "Return the documented total."}]))
@@ -117,7 +120,10 @@ class ExperimentTests(unittest.TestCase):
             self.assertEqual(len(report["paired_model_comparisons"]), 3)
             self.assertEqual(report["paired_model_comparisons"][0]["counts"], {"both": 1})
             self.assertEqual(report["models"]["first"]["arms"]["contrast"]["candidate_and_p2p"], 1)
-            config.write_text(config.read_text().replace("budget_usd = 1", "budget_usd = 2"))
+            self.assertEqual(report["models"]["first"]["cohort"]["draft_access_context"], "routes")
+            self.assertEqual(report["models"]["first"]["cohort"]["feedback_policy"], "structured")
+            self.assertEqual(report["models"]["first"]["reproduction_funnel"]["contrast"]["conditional_f2p_and_p2p_rate"], 1)
+            config.write_text(config.read_text().replace('draft_access_context = "routes"', 'draft_access_context = "observables"'))
             with self.assertRaisesRegex(ValueError, "differs"):
                 run_experiment(config, out, root / "cache", None, True)
 

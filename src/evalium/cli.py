@@ -1,20 +1,20 @@
 """Generate, replay, or validate configured SWE-bench development cases."""
 import argparse
-from datetime import datetime, timezone
 import json
 import math
-from pathlib import Path
 import time
 import uuid
+from datetime import UTC, datetime
+from pathlib import Path
 
 from .case import INSTANCE, Instance, available_cases, prepare, sha
-from .sandbox import Sandbox
 from .evaluation import final_score
+from .sandbox import Sandbox
 
 IMAGE = "evalium-dev:py39-pytest835"
 
 
-def main():
+def build_parser():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cache", type=Path, default=Path(".evalium-cache"))
     parser.add_argument("--image", default=IMAGE)
@@ -115,6 +115,11 @@ def main():
         if name == "status":
             command.add_argument("--timeline", action="store_true", help="Include span IDs, parents and durations")
             command.add_argument("--instance", help="Filter operational measurements by PR")
+    return parser
+
+
+def main():
+    parser = build_parser()
     args = parser.parse_args()
 
     if getattr(args, "evidence_router", None) and not args.base_examples:
@@ -180,8 +185,8 @@ def main():
         print(json.dumps(judge_experiment(args.experiment_dir, provider, args.reviewer), indent=2))
         return 0
     if args.command == "leakage-audit":
+        from .artifacts import write_json
         from .leakage import audit_experiment
-        from .results import write_json
 
         report = audit_experiment(args.experiment_dir)
         write_json(args.experiment_dir / "leakage-audit.json", report)
@@ -254,7 +259,12 @@ def main():
         compare_developer(args.frozen, args.dataset, args.output, args.cache, args.image, args.official)
         return 0
 
-    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S")
+    return run_development_case(args, parser)
+
+
+def run_development_case(args, parser):
+    """Execute the local pilot, pair or saved-candidate replay."""
+    stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S")
     output = (args.output or Path("runs") / f"{stamp}-{uuid.uuid4().hex[:8]}").resolve()
     output.mkdir(parents=True, exist_ok=False)
     print(f"Run directory: {output}", flush=True)
@@ -285,7 +295,7 @@ def main():
             try:
                 attempts = generate(sandbox, provider, output, args.guided, base_examples=args.base_examples,
                                     prompt_profile=args.prompt_profile, evidence_router=args.evidence_router)
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - provider exceptions may contain request details
                 # Provider errors can include HTTP request details. Report the class only.
                 output.joinpath("failure.json").write_text(json.dumps({"error": type(exc).__name__}))
                 print(f"Agent stopped with {type(exc).__name__} before final scoring.")

@@ -3,12 +3,11 @@ import ast
 from collections import Counter, defaultdict
 from hashlib import sha256
 import json
-from pathlib import Path
 from statistics import mean
 
 from .assertion_profile import assertion_profile
 from .developer_selectors import django_source_selector
-from .results import write_json
+from .artifacts import write_json
 from .review_calibration import calibrate, export_promptfoo_tests
 from .study import read_frozen
 

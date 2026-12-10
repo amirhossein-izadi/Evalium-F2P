@@ -105,7 +105,7 @@ def suggest(packet, digest, args):
     from .generation.runtime import create_model
     from .generation.model import save_model_usage
     from .provider import Provider
-    from .results import write_json
+    from .artifacts import write_json
 
     provider = Provider.load(args.model, args.secrets_file)
     reservation = provider.reserved_dispatch_cost_usd(len(packet["instances"]))

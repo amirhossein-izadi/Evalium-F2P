@@ -5,7 +5,7 @@ from collections import Counter
 from .benchmark import generation_arms
 from .case import sha
 from .discrimination import score_panel
-from .results import write_json
+from .artifacts import write_json
 
 
 CATEGORIES = ("both", "generated_only", "developer_only", "neither", "unknown")

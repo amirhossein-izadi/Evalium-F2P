@@ -49,6 +49,55 @@ class ProtocolTest(unittest.TestCase):
 @unittest.skipUnless(os.getenv("EVALIUM_DOCKER_TESTS") == "1" and shutil.which("docker"),
                      "Container integration is enabled with EVALIUM_DOCKER_TESTS=1")
 class FeedbackIntegrationTest(unittest.TestCase):
+    def test_access_context_reaches_openhands_before_a_real_f2p_screen(self):
+        from unittest.mock import patch
+
+        from litellm import ModelResponse
+        from pydantic import SecretStr
+
+        from evalium.agent import generate_pair
+        from evalium.provider import Provider
+
+        instance = Instance.load("psf__requests-1142")
+        source = (ROOT / "examples/requests-1142/test_bodyless_get.py").read_text()
+        requests = []
+
+        def submit_control(**request):
+            requests.append(request)
+            message = {"role": "assistant", "tool_calls": [{
+                "id": f"call-{len(requests)}", "type": "function", "function": {
+                    "name": "submit_test", "arguments": json.dumps({
+                        "behavior": "Bodyless GET must omit Content-Length per the issue.",
+                        "source": source,
+                    }),
+                },
+            }]}
+            return ModelResponse(choices=[{"message": message, "finish_reason": "tool_calls"}],
+                                 usage={"prompt_tokens": 30, "completion_tokens": 10})
+
+        with tempfile.TemporaryDirectory() as tmp, prepare(ROOT / ".evalium-cache", instance) as case:
+            root = Path(tmp)
+            sandbox = Sandbox(case, IMAGE)
+            provider = Provider("gpt-4o-mini", SecretStr("fixture"), {})
+            with patch("openhands.sdk.llm.llm.litellm_completion", side_effect=submit_control):
+                histories = generate_pair(sandbox, provider, root, direct_draft=True,
+                                          refinement_protocol="matched", draft_access_context="routes",
+                                          feedback_policy="structured")
+            raw = (root / "draft" / "base-usage.json").read_bytes()
+            evidence = json.loads(raw)
+            self.assertEqual(evidence["access"]["status"], "found")
+            self.assertEqual(evidence["access"]["mode"], "routes")
+            self.assertTrue(any(entry["possible_callers"] for entry in evidence["access"]["entries"]))
+            self.assertIn("static_base_access", str(requests[0]["messages"]))
+            self.assertIn("first_base_failure", str(requests[1]["messages"]))
+            self.assertNotIn("first_base_detail", str(requests[1]["messages"]))
+            for arm in ("baseline", "guided"):
+                self.assertTrue(histories[arm][0]["behavioral_candidate"])
+                protocol = json.loads((root / arm / "protocol.json").read_bytes())
+                self.assertEqual(protocol["draft_base_usage_sha256"], sha(raw))
+                self.assertEqual(protocol["feedback_policy"], "structured")
+                self.assertIn("draft_access_routes.md", protocol["prompts"]["asset_sha256"])
+
     def test_guided_arm_returns_a_real_missing_line(self):
         case = Instance.load("psf__requests-1142")
         source = (ROOT / "examples/requests-1142/test_bodyless_get.py").read_text()

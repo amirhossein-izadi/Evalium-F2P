@@ -1,6 +1,28 @@
 """Score a candidate from any generator using fresh base/head observations."""
 from .coverage import stable_coverage
 from .oracles import audit_assertion
+from .sandbox import classify_base_failure, reference_verdict
+
+
+def reproduction_evidence(score):
+    observations = score.get("observations") or []
+    revisions = [ob["revision"] for ob in observations]
+    complete = set(revisions) == {"base", "head"}
+    reverse = None
+    if complete and revisions.count("base") == revisions.count("head") >= 2:
+        swapped = [{**ob, "revision": "base" if ob["revision"] == "head" else "head"} for ob in observations]
+        reverse = reference_verdict(swapped, None)["behavioral_candidate"]
+    return {
+        "base_failure_kind": score.get("failure_kind"),
+        "reverse_behavioral_flip": reverse,
+        "observed_executable": (
+            all(ob["status"] == "passed" or classify_base_failure(ob, None) in {
+                "assertion_in_test", "product_exception",
+            } for ob in observations)
+            if complete
+            else None
+        ),
+    }
 
 
 def screening_verdict(score):

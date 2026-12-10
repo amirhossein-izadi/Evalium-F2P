@@ -18,7 +18,7 @@ from .generation.runtime import create_model
 from .generation.tools.feedback import Feedback
 from .observability import span
 from .provider import Provider
-from .results import write_json
+from .artifacts import write_json
 from .review import RUBRIC, validated_packet
 
 

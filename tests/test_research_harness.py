@@ -6,7 +6,8 @@ import unittest
 
 from evalium.agent import select_candidate
 from evalium.contrast import changed_predicates, disagreement_examples
-from evalium.discrimination import outcome
+from evalium.discrimination import compare_developer_variants, outcome, panel_metrics
+from evalium.evaluation import reproduction_evidence
 from evalium.results import compare_models, summarize
 from evalium.study import stable_coverage
 
@@ -88,6 +89,85 @@ class ResearchHarnessTests(unittest.TestCase):
             self.assertEqual(outcome([alternate, alternate], "test_it"), "inconclusive")
             self.assertEqual(outcome([passed, alternate], "test_it"), "inconclusive")
         self.assertEqual(outcome([passed, passed], None), "inconclusive")
+
+    def test_panel_diagnostics_keep_uncalibrated_variants_in_bounds(self):
+        variants = {"wrong_one": {"role": "partial_fix", "status": "calibrated"},
+                    "wrong_two": {"role": "partial_fix", "status": "not_run"},
+                    "correct": {"role": "accepted_control", "status": "calibrated"}}
+        records = {"wrong_one": {"outcome": "rejected"}, "wrong_two": {"outcome": "rejected"},
+                   "correct": {"outcome": "accepted"}}
+        profile = panel_metrics(variants, records, True)["validation_profile"]
+        self.assertEqual(profile["wrong_detection_bounds"], [0.5, 1.0])
+        self.assertEqual(profile["correct_acceptance_bounds"], [1.0, 1.0])
+        self.assertEqual(profile["balanced_accuracy_bounds"], [0.75, 1.0])
+        self.assertEqual(profile["joint_validation_status"], "incomplete_panel")
+        self.assertIsNone(profile["joint_validation"])
+        variants["wrong_two"]["status"] = "calibrated"
+        profile = panel_metrics(variants, records, True)["validation_profile"]
+        self.assertEqual(profile["joint_validation_status"], "validated")
+        self.assertIs(profile["joint_validation"], True)
+        records["correct"]["outcome"] = "rejected"
+        profile = panel_metrics(variants, records, True)["validation_profile"]
+        self.assertEqual(profile["joint_validation_status"], "failed_panel")
+        self.assertIs(profile["joint_validation"], False)
+
+    def test_human_overlap_requires_joint_observations_and_eligible_references(self):
+        names = ("both", "generated", "developer", "unknown", "control")
+        variants = {name: {"status": "calibrated", "role": "accepted_control" if name == "control" else "partial_fix"}
+                    for name in names}
+        def record(values):
+            return {"reference_eligible": True,
+                    "variants": {name: {"outcome": val} for name, val in zip(names, values, strict=True)}}
+        candidate = record(("rejected", "rejected", "accepted", "inconclusive", "accepted"))
+        developer = record(("rejected", "accepted", "rejected", "rejected", "accepted"))
+        compared = compare_developer_variants(variants, candidate, developer)
+        self.assertEqual(compared["developer_partial_rejections_jointly_observed"], 2)
+        self.assertEqual(compared["developer_rejection_recall_on_jointly_observed"], 0.5)
+        self.assertEqual(compared["variant_ids_by_outcome"]["partial_fix"], {
+            "both_rejected": ["both"], "generated_only_rejected": ["generated"],
+            "developer_only_rejected": ["developer"], "unmeasured_or_inconclusive": ["unknown"],
+        })
+        self.assertEqual(compare_developer_variants(variants, candidate, {**developer, "reference_eligible": None}),
+                         {"status": "unknown_reference"})
+
+    def test_frozen_summary_backfills_reproduction_evidence_and_counts_actions(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "cohort.json").write_text(json.dumps({"instances": ["a", "b"], "arms": ["guided"],
+                                                         "model": "m", "dataset_revision": "rev"}))
+            guided = root / "a/guided"
+            guided.mkdir(parents=True)
+            runner = {"arm": "guided", "status": "evaluated", "raw_flip": True, "stable_flip": True,
+                      "behavioral_candidate": False, "p2p": True}
+            (guided.parent / "result.json").write_text(json.dumps({"instance": "a", "dataset_revision": "rev",
+                "status": "ready", "phase": "complete", "runs": [runner]}))
+            score = {**runner, "p2p": {"passed": True}, "failure_kind": "outside_test_body",
+                     "observations": [{"revision": "base", "status": "load_error"},
+                                      {"revision": "head", "status": "passed"}]}
+            (guided / "report.json").write_text(json.dumps({"instance": "a", "generation": {"arm": "guided"},
+                                                            "score": score}))
+            (guided / "usage.json").write_text(json.dumps({"model": "m", "sdk_turns": [
+                {"tool_actions": {"ReadSourceTool": 2}}, {"tool_actions": {"SubmitTestTool": 1}},
+            ]}))
+            summary = summarize(root)
+            funnel = summary["reproduction_funnel"]["guided"]
+            self.assertEqual((funnel["assigned"], funnel["stable_nonbehavioral_flips"]), (2, 1))
+            self.assertEqual(funnel["stable_base_failure_kinds"], {"outside_test_body": 1})
+            self.assertEqual(funnel["executability_unavailable"], 1)
+            self.assertIsNone(funnel["conditional_f2p_and_p2p_rate"])
+            self.assertEqual(summary["sdk_action_census"]["guided"], {
+                "stages_with_action_telemetry": 1, "assigned": 2,
+                "recorded_actions": {"ReadSourceTool": 2, "SubmitTestTool": 1},
+            })
+
+    def test_reverse_flip_requires_repeated_behavioral_failure_on_head(self):
+        base = {"revision": "base", "status": "passed", "test": "test_it"}
+        head = {"revision": "head", "status": "assertion_failure", "test": "test_it",
+                "in_test_body": True, "exception": "AssertionError", "test_line": 9}
+        self.assertIs(reproduction_evidence({"observations": [base, head] * 2})["reverse_behavioral_flip"], True)
+        self.assertIsNone(reproduction_evidence({"observations": [base, head]})["reverse_behavioral_flip"])
+        broken = {**head, "status": "load_error"}
+        self.assertIs(reproduction_evidence({"observations": [base, broken] * 2})["reverse_behavioral_flip"], False)
 
     def test_repeated_hits_intersect_and_failed_human_suite_has_no_coverage_score(self):
         def head(hits):

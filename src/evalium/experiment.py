@@ -10,10 +10,12 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from .behavior_overlap import write_behavior_overlap
 from .observability import recording, span
+from .generation.access_context import DraftAccess
 from .generation.prompts import PromptProfile, prompt_manifest
 from .case import sha
 from .cohort import cohort_directory
-from .results import compare_models, write_json
+from .artifacts import write_json
+from .results import compare_models
 from .study import compare_developer, freeze, read_frozen
 from .verified import DATASET_REVISION, protocol_revision, verified
 
@@ -78,6 +80,8 @@ class Experiment(BaseModel):
     compare_originals: bool = True
     evidence_router: str | None = Field(default=None, min_length=1, max_length=160)
     base_examples: bool = True
+    draft_access_context: DraftAccess = False
+    feedback_policy: Literal["structured"] | None = None
     prompt_profile: PromptProfile = "testing"
     panels: list[str] = Field(default_factory=list)
 
@@ -87,6 +91,8 @@ class Experiment(BaseModel):
             raise ValueError("calls_per_stage applies to matched runs with a reviewer or refinement protocol")
         if self.refinement_protocol in {"probe", "repair_probe", "contract", "historical"} and not self.judge:
             raise ValueError("Reviewer protocols require judge = true")
+        if self.draft_access_context and not self.base_examples:
+            raise ValueError("Draft access context requires base examples")
         if self.evidence_router and not self.base_examples:
             raise ValueError("Evidence routing requires base examples")
         for values in (self.instances, self.panels, [m.label for m in self.models], [m.model for m in self.models]):
@@ -103,7 +109,10 @@ def load_experiment(path):
     manifest = plan.model_dump(exclude_none=True)
     if plan.refinement_protocol == "legacy":
         manifest.pop("refinement_protocol")
-    manifest["prompts"] = prompt_manifest(plan.prompt_profile, plan.refinement_protocol, plan.judge)
+    if not plan.draft_access_context:
+        manifest.pop("draft_access_context")
+    manifest["prompts"] = prompt_manifest(plan.prompt_profile, plan.refinement_protocol, plan.judge,
+                                          draft_access_context=plan.draft_access_context)
     for name in plan.panels:
         panel = (path.parent / name).resolve()
         raw = panel.read_bytes()
@@ -153,7 +162,8 @@ def execute_models(plan, panels, output, cache, secrets_file):
         destination = output / "models" / model.label
         args = SimpleNamespace(instances=plan.instances, cache=cache, model=model.model, control=None,
             calls_per_stage=plan.calls_per_stage, judge=plan.judge, refinement_protocol=plan.refinement_protocol, contrast=plan.contrast != "off", contrast_mode=plan.contrast, base_examples=plan.base_examples,
-            prompt_profile=plan.prompt_profile, evidence_router=plan.evidence_router, generate=True, pull=False,
+            prompt_profile=plan.prompt_profile, evidence_router=plan.evidence_router,
+            draft_access_context=plan.draft_access_context, feedback_policy=plan.feedback_policy, generate=True, pull=False,
             image_source=plan.image_source, image_policy=plan.image_policy, image_pins=output / "images.json",
             writer_settings=model.writer_settings.model_dump(exclude_none=True) if model.writer_settings else None,
             secrets_file=secrets_file, budget_usd=model.budget_usd, resume=(destination / "cohort.json").exists())

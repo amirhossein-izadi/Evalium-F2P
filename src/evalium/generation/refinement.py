@@ -1,0 +1,115 @@
+"""Run one refinement fork and record exactly what its writer saw."""
+
+import json
+from contextlib import closing
+from dataclasses import dataclass
+
+from ..contrast import changed_predicates, disagreement_examples
+from ..observability import span
+from ..provider import Provider
+from .behavior_judge import feedback, review_draft
+from .prompts import refinement
+from .runtime import create_model, run_turn
+from .tools.submission import CandidateReviewer
+from .usage import save_model_usage, save_usage
+
+
+@dataclass(frozen=True)
+class RefinementSettings:
+    protocol: str
+    contrast_mode: str
+    dispatch_limit: int
+    no_provider_reasoning: bool
+    judge_provider: Provider | None
+    feedback_policy: str | None
+
+
+@dataclass(frozen=True)
+class SharedDraft:
+    candidate: dict
+    anchor_name: str
+    source: bytes
+    targets: dict
+    provenance: dict
+    repair: dict | None
+    challenges: list
+
+
+def _review_feedback(branch, sandbox, provider, draft, arm, output, settings):
+    judge_provider = settings.judge_provider
+    protocol = settings.protocol
+    writer = branch.agent.llm
+    judge = create_model(judge_provider) if judge_provider else writer
+    if judge_provider:
+        judge._call_limit = 1
+    try:
+        if protocol in {"probe", "repair_probe"}:
+            from .review_probes import review_with_probe
+
+            review = review_with_probe(judge, sandbox, draft.candidate, draft.source)
+        else:
+            review = review_draft(judge, sandbox.case.instance.issue, sandbox.case.patch,
+                                  draft.source.decode(), contract=protocol in {"contract", "historical"},
+                                  challenges=draft.challenges if arm == "judge" else ())
+    finally:
+        if judge_provider:
+            review_dir = output / "reviewer"
+            review_dir.mkdir()
+            save_model_usage(judge, judge_provider, review_dir, [])
+            writer._call_limit -= len(judge._dispatches)
+    if protocol == "historical":
+        review["historical_hypotheses"] = draft.challenges if arm == "judge" else []
+    review["model"] = (judge_provider or provider).model
+    (output / "behavior-review.json").write_text(json.dumps(review, indent=2) + "\n")
+    prompt = feedback(review)
+    if protocol in {"probe", "repair_probe"} and review["status"] == "gap":
+        prompt += "\nThis independent check passed on head and rejected a partial fix the draft accepted:\n" + review["probe"]
+    return prompt
+
+
+def refine_arm(source, sandbox, provider, output, arm, draft, settings):
+    output.mkdir()
+    reviewer = CandidateReviewer(sandbox, output, guided=False, feedback_policy=settings.feedback_policy)
+    anchor = draft.candidate
+    if draft.anchor_name != anchor["artifact"]:
+        anchor = {**anchor, "artifact": draft.anchor_name}
+    (output / draft.anchor_name).write_bytes(draft.source)
+    reviewer.attempts.append(anchor)
+    reviewer.save_screening()
+
+    guided = arm in {"guided", "contrast", "judge", "repair", "review"}
+    holes = draft.targets["lines"]["targets"] if guided else []
+    missing_arcs = draft.targets["branches"]["targets"] if guided else []
+    predicates = changed_predicates(sandbox.case.head, sandbox.changed) if arm == "contrast" else []
+    examples = disagreement_examples(predicates) if arm == "contrast" and settings.contrast_mode == "disagreement" else []
+    prompt = refinement(arm, holes, missing_arcs, predicates, examples)
+    if draft.repair is not None and arm in {"repair", "review", "judge"}:
+        prompt += "\nBase-revision usage and draft diagnosis:\n" + json.dumps(draft.repair, ensure_ascii=False)
+
+    with closing(source.fork()) as branch:
+        branch.agent.llm._no_provider_reasoning = settings.no_provider_reasoning
+        branch.agent.llm._call_limit = settings.dispatch_limit
+        branch.agent._candidate_reviewer = reviewer
+        try:
+            if arm in {"judge", "review"}:
+                prompt += _review_feedback(branch, sandbox, provider, draft, arm, output, settings)
+            protocol = {
+                "draft_sha256": draft.candidate["sha256"],
+                **draft.provenance,
+                "revision_conversation": branch.id.hex,
+                "common_coverage_targets": draft.targets,
+                "uncovered_changed_lines_shown": holes or [],
+                "uncovered_changed_branches_shown": missing_arcs,
+                "arm": arm,
+                "changed_predicates_shown": predicates,
+                "revision_prompt": prompt,
+                "contrast_mode": settings.contrast_mode if arm == "contrast" else None,
+                "disagreement_examples_shown": examples,
+            }
+            (output / "protocol.json").write_text(json.dumps(protocol, indent=2))
+            branch.send_message(prompt)
+            with span("agent.refine", arm=arm):
+                run_turn(branch)
+        finally:
+            save_usage(branch, provider, output)
+    return reviewer.attempts

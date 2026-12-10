@@ -50,6 +50,16 @@ class MatchedComparisonTests(unittest.TestCase):
         self.assertEqual(result["delta_kill_count_bounds"], [-1, 1])
         self.assertEqual(result["direction"], "uncertain")
 
+    def test_missing_reference_and_explicit_failure_get_distinct_statuses(self):
+        panel, evidence = artifacts()
+        judge, guided = evidence["candidates"]
+        del judge["reference"]["p2p"]
+        guided["reference"]["p2p"]["passed"] = False
+        result = compare_panel(panel, evidence, "m")
+        self.assertEqual(result["arms"]["judge"]["status"], "unknown_reference")
+        self.assertEqual(result["arms"]["guided"]["status"], "failed_reference")
+        self.assertEqual(result["delta_kill_count_bounds"], [-2, 2])
+
     def test_missing_arm_or_panel_and_calibration_failure(self):
         panel, evidence = artifacts()
         removed = evidence["candidates"].pop()

@@ -1,44 +1,46 @@
-"""PR-aware evaluation on pinned SWE-bench Verified instance environments."""
-from contextlib import contextmanager
-from dataclasses import asdict, dataclass
+"""Run and resume cohorts on pinned SWE-bench Verified environments."""
+
 import json
 import math
 import os
-from pathlib import Path
 import platform
 import re
-import shutil
 import subprocess
-import tarfile
-import tempfile
 import time
 
-from .observability import span
-from .cache import materialize
-from .images import PLATFORM, recipe, resolve
-from .case import Case, coverage_wheel, fetch, sha
-from .panels import proposals
-from .sandbox import Sandbox, added_lines
-from .study import VERIFIED_PARQUET_SHA256
-from .results import summarize, write_json
-
-
-PYTHON = "/opt/miniconda3/envs/testbed/bin/python"
-DATASET_REVISION = "c104f840cc67f8b6eec6f759ebc8b2693d585d4a"
-DATASET_URL = (
-    "https://huggingface.co/datasets/princeton-nlp/SWE-bench_Verified/resolve/"
-    + DATASET_REVISION + "/data/test-00000-of-00001.parquet"
+from .artifacts import write_json
+from .case import sha
+from .environments.verified import (
+    DATASET_REVISION,
+    DATASET_URL,
+    PUBLIC_COLUMNS,
+    PYTHON,
+    VERIFIED_PARQUET_SHA256,
+    PublicTask,
+    image_run,
+    load_public,
+    mode_only_changes,
+    prepare_verified,
 )
-PUBLIC_COLUMNS = ["instance_id", "repo", "version", "base_commit", "problem_statement", "patch"]
+from .observability import span
+from .results import summarize
 
-
-@dataclass(frozen=True)
-class PublicTask:
-    instance_id: str
-    base_commit: str
-    issue: str
-    context: list[str]
-    panel: tuple[str, ...] = ()
+__all__ = [
+    "DATASET_REVISION",
+    "DATASET_URL",
+    "PUBLIC_COLUMNS",
+    "PYTHON",
+    "VERIFIED_PARQUET_SHA256",
+    "PublicTask",
+    "evaluate_instance",
+    "evaluate_submission",
+    "image_run",
+    "load_public",
+    "mode_only_changes",
+    "prepare_verified",
+    "protocol_revision",
+    "verified",
+]
 
 
 def protocol_revision(refinement, has_writer_settings):
@@ -46,121 +48,14 @@ def protocol_revision(refinement, has_writer_settings):
     return 9 if has_writer_settings or refinement == "repair_probe" else 8
 
 
-def load_public(cache, ids):
-    import pyarrow.parquet as pq
-
-    dataset = fetch(cache, "verified.parquet", DATASET_URL, VERIFIED_PARQUET_SHA256)
-    columns = PUBLIC_COLUMNS.copy()
-    if "environment_setup_commit" in pq.read_schema(dataset).names:
-        columns.append("environment_setup_commit")
-    rows = pq.read_table(dataset, columns=columns, filters=[("instance_id", "in", ids)]).to_pylist()
-    found = {row["instance_id"]: row for row in rows}
-    if set(ids) != set(found):
-        raise ValueError(f"Unknown Verified IDs: {sorted(set(ids) - set(found))}")
-    return [found[instance_id] for instance_id in ids]
-
-
-def image_run(image, *args, **kwargs):
-    return subprocess.run(
-        ["docker", "run", "--rm", "--pull=never", "--platform", PLATFORM, "--network", "none", image, *args],
-        timeout=120, check=True, **kwargs,
-    )
-
-
-def mode_only_changes(raw_delta):
-    changes = [line.partition("\t")[0].split() for line in raw_delta.splitlines()]
-    return bool(changes) and all(
-        len(fields) == 5 and {fields[0].lstrip(":"), fields[1]} == {"100644", "100755"}
-        and fields[2] == fields[3] and fields[4] == "M" for fields in changes
-    )
-
-
-@contextmanager
-def prepare_verified(cache, row, pull=False, *, source="published", policy="missing", pinned=None):
-    import zipfile
-
-    spec = recipe(cache, row, source)
-    with span("image.resolve", source=source, policy=policy) as fields:
-        image = resolve(cache, spec, source=source, policy="refresh" if pull else policy, pinned=pinned)
-        fields.update(action=image.action, image_id=image.image_id)
-    image_id = image.image_id
-    revision = row["base_commit"]
-    # An instance image can add a SWE-bench commit without changing the source tree.
-    checkout, image_tree, base_tree = image_run(
-        image_id, "git", "-C", "/testbed", "rev-parse", "HEAD", "HEAD^{tree}",
-        f"{revision}^{{tree}}", capture_output=True, text=True,
-    ).stdout.splitlines()
-    if image_tree != base_tree:
-        # Some published images check out a later environment-setup commit (or
-        # chmod the checkout during setup). The evaluated trees always come from
-        # `git archive <revision>` below, so provenance is established by the
-        # revision object itself: it must be present in the image repository and
-        # be the checkout's ancestor (or differ only by file modes).
-        def _present(*args):
-            try:
-                image_run(image_id, *args, capture_output=True, text=True)
-            except subprocess.CalledProcessError:
-                return False
-            return True
-
-        present = _present("git", "-C", "/testbed", "cat-file", "-e", f"{revision}^{{tree}}")
-        ancestor = present and _present("git", "-C", "/testbed", "merge-base", "--is-ancestor", revision, checkout)
-        mode_only = False
-        if present and not ancestor:
-            delta = image_run(image_id, "git", "-C", "/testbed", "diff", "--raw", "--no-abbrev",
-                              "--no-renames", revision, checkout, capture_output=True, text=True).stdout
-            mode_only = mode_only_changes(delta)
-        if not (present and (ancestor or mode_only)):
-            raise ValueError(f"Image source tree differs from the dataset base: {checkout}")
-    with tempfile.TemporaryDirectory(prefix="evalium-verified-") as tmp:
-        root = Path(tmp)
-        key = sha(f"{image_id}/{revision}/{base_tree}".encode())
-        def export(stream):
-            image_run(image_id, "git", "-C", "/testbed", "archive", revision, stdout=stream)
-        archive, hit = materialize(cache / "sources" / f"{key}.tar", export)
-        base, head = root / "base", root / "head"
-        base.mkdir()
-        with tarfile.open(archive) as source:
-            source.extractall(base, filter="data")
-        shutil.copytree(base, head)
-        patch = row["patch"]
-        subprocess.run(["git", "apply", "-"], input=patch.encode(), cwd=head, check=True)
-        library = root / "coverage"
-        version = image_run(image_id, PYTHON, "-c",
-                            "import sys; print(f'{sys.version_info.major}.{sys.version_info.minor}')",
-                            capture_output=True, text=True).stdout.strip()
-        major, minor = (int(part) for part in version.split(".")[:2])
-        wheel = coverage_wheel(cache, (major, minor))
-        with zipfile.ZipFile(wheel) as dist:
-            dist.extractall(library)
-        changed = added_lines(patch)
-        options = proposals(row, base)
-        context = {path for path in changed if (head / path).is_file()}
-        context.update(option["target"].split("::")[0] for option in options)
-        for name in changed:
-            parent = Path(name).parent
-            local_tests = sorted((head / parent / "tests").glob("test_*.py"))
-            context.update(str(p.relative_to(head)) for p in local_tests[:18] if p.is_file())
-        for path in ("README.md", "README.rst"):
-            if (head / path).is_file():
-                context.add(path)
-        issue = re.sub(r"https?://[^\s)>]+", "[link omitted]", row["problem_statement"])
-        task = PublicTask(row["instance_id"], revision, issue[:12000], sorted(context))
-        case = Case(task, base, head, library, patch)
-        sandbox = Sandbox(case, image_id, platform=PLATFORM, python=PYTHON,
-                          native_panel=options[0] if options else None)
-        sandbox.provisioning = {**asdict(image), "source_archive_cache_hit": hit, "source_tree": base_tree}
-        yield image.reference, sandbox, options
-
-
 def evaluate_instance(args, row, case_dir, provider, control):
-    from .evaluation import final_score
     from .benchmark import MATCHED_CALLS, run_paired
+    from .evaluation import final_score
 
     case_dir.mkdir(exist_ok=True)
     started = time.monotonic()
     record = {"instance": row["instance_id"], "dataset_revision": DATASET_REVISION, "runs": [],
-              "issue_has_python_test_definition": bool(re.search(r"^\s*def test_[A-Za-z0-9_]+\s*\(", row.get("problem_statement", ""), re.M)),
+              "issue_has_python_test_definition": bool(re.search(r"^\s*def test_[A-Za-z0-9_]+\s*\(", row.get("problem_statement", ""), re.MULTILINE)),
               "base_commit": row["base_commit"], "phase": "prepare_environment", "status": "running"}
     def checkpoint():
         record["seconds"] = round(time.monotonic() - started, 3)
@@ -206,14 +101,16 @@ def evaluate_instance(args, row, case_dir, provider, control):
                    contrast=args.contrast, contrast_mode=args.contrast_mode, judge=getattr(args, "judge", False),
                    calls_per_stage=getattr(args, "calls_per_stage", None) or MATCHED_CALLS,
                    refinement_protocol=getattr(args, "refinement_protocol", "legacy"), base_examples=args.base_examples,
-                   prompt_profile=args.prompt_profile, evidence_router=getattr(args, "evidence_router", None))
+                   prompt_profile=args.prompt_profile, evidence_router=getattr(args, "evidence_router", None),
+                   draft_access_context=getattr(args, "draft_access_context", False),
+                   feedback_policy=getattr(args, "feedback_policy", None))
                 record["solved_by_arm"] = {
                     arm["arm"]: bool(arm.get("behavioral_candidate") and arm.get("p2p"))
                     for arm in record["runs"]
                 }
             if record["status"] == "ready":
                 record["phase"] = "complete"
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - persist failures and continue the cohort
         record["status"] = "error"
         record["error_type"] = type(exc).__name__
         if isinstance(exc, ValueError):
@@ -227,8 +124,8 @@ def evaluate_instance(args, row, case_dir, provider, control):
 
 
 def verified(args, output):
-    from .generation.prompts import prompt_manifest
     from .cohort import cohort_directory, recovery_record
+    from .generation.prompts import prompt_manifest
     from .provider import Provider
 
     if len(args.instances) != len(set(args.instances)):
@@ -242,10 +139,15 @@ def verified(args, output):
     writer_settings = getattr(args, "writer_settings", None)
     refinement = getattr(args, "refinement_protocol", "legacy")
     revision = protocol_revision(refinement, writer_settings is not None)
+    draft_access = args.generate and getattr(args, "draft_access_context", False)
+    feedback_policy = getattr(args, "feedback_policy", None) if args.generate else None
     spec = {"protocol_revision": revision, "instances": args.instances, "dataset_revision": DATASET_REVISION, "arms": arms,
             "base_examples": args.base_examples if args.generate else None,
             **({"evidence_router": args.evidence_router} if args.generate and getattr(args, "evidence_router", None) else {}),
-            "prompts": prompt_manifest(args.prompt_profile, getattr(args, "refinement_protocol", "legacy"), "judge" in arms) if args.generate else None,
+            **({"draft_access_context": draft_access} if draft_access else {}),
+            **({"feedback_policy": feedback_policy} if feedback_policy else {}),
+            "prompts": prompt_manifest(args.prompt_profile, refinement, "judge" in arms,
+                                       draft_access_context=draft_access) if args.generate else None,
             "contrast_mode": args.contrast_mode if args.contrast else None,
             "model": args.model if args.generate else None, "budget_usd": args.budget_usd,
             "control_sha256": sha(control) if control is not None else None}
@@ -270,7 +172,11 @@ def verified(args, output):
     with cohort_directory(output, args.resume):
         manifest_path = output / "cohort.json"
         previous = json.loads(manifest_path.read_text()) if args.resume else {}
-        if args.resume and any(previous.get(k, "published" if k == "image_source" else None) != v for k, v in spec.items()):
+        if args.resume and (
+            previous.get("feedback_policy") != feedback_policy
+            or previous.get("draft_access_context", False) != draft_access
+            or any(previous.get(k, "published" if k == "image_source" else None) != v for k, v in spec.items())
+        ):
             raise ValueError("Resume requires the original cohort, model, intervention, budget and control")
         records = {}
         if args.resume:

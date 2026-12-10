@@ -9,9 +9,21 @@ from ..evaluation import screening_verdict
 from .tools.base_examples import BaseExamples, FindBaseExamples
 
 
-def draft_context(base, issue, patch, changed_paths):
+def draft_context(base, issue, patch, changed_paths, *, head=None, access_mode=True):
     """Select one cited base-test call before the shared draft's first dispatch."""
     search = BaseExamples(base, changed_paths)
+    access = {}
+    public_callers = []
+    if head is not None:
+        from .access_context import access_hints
+
+        access = access_hints(base, head, changed_paths, mode=access_mode)
+        public_callers = [caller["symbol"].rsplit(".", 1)[-1]
+                          for entry in access["entries"] for caller in entry["possible_callers"]]
+        if access_mode == "routes":
+            route_names = [route[0]["symbol"].rsplit(".", 1)[-1]
+                           for entry in access["entries"] for route in entry["possible_routes"]]
+            public_callers = [*route_names, *public_callers]
     # Prefer an API identified independently by the issue and changed source.
     issue_calls = re.findall(r"(?<!\w)([A-Za-z]\w{1,79})[ \t]*\(", issue)
     declarations = []
@@ -26,12 +38,17 @@ def draft_context(base, issue, patch, changed_paths):
         if declaration:
             declarations.append(declaration[1])
     shared = [name for name in declarations if re.search(rf"\b{re.escape(name)}\b", issue)]
-    symbols = dict.fromkeys([*shared, *issue_calls, *declarations])
+    if access_mode == "routes":
+        symbols = dict.fromkeys([*shared, *issue_calls[:1], *public_callers, *issue_calls, *declarations])
+    else:
+        symbols = dict.fromkeys([*public_callers, *shared, *issue_calls, *declarations])
     generic = {"get", "set", "run", "main", "call", "test", "setup", "update", "copy", "append"}
     queries = [name for name in symbols if name not in generic and not hasattr(builtins, name)
                and not keyword.iskeyword(name) and not name.startswith("test_")][:2]
     evidence = {"revision": "base", "status": "no_public_api" if not queries else "no_cited_call",
                 "queries": []}
+    if head is not None:
+        evidence["access"] = access
     for name in queries:
         query = FindBaseExamples(query=name + "(", corpus="tests", context_lines=1)
         result = json.loads(search(query).payload)

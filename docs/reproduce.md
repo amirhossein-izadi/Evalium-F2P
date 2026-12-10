@@ -13,6 +13,26 @@ uv run evalium --output runs/official-control verified psf__requests-2931 \
 
 The first run needs network access for benchmark data and the instance image. Subsequent runs can reuse the cache. Supply a fresh output directory for each run. Inspect `verified.json` for the base and head observations, image ID and pre-existing test panel.
 
+### Draft access context
+
+To compare access context with the current writer, copy the same matched experiment manifest into two files in the same directory. Set `draft_access_context = true` in the top-level table of one copy. Keep `base_examples = true` in both. Use the same PRs, model settings, call allowance and image IDs, and use a fresh output directory for each run. Compare each arm with the same arm in the other run. A draft-context intervention happens before the first draft, so each condition generates its own draft and shares it across its refinement arms.
+
+The context uses added lines to locate changed definitions on head and cites matching base signatures, possible local callers and one base-test example. The AST lookup covers direct same-module functions and direct `self` calls. Missing or unsupported cases fall back to the bounded lexical search. The writer receives setup hints, with expected behavior still grounded in the public issue. Inspect `draft/base-usage.json` and the evidence hash in each arm's `protocol.json`. Compare draft delivery, behavioral F2P, compatibility, held-out panel outcomes when available, and usage including the input tokens spent on context.
+
+`draft_access_context = "routes"` extends this control with bounded static reverse call paths across explicit Python imports in the base tree. It prefers distinct public entry points and can report a second route through shared helpers. Its prompt fingerprint distinguishes this search from earlier runs. `draft_access_context = "observables"` adds categories derived from the changed AST, such as public state, return value or exception behavior. It emits no expected literals. Compare each setting separately with `draft_access_context = true`.
+
+`feedback_policy = "structured"` is an independent top-level experiment setting. It replaces raw failure details shown to both writer phases with statuses, known exception names, test line numbers and repair guidance. Full execution details stay in the screening records. Compare it with the same manifest with this field omitted.
+
+Each treatment changes what the writer sees. Use the same models, PRs, image IDs and dispatch allowance, and account for independent drafts across treatments. Model comparisons within one experiment require the same treatments. On a cohort with panel evidence, report matched variant outcomes alongside draft delivery, behavioral F2P with pre-existing suite compatibility, and usage.
+
+### Diagnostics on existing runs
+
+`uv run evalium summarize <cohort-directory>` includes a reproduction funnel and SDK action census. The conditional executability rate is diagnostic and uses only candidates observed to execute on both revisions. A repeated behavioral pass-on-base/fail-on-head result is a reverse flip and requires review of the intended behavior. Missing observations remain visible in the counts.
+
+Panel reports separate rejection of incomplete fixes from acceptance of correct alternatives and retain bounds for unresolved variants. When both tests meet the same reference and compatibility gates, each generated/developer test pair reports shared and unique rejections on the calibrated variants. Developer-rejection recall uses only jointly conclusive comparisons.
+
+`joint_validation_status` distinguishes `validated`, `failed_panel`, `incomplete_panel`, `ineligible_reference` and `unknown_reference`. The boolean `joint_validation` is set only for eligible tests with a conclusive joint result. Keep the full assigned denominator for delivery rates and use the status to interpret the panel result. Run `evalium rescore-panel <report.json>` to apply this schema to recorded observations.
+
 ## Generate and compare tests
 
 Copy [.env.example](../.env.example) to `~/.config/evalium/providers.env` with mode 600 and supply the relevant key. Process environment variables are also supported. OpenCode Go and Hormouz can supply writers. The behavior-review study supports a separate reviewer model. JEV evidence routing and embeddings are optional auxiliary services.

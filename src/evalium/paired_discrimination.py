@@ -6,7 +6,7 @@ from fractions import Fraction
 from pathlib import Path
 
 from .case import sha
-from .discrimination import outcome, variant_outcome
+from .discrimination import candidate_reference, outcome, variant_outcome
 from .study import read_frozen
 
 ARMS = ("guided", "judge")
@@ -42,41 +42,41 @@ def compare_panel(panel, report, model, arm_pair=ARMS):
     if not controls or not faults or len(controls) + len(faults) != len(variants):
         raise ValueError("Both partial fixes and equivalent controls are required")
 
-    def verdict(candidate, variant):
+    def verdict(candidate, test, variant):
         calibration = observed.get(variant, {})
         witness_reference = report.get("witness_reference", {})
         witness = calibration.get("witness", [])
         reference_replays = witness_reference.get("observations", [])
-        test = reference_replays[0].get("test") if reference_replays else None
+        witness_test = reference_replays[0].get("test") if reference_replays else None
         expected = "accepted" if variants[variant]["role"] == "accepted_control" else "rejected"
         if (calibration.get("status") != "calibrated" or not witness_reference.get("behavioral_candidate")
                 or not witness_reference.get("p2p", {}).get("passed")
                 or calibration.get("preexisting_panel", {}).get("status") != "passed"
-                or len(witness) != PANEL_REPETITIONS or outcome(witness, test) != expected):
+                or len(witness) != PANEL_REPETITIONS or outcome(witness, witness_test) != expected):
             return "inconclusive"
         observations = candidate["variants"].get(variant, {}).get("observations", [])
-        references = candidate["reference"].get("observations", [])
-        if len(observations) != PANEL_REPETITIONS or not references:
+        if len(observations) != PANEL_REPETITIONS:
             return "inconclusive"
-        return variant_outcome(observations, references[0].get("test"), witness)
+        return variant_outcome(observations, test, witness)
 
     arms = {}
     for arm in arm_pair:
         row = candidates.get(arm)
-        reference = row and row["reference"]
-        trusted = bool(reference and reference["behavioral_candidate"] and reference["p2p"]["passed"])
-        control_values = {v: verdict(row, v) if trusted else "inconclusive" for v in controls}
+        test, trusted = candidate_reference((row or {}).get("reference") or {})
+        control_values = {v: verdict(row, test, v) if trusted else "inconclusive" for v in controls}
         if row is None:
             status = "missing_candidate"
-        elif not trusted:
+        elif trusted is False:
             status = "failed_reference"
+        elif trusted is None:
+            status = "unknown_reference"
         elif "rejected" in control_values.values():
             status = "rejected_control"
         elif "inconclusive" in control_values.values():
             status = "unmeasured_control"
         else:
             status = "eligible"
-        outcomes = {v: verdict(row, v) if status == "eligible" else "inconclusive" for v in faults}
+        outcomes = {v: verdict(row, test, v) if status == "eligible" else "inconclusive" for v in faults}
         arms[arm] = {"status": status, "controls": control_values, "partial_fixes": outcomes}
 
     counts = Counter()

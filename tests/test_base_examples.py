@@ -26,6 +26,35 @@ class BaseExampleTests(unittest.TestCase):
     def search(self, **kwargs):
         return json.loads(self.tool(FindBaseExamples(query="PUBLIC", **kwargs)).payload)
 
+    def test_static_draft_context_cites_old_signatures_and_prioritizes_the_public_caller(self):
+        from evalium.generation.writer_context import draft_context
+
+        head = self.base.parent / "head"
+        (self.base / "api.py").write_text(
+            "class API:\n    def read(self, mode='old'):\n        return self._load(mode)\n"
+            "    def _load(self, mode):\n        return mode\n"
+        )
+        (head / "api.py").write_text(
+            "# Added heading\n" * 8 + "class API:\n"
+            "    def read(self, mode='head_only'):\n        return self._load(mode)\n"
+            "    def _load(self, mode):\n        return 'head_only'\n"
+        )
+        (self.base / "test_reader.py").write_text(
+            "from api import API\n\ndef test_reader():\n    assert API().read() == 'old'\n"
+        )
+        (self.base / "linked.py").symlink_to(head / "api.py")
+        result = draft_context(self.base, "Fix _load(mode).", "", {
+            "api.py": [13], "../head/api.py": [13], "linked.py": [13], "test_reader.py": [1],
+        }, head=head)
+        entry, = result["access"]["entries"]
+        self.assertEqual(entry["path"], "api.py")
+        self.assertEqual(entry["focal"], {"symbol": "API._load", "line": 4, "signature": "API._load(self, mode)"})
+        caller, = entry["possible_callers"]
+        self.assertEqual(caller, {"symbol": "API.read", "line": 2, "signature": "API.read(self, mode='old')",
+                                  "call_line": 3})
+        self.assertEqual(result["example"]["path"], "test_reader.py")
+        self.assertNotIn("head_only", json.dumps(result))
+
     def test_cited_lines_are_from_the_base_and_corpus_only(self):
         docs = self.search(corpus="docs")
         hit, = docs["matches"]
@@ -35,6 +64,97 @@ class BaseExampleTests(unittest.TestCase):
         self.assertEqual((row["path"], row["line"]), ("test_api.py", 2))
         for path in ["../head/test_new.py", "test_link.py", "tests/test_new.py", "docs/usage.rst"]:
             self.assertEqual(self.search(corpus="tests", path=path)["status"], "path_outside_corpus")
+
+    def test_base_routes_resolve_relative_aliases_and_private_intermediaries(self):
+        from evalium.generation.writer_context import draft_context
+
+        head = self.base.parent / "head"
+        for tree in (self.base, head):
+            (tree / "pkg").mkdir()
+            (tree / "pkg").joinpath("impl.py").write_text(
+                "def _focal(value):\n    return " + ("value" if tree == self.base else "'head_only'") + "\n"
+            )
+        (self.base / "pkg/adapter.py").write_text(
+            "from .impl import _focal as convert\n"
+            "def _relay(value):\n    return convert(value)\n"
+            "def shadow(convert):\n    return convert(1)\n"
+        )
+        (self.base / "pkg/api.py").write_text(
+            "from . import adapter as layer\n"
+            "def public_api(value):\n    return layer._relay(value)\n"
+            "def named_in_issue(value):\n    return value\n"
+        )
+        (self.base / "test_api.py").write_text("def test_named():\n    assert named_in_issue(1) == 1\n")
+        (head / "pkg/head.py").write_text("def other():\n    return 'head_only'\n")
+        args = self.base, "Correct named_in_issue(value).", "", {"pkg/impl.py": [2]}
+        context = draft_context(*args, head=head, access_mode="routes")
+        entry, = context["access"]["entries"]
+        route, = entry["possible_routes"]
+        self.assertEqual([step["symbol"] for step in route], ["public_api", "_relay"])
+        self.assertEqual([step["call_line"] for step in route], [3, 3])
+        self.assertEqual(context["queries"][0]["symbol"], "named_in_issue")
+        self.assertEqual(context["access"]["route_search"]["modules_parsed"], 3)
+        self.assertNotIn("head_only", json.dumps(context))
+        plain = draft_context(*args, head=head)
+        self.assertNotIn("possible_routes", plain["access"]["entries"][0])
+
+    def test_routes_keep_distinct_paths_through_a_shared_helper(self):
+        from evalium.generation.access_context import access_hints
+
+        head = self.base.parent / "head"
+        (self.base / "impl.py").write_text("def _focal():\n    return 0\n")
+        (head / "impl.py").write_text("def _focal():\n    return 1\n")
+        service = self.base / "service.py"
+        source = (
+            "from impl import _focal\n"
+            "def _left(): return _focal(), _shared()\n"
+            "def _right(): return _focal()\n"
+            "def _shared(): return _left(), _right()\n"
+            "def public(): return _shared()\n"
+        )
+        service.write_text(source)
+
+        def routes():
+            result = access_hints(self.base, head, {"impl.py": [2]}, mode="routes")
+            entry, = result["entries"]
+            return [[step["symbol"] for step in route] for route in entry["possible_routes"]]
+
+        self.assertEqual(routes(), [["public", "_shared", "_left"], ["public", "_shared", "_right"]])
+        # A distinct public entry point takes priority over an alternate route
+        # from the same entry point, even if it is discovered later.
+        service.write_text(source + "def _bridge(): return _right()\ndef public_other(): return _bridge()\n")
+        self.assertEqual(routes(), [["public", "_shared", "_left"], ["public_other", "_bridge", "_right"]])
+
+    def test_routes_bound_the_number_of_paths_explored(self):
+        from unittest.mock import patch
+
+        from evalium.generation.access_routes import entry_routes
+
+        path = Path("service.py")
+        focal, relay, public = [(path, None, name) for name in ("_focal", "_relay", "public")]
+        edges = {focal: {relay: 1}, relay: {public: 2}}
+        with patch("evalium.generation.access_routes.MAX_SEARCH_STATES", 2):
+            self.assertEqual(entry_routes(focal, edges), [])
+        with patch("evalium.generation.access_routes.MAX_SEARCH_STATES", 3):
+            self.assertEqual(entry_routes(focal, edges), [((public, 2), (relay, 1))])
+
+    def test_observable_categories_exclude_head_values_and_nested_definitions(self):
+        from evalium.generation.access_context import access_hints
+
+        head = self.base.parent / "head"
+        source = ("class API:\n    def read(self):\n"
+                  "        def nested():\n            raise ValueError('hidden')\n"
+                  "        self.secret_head_name = 'head_only'\n"
+                  "        return 'head_only'\n")
+        (self.base / "api.py").write_text("class API:\n    def read(self):\n        return 0\n")
+        (head / "api.py").write_text(source)
+        found = access_hints(self.base, head, {"api.py": [4, 5, 6]}, mode="observables")
+        self.assertEqual(found["entries"][0]["observable_kinds"], [
+            "return_value", "state_observable_via_public_api",
+        ])
+        self.assertNotIn("head_only", json.dumps(found))
+        self.assertNotIn("secret_head_name", json.dumps(found))
+        self.assertNotIn("possible_routes", found["entries"][0])
 
     def test_context_lines_up_to_ten_validate(self):
         # Writers legitimately request wider context; the schema must accept

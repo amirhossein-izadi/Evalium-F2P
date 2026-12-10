@@ -1,6 +1,6 @@
 """Select existing tests using only the production diff and the base revision."""
 import ast
-from pathlib import Path, PurePosixPath
+from pathlib import PurePosixPath
 import re
 import shlex
 

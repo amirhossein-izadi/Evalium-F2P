@@ -1,74 +1,23 @@
-"""Versioned prompt assets for the generator and its paired interventions."""
+"""Public interface for generation prompts."""
 
-import json
-import tomllib
-from functools import cache
-from hashlib import sha256
-from importlib.resources import files
-from string import Template
-from typing import Literal
+from .rendering import (
+    DRAFT_ACCESS_ASSETS,
+    PromptProfile,
+    draft_usage_guidance,
+    prompt_manifest,
+    refinement,
+    render,
+    shared_repair_guidance,
+    testing_guidance,
+)
 
-PromptProfile = Literal["core", "testing"]
-
-
-@cache
-def _assets(name: str) -> bytes:
-    return files(__package__).joinpath(name).read_bytes()
-
-
-@cache
-def _templates() -> dict[str, Template]:
-    messages = tomllib.loads(_assets("messages.toml").decode())
-    return {key: Template(value) for key, value in messages.items()}
-
-
-def render(name: str, **values: object) -> str:
-    return _templates()[name].substitute(values)
-
-
-def testing_guidance() -> str:
-    return _assets("testing.md").decode().strip()
-
-
-def shared_repair_guidance() -> str:
-    return _assets("shared_repair.md").decode().strip()
-
-
-def draft_usage_guidance(evidence: dict) -> str:
-    return _assets("draft_usage.md").decode().strip() + "\n" + json.dumps(evidence, ensure_ascii=False)
-
-
-def prompt_manifest(profile: PromptProfile, refinement_protocol="legacy", judge=False) -> dict:
-    if profile not in {"core", "testing"}:
-        raise ValueError(f"Unknown prompt profile: {profile}")
-    names = ["messages.toml", "testing.md"] if profile == "testing" else ["messages.toml"]
-    if refinement_protocol == "historical":
-        names.append("draft_usage.md")
-    if refinement_protocol == "repair_probe":
-        names.append("shared_repair.md")
-    if refinement_protocol != "legacy":
-        names.append("judge_protocol.toml")
-        if judge:
-            if refinement_protocol == "historical":
-                names.append("bug_patterns.toml")
-            if refinement_protocol in {"historical", "contract"}:
-                names.extend(["contract_review.md", "contract_feedback.md"])
-            else:
-                names.append("executable_review.md" if refinement_protocol in {"probe", "repair_probe"} else "behavior_judge.md")
-    return {
-        "profile": profile,
-        "asset_sha256": {name: sha256(_assets(name)).hexdigest() for name in names},
-    }
-
-
-def refinement(arm: str, lines, arcs, predicates, examples) -> str:
-    parts = [render("revision")]
-    if arcs:
-        parts.append(render("branch_feedback", points=json.dumps(arcs)))
-    if lines:
-        parts.append(render("line_feedback", points=json.dumps(lines)))
-    if arm == "contrast":
-        parts.append(render("contrast", predicates=json.dumps(predicates)))
-        if examples:
-            parts.append(render("disagreement", examples=json.dumps(examples)))
-    return "\n".join(parts)
+__all__ = [
+    "DRAFT_ACCESS_ASSETS",
+    "PromptProfile",
+    "draft_usage_guidance",
+    "prompt_manifest",
+    "refinement",
+    "render",
+    "shared_repair_guidance",
+    "testing_guidance",
+]
