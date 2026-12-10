@@ -10,6 +10,7 @@ import time
 
 from .artifacts import write_json
 from .case import sha
+from .environments.swebench import require_swebench
 from .environments.verified import (
     DATASET_REVISION,
     DATASET_URL,
@@ -130,6 +131,7 @@ def verified(args, output):
 
     if len(args.instances) != len(set(args.instances)):
         raise ValueError("Each Verified instance must appear once")
+    require_swebench()
     with span("dataset.public"):
         rows = load_public(args.cache, args.instances)
     control = args.control.read_bytes() if args.control else None
@@ -236,6 +238,7 @@ def evaluate_submission(args):
     """Use the benchmark evaluator on immutable input bytes from another agent."""
     from types import SimpleNamespace
 
+    require_swebench()
     row, = load_public(args.cache, [args.instance_id])
     candidate = args.candidate.read_bytes()
     output = args.output.resolve()

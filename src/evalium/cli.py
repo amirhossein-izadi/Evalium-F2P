@@ -119,9 +119,17 @@ def build_parser():
 
 
 def main():
+    from .environments.swebench import IncompatibleSWEBench
+
     parser = build_parser()
     args = parser.parse_args()
+    try:
+        return run_command(args, parser)
+    except IncompatibleSWEBench as exc:
+        parser.error(str(exc))
 
+
+def run_command(args, parser):
     if getattr(args, "evidence_router", None) and not args.base_examples:
         parser.error("--evidence-router requires base-example search")
 

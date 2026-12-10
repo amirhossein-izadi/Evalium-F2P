@@ -13,6 +13,21 @@ uv run evalium --output runs/official-control verified psf__requests-2931 \
 
 The first run needs network access for benchmark data and the instance image. Subsequent runs can reuse the cache. Supply a fresh output directory for each run. Inspect `verified.json` for the base and head observations, image ID and pre-existing test panel.
 
+### Official image registry mirror
+
+Set both variables in the worker's process environment to use a mirror for published images. Use a registry host with an optional port and path prefix.
+
+```sh
+export EVALIUM_IMAGE_MIRROR=mirror.example.org
+export EVALIUM_IMAGE_DIGESTS_FILE=/srv/evalium/config/official-image-digests.json
+```
+
+The JSON object maps each original tagged SWE-bench reference to its trusted **registry manifest digest**, obtained from Docker Hub or a release operator who verified the original. For example, the key for Requests #2931 is `swebench/sweb.eval.x86_64.psf_1776_requests-2931:latest`, and its value must be `sha256:` followed by 64 lowercase hex characters. Take the digest from the official registry reference or its trusted `RepoDigests` record.
+
+The worker pulls `mirror/official-repository@sha256:…` for linux/amd64 and verifies the exact repository digest reported by Docker before using the image. A missing lock entry or a mismatch stops provisioning. `cached` permits an existing mirror reference or an upstream tag with the trusted digest and performs no pulls. Replays pinned to an existing image ID keep their recorded image. Source-built images use their existing path.
+
+The official worker requires the pinned SWE-bench release and its harness interfaces. `evalium doctor` shows the compatibility result. An incompatible installation can be restored with `uv sync --locked --extra verified`.
+
 ### Draft access context
 
 To compare access context with the current writer, copy the same matched experiment manifest into two files in the same directory. Set `draft_access_context = true` in the top-level table of one copy. Keep `base_examples = true` in both. Use the same PRs, model settings, call allowance and image IDs, and use a fresh output directory for each run. Compare each arm with the same arm in the other run. A draft-context intervention happens before the first draft, so each condition generates its own draft and shares it across its refinement arms.

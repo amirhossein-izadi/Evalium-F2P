@@ -1,10 +1,10 @@
 """Select existing tests using only the production diff and the base revision."""
 import ast
-from pathlib import PurePosixPath
 import re
 import shlex
+from pathlib import PurePosixPath
 
-from swebench.harness.constants import MAP_REPO_VERSION_TO_SPECS
+from .environments.swebench import require_swebench
 
 TESTBED_PYTHON = "/opt/miniconda3/envs/testbed/bin/python"
 IGNORE = {"py", "tests", "test", "src", "lib", "core", "init", "contrib", "django"}
@@ -15,6 +15,9 @@ def words(text):
 
 
 def runner(row):
+    require_swebench()
+    from swebench.harness.constants import MAP_REPO_VERSION_TO_SPECS
+
     command = shlex.split(MAP_REPO_VERSION_TO_SPECS[row["repo"]][row["version"]]["test_cmd"])
     env = {}
     while command and re.fullmatch(r"[A-Z_]+=.*", command[0]):

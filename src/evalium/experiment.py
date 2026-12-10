@@ -1,24 +1,24 @@
 """One reproducible experiment across models, from generation to blinded comparison."""
 import json
+import tomllib
 from pathlib import Path
 from tempfile import TemporaryDirectory
-import tomllib
 from types import SimpleNamespace
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from .artifacts import write_json
 from .behavior_overlap import write_behavior_overlap
-from .observability import recording, span
-from .generation.access_context import DraftAccess
-from .generation.prompts import PromptProfile, prompt_manifest
 from .case import sha
 from .cohort import cohort_directory
-from .artifacts import write_json
+from .environments.swebench import require_swebench
+from .generation.access_context import DraftAccess
+from .generation.prompts import PromptProfile, prompt_manifest
+from .observability import recording, span
 from .results import compare_models
 from .study import compare_developer, freeze, read_frozen
 from .verified import DATASET_REVISION, protocol_revision, verified
-
 
 TokenCeiling = Annotated[int, Field(strict=True, gt=0)] | Literal["catalog"]
 # Reasoning effort, named as in the provider catalogs and OpenHands:
@@ -139,6 +139,7 @@ def publish_stage(target, build):
 
 def run_experiment(path, output, cache, secrets_file, resume):
     plan, panels, manifest = load_experiment(path)
+    require_swebench()
     output = output.resolve()
     with cohort_directory(output, resume, "experiment.json"):
         manifest_path = output / "experiment.json"
