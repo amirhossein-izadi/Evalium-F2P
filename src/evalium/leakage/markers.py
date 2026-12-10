@@ -1,0 +1,93 @@
+"""Collect evaluator markers and match them against generator-visible artifacts."""
+
+import json
+import re
+from pathlib import Path
+
+from ..developer_selectors import django_label
+
+
+def _tokens(experiment_dir, study_panels=()):
+    tokens = {}
+
+    def add(kind, value):
+        value = str(value).strip()
+        if len(value) >= 4:
+            tokens.setdefault(value, set()).add(kind)
+
+    for marker in ("FAIL_TO_PASS", "PASS_TO_PASS", "test_patch"):
+        add("generic_marker", marker)
+
+    comparison_path = experiment_dir / "developer" / "comparison.json"
+    if comparison_path.is_file():
+        for row in json.loads(comparison_path.read_text()):
+            for selector in row.get("developer_tests", []):
+                if not isinstance(selector, str):
+                    continue
+                native_label = django_label(selector)
+                if "::" in selector or native_label:
+                    add("developer_selector", selector)
+                if native_label:
+                    add("developer_selector", native_label)
+            for source in (row.get("review_sources") or {}).values():
+                for line in str(source).splitlines():
+                    line = line.strip()
+                    if len(line) >= 50:
+                        add("developer_source_line", line[:100])
+
+    panels = [*(experiment_dir / "panels").rglob("discrimination.json"), *study_panels]
+    for path in panels:
+        doc = json.loads(path.read_text())
+        for variant in doc.get("variants", []):
+            add("panel_variant_id", variant.get("id", ""))
+            add("panel_patch", variant.get("patch", ""))
+
+    manifest_path = experiment_dir / "experiment.json"
+    if manifest_path.is_file():
+        manifest = json.loads(manifest_path.read_text())
+        for panel in manifest.get("panels", []):
+            add("panel_path", Path(panel).name)
+    return tokens
+
+
+def _scan_files(experiment_dir):
+    patterns = ("trajectory/**/event-*.json", "trajectory/**/base_state.json",
+                "screening.json", "candidate-*.py", "selected.py", "protocol.json", "behavior-review.json",
+                "base-usage.json", "shared-repair.json", "hardening.json")
+    files = []
+    seen = set()
+    for pattern in patterns:
+        for path in sorted(experiment_dir.rglob(pattern)):
+            if path.is_file() and path not in seen:
+                seen.add(path)
+                files.append(path)
+    return files
+
+
+_VARIANT_FIELDS = {"variant", "variant_id", "panel_variant", "held_out_variant"}
+
+
+def _visible_strings(value, field=None):
+    if isinstance(value, str):
+        yield field, value
+    elif isinstance(value, dict):
+        for key, child in value.items():
+            yield None, key
+            yield from _visible_strings(child, key)
+    elif isinstance(value, list):
+        for child in value:
+            yield from _visible_strings(child, field)
+
+
+def _marker_matches(token, kind, strings):
+    literal = re.escape(token)
+    if kind == "panel_variant_id":
+        names = "|".join(sorted(_VARIANT_FIELDS))
+        tagged = re.compile(rf"(?<![\w-])(?:{names})[\"']?\s*[:=]\s*[\"']?{literal}(?![\w.-])")
+        return any((field in _VARIANT_FIELDS and text == token) or tagged.search(text) for field, text in strings)
+    if kind == "developer_source_line":
+        return any(token in text for _, text in strings)
+    # Match complete identifiers and allow selectors followed by a call or
+    # a pytest parameter, without matching the prefix of another selector.
+    marker = re.compile(rf"(?<![\w.-]){literal}(?![\w.-]|::)")
+    return any(marker.search(text) for _, text in strings)

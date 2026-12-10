@@ -1,99 +1,11 @@
-"""Audit visible artifacts for explicit evaluator-only markers."""
+"""Verify case, stage, and trajectory provenance for leakage audits."""
+
 import json
 import re
-from pathlib import Path
-
-from .developer_selectors import django_label
-
-
-def _tokens(experiment_dir, study_panels=()):
-    tokens = {}
-
-    def add(kind, value):
-        value = str(value).strip()
-        if len(value) >= 4:
-            tokens.setdefault(value, set()).add(kind)
-
-    for marker in ("FAIL_TO_PASS", "PASS_TO_PASS", "test_patch"):
-        add("generic_marker", marker)
-
-    comparison_path = experiment_dir / "developer" / "comparison.json"
-    if comparison_path.is_file():
-        for row in json.loads(comparison_path.read_text()):
-            for selector in row.get("developer_tests", []):
-                if not isinstance(selector, str):
-                    continue
-                native_label = django_label(selector)
-                if "::" in selector or native_label:
-                    add("developer_selector", selector)
-                if native_label:
-                    add("developer_selector", native_label)
-            for source in (row.get("review_sources") or {}).values():
-                for line in str(source).splitlines():
-                    line = line.strip()
-                    if len(line) >= 50:
-                        add("developer_source_line", line[:100])
-
-    panels = [*(experiment_dir / "panels").rglob("discrimination.json"), *study_panels]
-    for path in panels:
-        doc = _json(path)
-        for variant in doc.get("variants", []):
-            add("panel_variant_id", variant.get("id", ""))
-            add("panel_patch", variant.get("patch", ""))
-
-    manifest_path = experiment_dir / "experiment.json"
-    if manifest_path.is_file():
-        manifest = json.loads(manifest_path.read_text())
-        for panel in manifest.get("panels", []):
-            add("panel_path", Path(panel).name)
-    return tokens
-
-
-def _scan_files(experiment_dir):
-    patterns = ("trajectory/**/event-*.json", "trajectory/**/base_state.json",
-                "screening.json", "candidate-*.py", "selected.py", "protocol.json", "behavior-review.json",
-                "base-usage.json", "shared-repair.json", "hardening.json")
-    files = []
-    seen = set()
-    for pattern in patterns:
-        for path in sorted(experiment_dir.rglob(pattern)):
-            if path.is_file() and path not in seen:
-                seen.add(path)
-                files.append(path)
-    return files
 
 
 def _json(path):
     return json.loads(path.read_text())
-
-
-_VARIANT_FIELDS = {"variant", "variant_id", "panel_variant", "held_out_variant"}
-
-
-def _visible_strings(value, field=None):
-    if isinstance(value, str):
-        yield field, value
-    elif isinstance(value, dict):
-        for key, child in value.items():
-            yield None, key
-            yield from _visible_strings(child, key)
-    elif isinstance(value, list):
-        for child in value:
-            yield from _visible_strings(child, field)
-
-
-def _marker_matches(token, kind, strings):
-    literal = re.escape(token)
-    if kind == "panel_variant_id":
-        names = "|".join(sorted(_VARIANT_FIELDS))
-        tagged = re.compile(rf"(?<![\w-])(?:{names})[\"']?\s*[:=]\s*[\"']?{literal}(?![\w.-])")
-        return any((field in _VARIANT_FIELDS and text == token) or tagged.search(text) for field, text in strings)
-    if kind == "developer_source_line":
-        return any(token in text for _, text in strings)
-    # Match complete identifiers and allow selectors followed by a call or
-    # a pytest parameter, without matching the prefix of another selector.
-    marker = re.compile(rf"(?<![\w.-]){literal}(?![\w.-]|::)")
-    return any(marker.search(text) for _, text in strings)
 
 
 def _verify_trace(stage, usage):
@@ -139,7 +51,7 @@ def _inventory(root):
     for model in models:
         folder = root / "models" / model["label"]
         cohort = _json(folder / "cohort.json")
-        from .benchmark import generation_arms
+        from ..benchmark import generation_arms
         arms = generation_arms(contrast=manifest["contrast"] != "off", judge=manifest.get("judge", False),
                                refinement_protocol=manifest.get("refinement_protocol", "legacy"))
         if (cohort["model"] != model["model"] or cohort["instances"] != instances
@@ -172,9 +84,9 @@ def _inventory(root):
 
 
 def _hardening_errors(stage):
-    from .case import sha
-    from .discrimination.outcomes import outcome
-    from .generation.hardening import promotion
+    from ..case import sha
+    from ..discrimination.outcomes import outcome
+    from ..generation.hardening import promotion
 
     try:
         ledger = _json(stage / "hardening.json")
@@ -211,7 +123,7 @@ def _hardening_errors(stage):
 
 
 def _draft_context_errors(case, arms, *, expect_access=False):
-    from .case import sha
+    from ..case import sha
 
     path = case / "draft" / "base-usage.json"
     try:
@@ -235,7 +147,7 @@ def _draft_context_errors(case, arms, *, expect_access=False):
 
 def _shared_repair_errors(case, arms, dispatch_limit):
     """Bind the common anchor to the screened bytes in each registered fork."""
-    from .case import sha
+    from ..case import sha
 
     stage = case / "draft"
     raw = (stage / "shared-repair.json").read_bytes()
@@ -293,7 +205,7 @@ def _stage_errors(root, case, stages, no_draft):
 
 
 def _study_inventory(root, scan_roots, panels):
-    from .case import sha
+    from ..case import sha
 
     design = _json(root / "design.json")
     results = _json(root / "results.json")
@@ -313,46 +225,3 @@ def _study_inventory(root, scan_roots, panels):
                 or not panel["variants"] or outcome["status"] != "complete"):
             problems.append(f"{case.name}: incomplete panel inventory")
     return problems
-
-
-def audit_experiment(experiment_dir):
-    root = Path(experiment_dir)
-    errors = []
-    scan_roots, panels = [], []
-    try:
-        if (root / "design.json").is_file() and not (root / "experiment.json").exists():
-            errors.extend(_study_inventory(root, scan_roots, panels))
-        else:
-            scan_roots.append(root / "models")
-            errors.extend(_inventory(root))
-    except (OSError, KeyError, TypeError, ValueError, IndexError, AttributeError) as exc:
-        errors.append(f"evidence inventory: {type(exc).__name__}")
-    try:
-        tokens = _tokens(root, panels)
-    except (OSError, KeyError, TypeError, ValueError, AttributeError) as exc:
-        errors.append(f"marker inventory: {type(exc).__name__}")
-        tokens = {}
-    hits = []
-    scanned = 0
-    for path in sorted({f for directory in scan_roots for f in _scan_files(directory)}):
-        try:
-            text = path.read_text()
-        except (OSError, UnicodeError) as exc:
-            errors.append(f"{path.relative_to(root)}: {type(exc).__name__}")
-            continue
-        scanned += 1
-        strings = [(None, text)]
-        if path.suffix == ".json":
-            try:
-                strings = list(_visible_strings(json.loads(text)))
-            except ValueError:
-                errors.append(f"{path.relative_to(root)}: malformed JSON")
-        for token, kinds in tokens.items():
-            for kind in sorted(kinds):
-                if _marker_matches(token, kind, strings):
-                    hits.append({"file": str(path.relative_to(root)), "kind": kind, "token": token[:100]})
-                    break
-    if not scanned:
-        errors.append("no generator artifacts were read")
-    return {"status": "findings" if hits else "insufficient_evidence" if errors else "clean",
-            "scanned_files": scanned, "forbidden_tokens": len(tokens), "evidence_gaps": errors, "hits": hits}
