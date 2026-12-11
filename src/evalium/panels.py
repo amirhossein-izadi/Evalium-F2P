@@ -5,10 +5,10 @@ import shlex
 from pathlib import PurePosixPath
 
 from .environments.swebench import require_swebench
+from .native_runner.recipes import COMMAND_FAMILIES, FUNCTION_RUNNERS, REPOSITORY_FAMILIES
 
 TESTBED_PYTHON = "/opt/miniconda3/envs/testbed/bin/python"
 IGNORE = {"py", "tests", "test", "src", "lib", "core", "init", "contrib", "django"}
-RUNNER_FAMILIES = {"pytest": "pytest", "runtests.py": "django", "test": "sympy", "tox": "tox"}
 
 
 def words(text):
@@ -35,7 +35,7 @@ def runner(row):
         elif len(command) > 1 and PurePosixPath(command[1]).name == "runtests.py":
             command = command[1:]
     entry = PurePosixPath(command[0]).name if command else "<empty>"
-    family = RUNNER_FAMILIES.get(entry)
+    family = COMMAND_FAMILIES.get(entry) or REPOSITORY_FAMILIES.get((repo, entry))
     if family is None or any(token in {"&&", "||", "|", ";", ">", "<", ">>"} for token in command):
         raise ValueError(f"Unsupported test runner {entry!r} for {repo} {revision}; no panel adapter for this recipe")
     return family, command, env
@@ -106,7 +106,7 @@ def proposals(row, base, limit=5):
                 label = ".".join([path.removeprefix("tests/")[:-3].replace("/", "."), *parts[1:]])
                 value = {"command": [TESTBED_PYTHON, *command, label], "family": family,
                          "django_selectors": {target: label}}
-            elif family == "sympy":
+            elif family in FUNCTION_RUNNERS:
                 value = {"command": [TESTBED_PYTHON, *command, path, "-k", parts[-1]], "family": family}
             else:
                 value = {"command": [TESTBED_PYTHON, "-m", *command, target], "family": family}

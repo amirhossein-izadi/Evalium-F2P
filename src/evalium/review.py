@@ -7,6 +7,7 @@ from statistics import mean
 
 from .assertion_profile import assertion_profile
 from .developer_selectors import django_source_selector
+from .native_runner.selectors import function_selector, resolve_function_selectors
 from .artifacts import write_json
 from .review_calibration import calibrate, export_promptfoo_tests
 from .study import read_frozen
@@ -22,10 +23,9 @@ RUBRIC = {
 def test_excerpt(root, selector, changed_files=None):
     """Extract the selected developer function or method, including decorators."""
     if "::" not in selector:
-        from .sympy_selectors import resolve_sympy_selectors, sympy_selector
-        if sympy_selector(selector):
+        if function_selector(selector):
             try:
-                selector = resolve_sympy_selectors(root, [selector], changed_files)[selector]
+                selector = resolve_function_selectors(root, [selector], changed_files)[selector]
             except (ValueError, SyntaxError, OSError):
                 return None
         else:

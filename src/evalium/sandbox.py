@@ -64,6 +64,7 @@ class Sandbox:
         snapshot = {"base": self.case.base, "head": self.case.head}[revision]
         name = "evalium-" + uuid.uuid4().hex
         worker = Path(__file__).with_name("worker")
+        native_runner = Path(__file__).with_name("native_runner")
         args = ["docker", "run", "--rm", "--name", name, "--network", "none", "--read-only",
                 "--user", "65534:65534", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
                 "--memory", "256m", "--pids-limit", "64", "--cpus", "1",
@@ -77,8 +78,9 @@ class Sandbox:
             test.write_bytes(candidate)
             mounts = [(snapshot, "/repo"), (worker / "observe.py", "/observe.py"),
                       (worker, "/worker-lib/evalium_runtime/worker"),
+                      (native_runner, "/worker-lib/evalium_runtime/native_runner"),
                       (test, "/candidate.py"), (self.case.coverage_lib, "/coverage-lib")]
-            for module in ("developer_selectors.py", "failure_paths.py", "sympy_selectors.py"):
+            for module in ("developer_selectors.py", "failure_paths.py"):
                 mounts.append((Path(__file__).with_name(module), "/worker-lib/evalium_runtime/" + module))
             if self.platform:
                 mounts.append((snapshot, "/testbed"))

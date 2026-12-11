@@ -8,6 +8,7 @@ import traceback
 
 if __package__:
     from ..failure_paths import failure_fingerprint
+    from ..native_runner.recipes import COMMAND_RUNNERS, panel_function_selectors
     from .candidate import load_candidate, run_suite
     from .coverage_metrics import COVERAGE_ERROR as _COVERAGE_ERROR
     from .coverage_metrics import TestBodyContext, patch_coverage, start_coverage
@@ -16,6 +17,7 @@ if __package__:
 else:
     sys.path[:0] = ["/worker-lib", "/coverage-lib", "/repo"]
     from evalium_runtime.failure_paths import failure_fingerprint
+    from evalium_runtime.native_runner.recipes import COMMAND_RUNNERS, panel_function_selectors
     from evalium_runtime.worker.candidate import load_candidate, run_suite
     from evalium_runtime.worker.coverage_metrics import COVERAGE_ERROR as _COVERAGE_ERROR
     from evalium_runtime.worker.coverage_metrics import TestBodyContext, patch_coverage, start_coverage
@@ -37,7 +39,8 @@ def observe(mode, panel, changed, repo=Path("/repo"), candidate="/candidate.py")
     if alias.exists() and alias != repo and repo.samefile(alias):
         roots.append(alias)
     if mode == "trace_access":
-        if isinstance(panel, dict) and "command" in panel and panel.get("family") not in {"django", "sympy"}:
+        if (isinstance(panel, dict) and "command" in panel and panel_function_selectors(panel) is None
+                and not COMMAND_RUNNERS.get(panel.get("family"), {}).get("trace_inline")):
             return {"status": "unsupported_runner", "routes": []}
         try:
             return collect(partial(run_panel, body_context=body_context), panel, changed, roots)

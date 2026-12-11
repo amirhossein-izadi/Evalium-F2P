@@ -10,13 +10,15 @@ from unittest.mock import patch
 
 from ..developer_selectors import django_result, production_frames
 from ..failure_paths import failure_fingerprint
+from ..native_runner.recipes import COMMAND_RUNNERS, panel_function_selectors
 from .trace_access import run_native
 
 
 def run_panel(selectors, body_context, *, inline=False):
-    if isinstance(selectors, dict) and "sympy_selectors" in selectors:
-        from ..sympy_selectors import run_sympy_panel
-        return run_sympy_panel(selectors, body_context, production_frames)
+    if isinstance(selectors, dict) and panel_function_selectors(selectors) is not None:
+        from ..native_runner.callbacks import run_function_panel
+
+        return run_function_panel(selectors, body_context, production_frames)
     if isinstance(selectors, dict) and "command" in selectors:
         return run_native_panel(selectors, inline=inline)
     if isinstance(selectors, dict):
@@ -28,14 +30,16 @@ def run_panel(selectors, body_context, *, inline=False):
 def run_native_panel(selectors, *, inline):
     env = dict(os.environ, **selectors.get("env", {}))
     env["PATH"] = str(Path(sys.executable).parent) + os.pathsep + env.get("PATH", "")
-    if selectors.get("family") == "tox":
-        # The sandbox mounts the repository read-only; tox must keep its
-        # work directory on the writable tmpfs instead of /repo/.tox.
-        env.setdefault("TOX_WORK_DIR", "/tmp/toxwork")
+    recipe = COMMAND_RUNNERS.get(selectors.get("family"))
+    if recipe is None:
+        raise ValueError("Unsupported command runner family: " + str(selectors.get("family")))
+    for name, value in recipe.get("env_defaults", {}).items():
+        env.setdefault(name, value)
     if inline:
         command = selectors["command"]
-        if selectors["family"] == "sympy" and "--no-subprocess" not in command:
-            command = [*command[:2], "--no-subprocess", *command[2:]]
+        flag = recipe.get("inline_flag")
+        if flag and flag not in command:
+            command = [*command[:2], flag, *command[2:]]
         proc = run_native(command, env)
     else:
         proc = subprocess.run(selectors["command"], stdout=subprocess.PIPE, env=env,

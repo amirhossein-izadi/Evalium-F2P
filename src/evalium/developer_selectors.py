@@ -6,6 +6,9 @@ import re
 import subprocess
 from pathlib import Path, PurePosixPath
 
+from .native_runner.recipes import FUNCTION_RUNNERS
+from .native_runner.selectors import function_selector
+
 
 IDENTIFIER = r"[A-Za-z_]\w*"
 DISPLAY = re.compile(r"(test\w*) \((" + IDENTIFIER + r"(?:\." + IDENTIFIER + r"){1,})\)", re.ASCII)
@@ -66,11 +69,13 @@ def developer_panel(native, selectors, *, changed_files=None):
             # the original tox command for the independent pre-existing panel.
             return {"pytest": list(selectors), "options": [], "env": native.get("env", {})}
         return {**native, "pytest": list(selectors)}
-    if native.get("family") == "sympy":
-        from .sympy_selectors import sympy_selector
-        if not native.get("command") or not all(sympy_selector(s) for s in selectors):
+    recipe = FUNCTION_RUNNERS.get(native.get("family"))
+    if recipe:
+        if not command or not all(function_selector(
+            selector, search_root=recipe["search_root"], test_glob=recipe["test_glob"],
+        ) for selector in selectors):
             return None
-        panel = {**native, "sympy_selectors": list(selectors)}
+        panel = {**native, "function_selectors": list(selectors)}
         if changed_files is not None:
             panel["changed_test_files"] = list(changed_files)
         return panel

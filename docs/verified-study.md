@@ -24,6 +24,13 @@ frozen test on both revisions with the current worker. New experiments and
 cohorts record their evidence schema and use a fresh output directory when the
 schema changes.
 
+The harness uses the test command from the pinned SWE-bench recipe. Native
+function runners use the shared selector resolver and outcome collector. The
+compatibility registry describes the module entry point, test layout, and flags
+for runners that expose file callbacks. Frozen records keep their original
+selector labels, including bare function names. Exact file and function
+identity is resolved inside the testbed before attributing failures.
+
 ## Worker runbook
 
 Run in Bash in an isolated checkout of the assigned commit on the existing Linux Docker worker. Keep the existing provider file private. The following commands use the configured OpenCode Go DeepSeek model and the approved pilot settings. Run a single two-PR generation cohort under the manifest's estimated USD 2 ceiling. Starting another cohort needs its own budget decision.

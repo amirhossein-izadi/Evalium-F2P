@@ -178,7 +178,12 @@ def compare_instance(frozen, rows, original, sandbox, native):
         measures = ("changed_lines", "changed_branches", "test_body_changed_lines", "test_body_changed_branches")
         human_coverage = {measure: stable_coverage(comparable, measure) for measure in measures}
         from .review import test_excerpt
-        review_sources = {name: test_excerpt(Path(tmp) / "head", name, changed_files=paths) for name in relevant}
+
+        resolved = observations["head"][0].get("resolved_selectors", {})
+        review_sources = {
+            name: test_excerpt(Path(tmp) / "head", resolved.get(name, name), changed_files=paths)
+            for name in relevant
+        }
     generated = []
     for row in rows:
         stored = json.loads((frozen / row["report"]).read_bytes())
