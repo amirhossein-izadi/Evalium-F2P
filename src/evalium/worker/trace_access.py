@@ -7,12 +7,13 @@ import runpy
 import subprocess
 import sys
 from pathlib import Path
+from unittest.mock import patch
 
 
-def run_native(command, env):
+def run_native(command, env, *, root=Path("/repo")):
     """Run the selected native Python script inside the instrumented worker."""
     script = Path(command[1]).resolve()
-    if not script.is_file() or Path('/repo') not in script.parents:
+    if not script.is_file() or root.resolve() not in script.parents:
         return subprocess.CompletedProcess(command, 1, '')
     previous_argv, previous_path = sys.argv, sys.path[:]
     status = 0
@@ -21,11 +22,10 @@ def run_native(command, env):
         try:
             sys.argv = [str(script), *command[2:]]
             sys.path.insert(0, str(script.parent))
-            os.environ.update(env)
-            with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stdout):
+            with patch.dict(os.environ, env, clear=True), contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stdout):
                 runpy.run_path(str(script), run_name='__main__')
         except SystemExit as exc:
-            status = int(bool(exc.code))
+            status = exc.code if isinstance(exc.code, int) else int(exc.code is not None)
         finally:
             sys.argv = previous_argv
             sys.path[:] = previous_path

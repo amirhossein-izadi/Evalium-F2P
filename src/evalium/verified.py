@@ -11,7 +11,7 @@ from copy import copy
 
 from .artifacts import write_json
 from .case import sha
-from .cohort import EVIDENCE_SCHEMA, protocol_revision
+from .cohort import EVIDENCE_SCHEMA, protocol_revision, track_generation
 from .environments.swebench import require_swebench
 from .environments.verified import (
     DATASET_REVISION,
@@ -60,6 +60,11 @@ def evaluate_instance(args, row, case_dir, provider, control):
         record["seconds"] = round(time.monotonic() - started, 3)
         write_json(case_dir / "result.json", record)
 
+    def before_dispatch():
+        if record["model_dispatch"] == "pending":
+            record["model_dispatch"] = "started"
+            checkpoint()
+
     checkpoint()
     try:
         pins = getattr(args, "image_pins", None)
@@ -95,21 +100,27 @@ def evaluate_instance(args, row, case_dir, provider, control):
                     record["status"] = "control_failed"
                 checkpoint()
             if record["status"] == "ready" and provider:
-                record.update(phase="paired_generation")
+                record.update(phase="paired_generation", model_dispatch="pending")
                 checkpoint()
-                record["runs"] = run_paired(sandbox, provider, case_dir, {
+                provenance = {
                     key: record[key] for key in (
                         "instance", "dataset_revision", "base_commit", "patch_sha256", "image", "image_id", "image_source"
                     )
-                } | ({"image_manifest_digest": digest} if digest else {}),
-                   preflight_head=next(ob for ob in record["preflight"] if ob["revision"] == "head"),
-                   contrast=args.contrast, contrast_mode=args.contrast_mode, judge=getattr(args, "judge", False),
-                   calls_per_stage=getattr(args, "calls_per_stage", None) or MATCHED_CALLS,
-                   refinement_protocol=getattr(args, "refinement_protocol", "legacy"), base_examples=args.base_examples,
-                   prompt_profile=args.prompt_profile, evidence_router=getattr(args, "evidence_router", None),
-                   draft_access_context=getattr(args, "draft_access_context", False),
-                   feedback_policy=getattr(args, "feedback_policy", None),
-                   writer_interventions=getattr(args, "writer_interventions", ()))
+                }
+                if digest:
+                    provenance["image_manifest_digest"] = digest
+                with track_generation(before_dispatch):
+                    record["runs"] = run_paired(
+                        sandbox, provider, case_dir, provenance,
+                        preflight_head=next(ob for ob in record["preflight"] if ob["revision"] == "head"),
+                        contrast=args.contrast, contrast_mode=args.contrast_mode, judge=getattr(args, "judge", False),
+                        calls_per_stage=getattr(args, "calls_per_stage", None) or MATCHED_CALLS,
+                        refinement_protocol=getattr(args, "refinement_protocol", "legacy"), base_examples=args.base_examples,
+                        prompt_profile=args.prompt_profile, evidence_router=getattr(args, "evidence_router", None),
+                        draft_access_context=getattr(args, "draft_access_context", False),
+                        feedback_policy=getattr(args, "feedback_policy", None),
+                        writer_interventions=getattr(args, "writer_interventions", ()),
+                    )
                 record["solved_by_arm"] = {
                     arm["arm"]: bool(arm.get("behavioral_candidate") and arm.get("p2p"))
                     for arm in record["runs"]

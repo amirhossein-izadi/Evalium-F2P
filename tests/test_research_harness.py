@@ -228,6 +228,50 @@ class ResearchHarnessTests(unittest.TestCase):
 
 
 class CausalOutcomeTests(unittest.TestCase):
+    def test_worker_structured_causality_survives_multiline_and_clipped_tracebacks(self):
+        import unittest as unit
+        from unittest.mock import Mock
+
+        from evalium.discrimination.outcomes import variant_outcome
+        from evalium.worker.candidate import run_suite
+
+        product = {}
+        exec(compile("def product():\n    raise ValueError('first line\\nsecond line')\n",
+                     "/repo/production.py", "exec"), product)
+        namespace = {"unittest": unit, "product": product["product"]}
+        filename = "/candidate.py"
+        exec(compile('''\
+class Candidate(unittest.TestCase):
+    def test_contract(self):
+        product()
+
+class Witness(unittest.TestCase):
+    def test_contract(self):
+        try:
+            product()
+        except ValueError as cause:
+            raise AssertionError("explanation " * 400) from cause
+
+class Suppressed(unittest.TestCase):
+    def test_contract(self):
+        try:
+            product()
+        except ValueError:
+            raise AssertionError("explanation " * 400) from None
+''', filename, "exec"), namespace)
+
+        def observe(owner):
+            test = namespace[owner]("test_contract")
+            return run_suite(unit.TestSuite([test]), filename, Mock())
+
+        failure, witness = observe("Candidate"), observe("Witness")
+        self.assertEqual(len(witness["detail"]), 3500)
+        self.assertNotIn("ValueError", witness["detail"])
+        self.assertEqual(variant_outcome([failure] * 3, failure["test"], [witness] * 3), "rejected")
+        self.assertIsNone(observe("Suppressed")["causal_product_exception"])
+        self.assertEqual(variant_outcome([failure] * 3, failure["test"], [observe("Suppressed")] * 3),
+                         "inconclusive")
+
     def test_corroborated_product_error_and_ambiguous_failures(self):
         from evalium.discrimination.outcomes import variant_outcome
 

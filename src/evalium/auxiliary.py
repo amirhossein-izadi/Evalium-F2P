@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 from urllib.request import Request, build_opener
 
+from .cohort import mark_generation_dispatch
 from .observability import span
 from .provider import ENDPOINT, NoRedirect, credential
 
@@ -23,6 +24,7 @@ def _post(path, payload, secrets=None):
     )
     operation = "embedding" if path == "/embeddings" else "decision"
     with span("auxiliary." + operation, model=payload["model"], dispatched=True) as fields:
+        mark_generation_dispatch()
         with build_opener(NoRedirect()).open(request, timeout=30) as response:
             data = json.load(response)
         usage = data.get("usage") or {}

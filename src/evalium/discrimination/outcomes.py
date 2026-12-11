@@ -34,16 +34,35 @@ _PRODUCT_ERRORS = {"TypeError", "ValueError", "UnicodeDecodeError", "IndexError"
 def product_exception_signature(observation, *, wrapped=False):
     if not observation.get("in_test_body"):
         return None
+    exception = observation.get("exception")
+    if wrapped:
+        if exception != "AssertionError" or observation.get("subtest_failure_count", 1) > 1:
+            return None
+        if "causal_product_exception" in observation:
+            cause = observation["causal_product_exception"]
+            return _site_signature(cause["exception"], cause["frame"]) if cause else None
+    elif observation.get("status") != "error":
+        return None
+    elif "causal_product_exception" in observation:
+        product = observation.get("production_frames") or []
+        return _site_signature(exception, product[-1]) if product else None
+    return _legacy_product_exception_signature(observation, wrapped=wrapped)
+
+
+def _site_signature(kind, frame):
+    if kind in _PRODUCT_ERRORS:
+        return kind, (frame["path"], str(frame["line"]), frame["function"])
+    return None
+
+
+def _legacy_product_exception_signature(observation, *, wrapped):
+    """Retain scores from historical artifacts with only display evidence."""
     trace = observation.get("detail", "")
     if wrapped:
-        if observation.get("exception") != "AssertionError":
-            return None
         sections = trace.split("During handling of the above exception, another exception occurred:")
         if len(sections) != 2:
             return None
         trace = sections[0]
-    elif observation.get("status") != "error":
-        return None
     lines = trace.strip().splitlines()
     frames = _PRODUCT_FRAME.findall(trace)
     kind = lines[-1].partition(":")[0] if lines else ""

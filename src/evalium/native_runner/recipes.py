@@ -4,7 +4,8 @@ COMMAND_FAMILIES = {"pytest": "pytest", "runtests.py": "django", "tox": "tox"}
 REPOSITORY_FAMILIES = {("sympy/sympy", "test"): "sympy"}
 
 COMMAND_RUNNERS = {
-    "django": {"pass_pattern": r"Ran [1-9]\d* tests?", "trace_inline": True},
+    "django": {"pass_pattern": r"Ran [1-9]\d* tests?", "trace_inline": True,
+               "unittest_search_root": "tests"},
     "sympy": {
         "pass_pattern": r"(?:tests finished:\s*[1-9]\d* passed\b|\b[1-9]\d* passed)",
         "trace_inline": True,

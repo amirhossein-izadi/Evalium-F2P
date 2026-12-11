@@ -1,11 +1,13 @@
 """Verify exact identities using real unittest verbose output and synthetic developer tests."""
 from pathlib import Path
+import os
 import subprocess
 import sys
 import tempfile
 import unittest
 
 from evalium.developer_selectors import developer_panel, django_label, django_result, django_source_selector
+from evalium.native_runner.selectors import resolve_unittest_labels, unittest_source_selector
 
 
 NATIVE = {"family": "django", "command": ["python", "./tests/runtests.py", "--verbosity", "2",
@@ -116,7 +118,7 @@ class Fixture(unittest.TestCase):
 ''')
             self.assertEqual(django_source_selector(root, PASS), "tests/app/tests.py::Case::test_good")
             selectors = [PASS, FAIL, ERROR, FIXTURE, SKIP]
-            mapping = developer_panel(NATIVE, selectors)["django_selectors"]
+            mapping = developer_panel(NATIVE, selectors)["unittest_selectors"]
             command = [sys.executable, "-m", "unittest", "-v"]
             def run(labels):
                 proc = subprocess.run([*command, *labels.values()], cwd=root / "tests", text=True,
@@ -138,3 +140,82 @@ class Fixture(unittest.TestCase):
             (parent / "outside.py").write_text("raise AssertionError")
             (root / "tests" / "module.py").symlink_to(parent / "outside.py")
             self.assertIsNone(django_source_selector(root, "test_good (module.Case)"))
+
+    def test_native_aliases_bind_exact_ids_in_the_runner_search_root(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            tests = root / "spec"
+            tests.mkdir()
+            filename = "spec/checks.py"
+            (root / filename).write_text('''\
+import unittest
+class Contract(unittest.TestCase):
+    def test_exact(self):
+        """The public contract stays the same.
+        More details about how it stays the same.
+        """
+        self.fail("test failure")
+
+    def test_other(self):
+        """A different test should not run."""
+        pass
+''')
+            description = "The public contract stays the same."
+            labels = resolve_unittest_labels([description], root, [filename], search_root="spec")
+            canonical = "checks.Contract.test_exact"
+            self.assertEqual(labels, {description: canonical})
+            self.assertEqual(unittest_source_selector(root, canonical, search_root="spec"),
+                             filename + "::Contract::test_exact")
+            self.assertIsNone(resolve_unittest_labels([description], root, [], search_root="spec"))
+            self.assertIsNone(resolve_unittest_labels(
+                [description, "test_exact (checks.Contract)"], root, [filename], search_root="spec"
+            ))
+            (tests / "other.py").write_text((root / filename).read_text())
+            self.assertIsNone(resolve_unittest_labels(
+                [description], root, [filename, "spec/other.py"], search_root="spec"
+            ))
+
+    def test_structured_runner_keeps_exact_ids_and_subtests_without_verbose_output(self):
+        from unittest.mock import patch
+
+        from evalium.native_runner.unittest_results import run_unittest_panel
+        from evalium.worker.coverage_metrics import TestBodyContext
+        from evalium.worker.trace_access import run_native
+
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(sys.modules):
+            root = Path(tmp)
+            script = root / "runner.py"
+            script.write_text('''\
+import os
+import unittest
+
+class Contract(unittest.TestCase):
+    def test_ok(self):
+        os.environ["EVALIUM_FIXTURE_SCOPE"] = "runner only"
+
+    def test_subtests(self):
+        for value in (0, 1):
+            with self.subTest(value=value):
+                self.assertEqual(value, 2)
+
+    def test_not_selected(self):
+        raise AssertionError("must not be executed")
+
+unittest.main(module=None, verbosity=0)
+''')
+            labels = {"valid behavior": "__main__.Contract.test_ok", "repeatable case": "__main__.Contract.test_subtests"}
+            command = [sys.executable, str(script), *labels.values()]
+            panel = {"unittest_selectors": labels}
+            result = run_unittest_panel(panel, TestBodyContext(),
+                                        lambda: run_native(command, dict(os.environ), root=root))
+            self.assertEqual(result.get("calls"), {"valid behavior": "passed", "repeatable case": "failed"}, result)
+            failure = result["call_failures"]["repeatable case"]
+            self.assertTrue(failure["in_test_body"])
+            self.assertEqual(failure["subtest_failure_count"], 2)
+            self.assertTrue(failure["subtest_failure_digest"])
+            self.assertNotIn("EVALIUM_FIXTURE_SCOPE", os.environ)
+
+            wrong = [sys.executable, str(script), "__main__.Contract.test_not_selected"]
+            result = run_unittest_panel(panel, TestBodyContext(),
+                                        lambda: run_native(wrong, dict(os.environ), root=root))
+            self.assertEqual(result["status"], "incomplete_runner_evidence")

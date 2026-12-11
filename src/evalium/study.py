@@ -123,23 +123,26 @@ def compare_instance(frozen, rows, original, sandbox, native):
         selector_observations,
     )
     paths = frozen_patch_paths(sandbox.case.base, patch)
-    selection = developer_panel(native, selectors, changed_files=paths)
-    if selection is None:
-        return {**report, "status": "unsupported_developer_selectors"}
     # A test patch with overlapping production changes cannot provide an
     # apples-to-apples coverage comparison. Keep it in the ledger for review.
+    if any(path in sandbox.changed for path in paths):
+        return {**report, "status": "developer_patch_overlaps_measured_production"}
     case = sandbox.case
     observations = {}
     with tempfile.TemporaryDirectory(prefix="evalium-human-") as tmp:
-        workers = {}
-        for revision in ("base", "head"):
-            snapshot = Path(tmp) / revision
+        snapshots = {revision: Path(tmp) / revision for revision in ("head", "base")}
+        head = snapshots["head"]
+        for revision, snapshot in snapshots.items():
             shutil.copytree(getattr(case, revision), snapshot, symlinks=True)
-            if any(path in sandbox.changed for path in paths):
-                return {**report, "status": "developer_patch_overlaps_measured_production"}
             applied = subprocess.run(["git", "apply", "-"], cwd=snapshot, input=patch, capture_output=True)
             if applied.returncode:
                 return {**report, "status": "developer_patch_apply_failed", "revision": revision}
+        # Benchmark aliases are resolved once on the patched reference and reused on base.
+        selection = developer_panel(native, selectors, changed_files=paths, root=head)
+        if selection is None:
+            return {**report, "status": "unsupported_developer_selectors"}
+        workers = {}
+        for revision, snapshot in snapshots.items():
             workers[revision] = Sandbox(replace(case, **{revision: snapshot}), sandbox.image,
                                         platform=sandbox.platform, python=sandbox.python,
                                         native_panel=selection)
@@ -150,18 +153,29 @@ def compare_instance(frozen, rows, original, sandbox, native):
                 ob.get("calls", {}).get(name) == desired and name not in ob.get("setup_or_teardown_errors", [])
                 for ob in observations[revision])}
         base_failed = stable_calls("base", "failed")
-        head_passed = stable_calls("head", "passed")
+        per_selector = {name: {
+            revision: selector_observations(observations[revision], name) for revision in ("base", "head")
+        } for name in selectors}
+        unavailable = {"unmeasured", "runner_error", "setup_error", "skipped", "nonstandard_outcome"}
+        observation_gaps = {
+            revision: sorted(name for name, sides in per_selector.items()
+                             if any(obs["status"] in unavailable for obs in sides[revision]))
+            for revision in ("base", "head")
+        }
+        head_failures = sorted(name for name, sides in per_selector.items()
+                               if any(obs["status"] in {"assertion_failure", "error"} for obs in sides["head"]))
         reference = {
             name: reference_verdict([
                 obs for revision in ("base", "head")
-                for obs in selector_observations(observations[revision], name)
-            ], case.instance) for name in selectors
+                for obs in sides[revision]
+            ], case.instance) for name, sides in per_selector.items()
         }
         relevant = sorted(name for name, score in reference.items() if score["behavioral_candidate"])
         p2p = {"passed": False}
         if relevant:
+            relevant_selection = developer_panel(native, relevant, changed_files=paths, root=head)
             clean = [sandbox.observe(revision, b"", "panel") for revision in ("base", "head")]
-            workers["head"].native_panel = {"preexisting": native, "selected": developer_panel(native, relevant, changed_files=paths)}
+            workers["head"].native_panel = {"preexisting": native, "selected": relevant_selection}
             joint = workers["head"].observe("head", b"", "developer_combined")
             p2p = {"baseline": clean, "with_candidate": joint,
                    "passed": all(r["status"] == "passed" for r in clean)
@@ -173,15 +187,21 @@ def compare_instance(frozen, rows, original, sandbox, native):
             if set(relevant) == expected:
                 comparable = observations["head"]
             else:
-                workers["head"].native_panel = developer_panel(native, relevant, changed_files=paths)
+                workers["head"].native_panel = relevant_selection
                 comparable = [workers["head"].observe("head", b"", "panel") for _ in range(3)]
         measures = ("changed_lines", "changed_branches", "test_body_changed_lines", "test_body_changed_branches")
         human_coverage = {measure: stable_coverage(comparable, measure) for measure in measures}
+        from .native_runner.recipes import COMMAND_RUNNERS
+        from .native_runner.selectors import unittest_source_selector
         from .review import test_excerpt
 
-        resolved = observations["head"][0].get("resolved_selectors", {})
+        resolved = dict(observations["head"][0].get("resolved_selectors", {}))
+        if labels := selection.get("unittest_selectors"):
+            search_root = COMMAND_RUNNERS[selection["family"]]["unittest_search_root"]
+            for name, label in labels.items():
+                resolved[name] = unittest_source_selector(head, label, search_root=search_root) or name
         review_sources = {
-            name: test_excerpt(Path(tmp) / "head", resolved.get(name, name), changed_files=paths)
+            name: test_excerpt(head, resolved.get(name, name), changed_files=paths)
             for name in relevant
         }
     generated = []
@@ -202,8 +222,10 @@ def compare_instance(frozen, rows, original, sandbox, native):
                                 and g is not None and h is not None else None)
         generated.append({**row, "status": "replayed", "replay": replay, "coverage_overlap": overlaps["changed_lines"],
                           "coverage_overlap_by_scope": overlaps})
-    return {**report, "status": "evaluated", "developer_repeatable_outcome_flip": bool(relevant),
-            "review_sources": review_sources, "developer_relevant_tests": relevant, "developer_head_failures": sorted(expected - head_passed),
+    status = "incomplete_developer_observations" if any(observation_gaps.values()) else "evaluated"
+    return {**report, "status": status, "developer_repeatable_outcome_flip": bool(relevant),
+            "review_sources": review_sources, "developer_relevant_tests": relevant,
+            "developer_head_failures": head_failures, "developer_observation_gaps": observation_gaps,
             "developer_without_stable_base_failure": sorted(expected - base_failed),
             "developer_base_passes": sorted(stable_calls("base", "passed")),
             "developer": observations, "reference_by_selector": reference, "p2p": p2p,

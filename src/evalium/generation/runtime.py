@@ -21,6 +21,7 @@ from .model import BudgetedAgent, BudgetedLLM, DispatchLimitError
 from .prompts import PromptProfile, prompt_manifest, render, testing_guidance
 from .tools.base_examples import FindBaseExamplesTool
 from .tools.entry_points import FindEntryPointsTool
+from .tools.issue import ReadIssueTool
 from .tools.routed_examples import RouteEvidenceTool
 from .tools.source import ReadSourceTool
 from .prompts.rendering import check_test_guidance
@@ -29,6 +30,7 @@ from .tools.submission import CheckTestTool, SubmitTestTool
 register_tool(RouteEvidenceTool.name, RouteEvidenceTool)
 register_tool(ReadSourceTool.name, ReadSourceTool)
 register_tool(FindEntryPointsTool.name, FindEntryPointsTool)
+register_tool(ReadIssueTool.name, ReadIssueTool)
 register_tool(SubmitTestTool.name, SubmitTestTool)
 register_tool(CheckTestTool.name, CheckTestTool)
 register_tool(FindBaseExamplesTool.name, FindBaseExamplesTool)
@@ -108,6 +110,10 @@ def create_conversation(
         },
     )
     tools = [reader, Tool(name=SubmitTestTool.name)]
+    task = sandbox.case.instance
+    issue_full = getattr(task, "issue_full", "")
+    if issue_full and issue_full != task.issue:
+        tools.append(Tool(name=ReadIssueTool.name, params={"issue": issue_full}))
     if check_test:
         tools.append(Tool(name=CheckTestTool.name))
     if base_examples:

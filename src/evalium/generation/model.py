@@ -12,6 +12,7 @@ from openhands.sdk import LLM, Agent
 from openhands.sdk.tool import ToolExecutor
 from pydantic import PrivateAttr
 
+from ..cohort import mark_generation_dispatch
 from ..model_routes import ANTHROPIC, GO
 from ..observability import span
 from ..observability.journal import update_active
@@ -165,6 +166,7 @@ class BudgetedLLM(LLM):
                     self._blocked_reason = "estimated_input_limit"
             if self._blocked_reason:
                 raise DispatchLimitError(self._blocked_reason)
+            mark_generation_dispatch()
             self._dispatches.append(estimate)
             attempt = _attempt.get()
             if chat is not None:

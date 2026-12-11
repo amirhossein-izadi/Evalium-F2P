@@ -2,12 +2,14 @@
 import fcntl
 import json
 from contextlib import contextmanager
+from contextvars import ContextVar
 
 from .artifacts import write_json
 
 _UNPAID_PHASES = {"prepare_environment", "preflight", "control"}
 _RUNNER_FAILURES = {"timeout", "runner_error"}
 EVIDENCE_SCHEMA = 2
+_generation_boundary = ContextVar("evalium_generation_boundary", default=None)
 
 
 def protocol_revision(refinement, has_writer_settings):
@@ -17,8 +19,29 @@ def protocol_revision(refinement, has_writer_settings):
     return 9 if has_writer_settings or refinement == "repair_probe" else 8
 
 
+@contextmanager
+def track_generation(checkpoint):
+    token = _generation_boundary.set(checkpoint)
+    try:
+        yield
+    finally:
+        _generation_boundary.reset(token)
+
+
+def mark_generation_dispatch():
+    checkpoint = _generation_boundary.get()
+    if checkpoint is not None:
+        checkpoint()
+
+
+def _never_dispatched(record):
+    return record.get("model_dispatch") == "pending" and not record.get("runs")
+
+
 def retryable_before_generation(record):
     """Retry only failures recorded before the durable model-call boundary."""
+    if record.get("phase") == "paired_generation":
+        return _never_dispatched(record) and record.get("status") == "error"
     if record.get("phase") not in _UNPAID_PHASES or record.get("runs"):
         return False
     status = record.get("status")
@@ -30,7 +53,7 @@ def retryable_before_generation(record):
     if status == "control_failed":
         control = record.get("control", {})
         p2p = control.get("p2p", {})
-        observations = [*control.get("observations", []), *p2p.get("baseline", []), p2p.get("with_candidate", {})]
+        observations = [*control.get("observations", []), *p2p.get("baseline", []), p2p.get("with_candidate") or {}]
         return any(ob.get("status") in _RUNNER_FAILURES for ob in observations)
     return False
 
@@ -57,6 +80,14 @@ def cohort_directory(output, resume, manifest_name="cohort.json"):
             raise
 
 
+def _restart_checkpoint(case_dir, record):
+    history = case_dir / "restarts"
+    history.mkdir(exist_ok=True)
+    number = len(list(history.glob("checkpoint-*.json"))) + 1
+    write_json(history / f"checkpoint-{number}.json", record)
+    return history / f"generation-{number}"
+
+
 def recovery_record(case_dir, arms):
     """Reuse completed work and preserve uncertain paid attempts for review."""
     path = case_dir / "result.json"
@@ -68,7 +99,7 @@ def recovery_record(case_dir, arms):
     if record.get("instance") != case_dir.name:
         raise ValueError(f"Checkpoint has the wrong instance ID in {case_dir}")
     phase = record["phase"]
-    if phase == "complete" or (record.get("finished") and not retryable_before_generation(record)):
+    if phase == "complete":
         return record
     if phase == "paired_generation":
         pair = case_dir / "pair.json"
@@ -81,10 +112,22 @@ def recovery_record(case_dir, arms):
                 raise ValueError("Pair report has different arms than the cohort")
             record.update(phase="complete", status="ready", runs=runs,
                           solved_by_arm={r["arm"]: bool(r.get("behavioral_candidate") and r.get("p2p")) for r in runs})
+        elif _never_dispatched(record):
+            history = _restart_checkpoint(case_dir, record)
+            history.mkdir()
+            for name in ("draft", *arms):
+                stage = case_dir / name
+                if stage.exists():
+                    stage.rename(history / name)
+            return None
+        elif record.get("finished"):
+            return record
         else:
             record["status"] = "interrupted_generation"
         record["finished"] = True
         write_json(path, record)
+        return record
+    if record.get("finished") and not retryable_before_generation(record):
         return record
     if phase not in _UNPAID_PHASES or record.get("runs") or any(
         (case_dir / name).exists() for name in ("pair.json", "draft", *arms)
@@ -92,7 +135,5 @@ def recovery_record(case_dir, arms):
         raise ValueError(f"Cannot establish that {case_dir.name} stopped before generation; refusing automatic retry")
     # Preparation and control replay make no model calls. Keep the abandoned
     # checkpoint as evidence before rematerializing this instance.
-    history = case_dir / "restarts"
-    history.mkdir(exist_ok=True)
-    write_json(history / f"checkpoint-{len(list(history.glob('checkpoint-*.json'))) + 1}.json", record)
+    _restart_checkpoint(case_dir, record)
     return None

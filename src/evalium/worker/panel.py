@@ -8,8 +8,8 @@ import sys
 import traceback
 from unittest.mock import patch
 
-from ..developer_selectors import django_result, production_frames
-from ..failure_paths import failure_fingerprint
+from ..developer_selectors import django_result
+from ..failure_paths import causal_product_exception, failure_fingerprint, production_frames
 from ..native_runner.recipes import COMMAND_RUNNERS, panel_function_selectors
 from .trace_access import run_native
 
@@ -20,14 +20,14 @@ def run_panel(selectors, body_context, *, inline=False):
 
         return run_function_panel(selectors, body_context, production_frames)
     if isinstance(selectors, dict) and "command" in selectors:
-        return run_native_panel(selectors, inline=inline)
+        return run_native_panel(selectors, inline=inline, body_context=body_context)
     if isinstance(selectors, dict):
         with patch.dict(os.environ, selectors.get("env", {})):
             return run_pytest_panel(selectors["pytest"], selectors["options"], body_context)
     return run_pytest_panel(selectors, [], body_context)
 
 
-def run_native_panel(selectors, *, inline):
+def run_native_panel(selectors, *, inline, body_context):
     env = dict(os.environ, **selectors.get("env", {}))
     env["PATH"] = str(Path(sys.executable).parent) + os.pathsep + env.get("PATH", "")
     recipe = COMMAND_RUNNERS.get(selectors.get("family"))
@@ -35,6 +35,10 @@ def run_native_panel(selectors, *, inline):
         raise ValueError("Unsupported command runner family: " + str(selectors.get("family")))
     for name, value in recipe.get("env_defaults", {}).items():
         env.setdefault(name, value)
+    if "unittest_selectors" in selectors:
+        from ..native_runner.unittest_results import run_unittest_panel
+
+        return run_unittest_panel(selectors, body_context, lambda: run_native(selectors["command"], env))
     if inline:
         command = selectors["command"]
         flag = recipe.get("inline_flag")
@@ -82,6 +86,7 @@ def run_pytest_panel(selectors, options, body_context):
                 self.failures[item.nodeid] = {
                     "production_frames": production_frames((f.filename, f.lineno, f.name) for f in frames),
                     "exception": info.type.__name__, "exception_bases": [cls.__name__ for cls in info.type.__mro__],
+                    "causal_product_exception": causal_product_exception(info.value),
                     "failure_fingerprint": failure_fingerprint(str(info.value)),
                     "in_test_body": body, "detail": detail, "message": str(info.value)[-1200:],
                 }

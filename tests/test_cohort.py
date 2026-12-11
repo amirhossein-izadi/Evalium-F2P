@@ -8,8 +8,10 @@ from unittest.mock import patch
 
 from evalium.cohort import (
     cohort_directory,
+    mark_generation_dispatch,
     recovery_record,
     retryable_before_generation,
+    track_generation,
 )
 from evalium.results import write_json
 from evalium.verified import DATASET_REVISION, verified
@@ -32,6 +34,66 @@ class CohortTests(unittest.TestCase):
             record = recovery_record(root, ["baseline", "guided"])
             self.assertEqual(record["status"], "interrupted_generation")
             self.assertEqual(recovery_record(root, ["baseline", "guided"]), record)
+
+    def test_unpaid_generation_resume_archives_partial_draft(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            checkpoint = root / "result.json"
+            record = {"instance": root.name, "phase": "paired_generation", "model_dispatch": "pending",
+                      "status": "error", "finished": True}
+            write_json(checkpoint, record)
+            draft = root / "draft"
+            draft.mkdir()
+            (draft / "public-prompt.txt").write_text("draft has not dispatched")
+            self.assertTrue(retryable_before_generation(record))
+            self.assertIsNone(recovery_record(root, ["baseline", "guided"]))
+            self.assertFalse(draft.exists())
+            archived = root / "restarts" / "generation-1" / "draft" / "public-prompt.txt"
+            self.assertEqual(archived.read_text(), "draft has not dispatched")
+            self.assertEqual(json.loads((root / "restarts" / "checkpoint-1.json").read_text()), record)
+
+    def test_dispatch_boundary_precedes_provider_and_excludes_local_budget_denials(self):
+        from evalium.generation.model import BudgetedLLM, DispatchLimitError
+
+        llm = BudgetedLLM(model="openai/gpt-4o-mini", api_key="fixture", evalium_input_cap=10)
+        events = []
+        with track_generation(lambda: events.append("checkpoint")):
+            with patch("evalium.generation.model.token_counter", return_value=15):
+                with self.assertRaises(DispatchLimitError):
+                    llm._reserve([], None, None)
+            self.assertEqual(events, [])
+            llm._blocked_reason = None
+            with patch("evalium.generation.model.token_counter", return_value=2):
+                llm._reserve([], None, None)
+                events.append("could send")
+        mark_generation_dispatch()
+        self.assertEqual(events, ["checkpoint", "could send"])
+
+    def test_real_worker_checkpoint_survives_interruption_after_provider_boundary(self):
+        from contextlib import nullcontext
+        from evalium.verified import evaluate_instance
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            sandbox = SimpleNamespace(provisioning={}, image="official",
+                                      observe=lambda *args: {"status": "passed", "revision": "head"})
+            args = SimpleNamespace(cache=root, pull=False, image_source="published", image_policy="pull",
+                                   control=None, contrast=False, contrast_mode=None, base_examples=True,
+                                   prompt_profile="testing")
+            row = {"instance_id": root.name, "base_commit": "base", "patch": "patch"}
+
+            def stop(*args, **kwargs):
+                mark_generation_dispatch()
+                raise KeyboardInterrupt
+
+            with (patch("evalium.verified.prepare_verified",
+                        return_value=nullcontext(("official", sandbox, [{"pytest": ["test"]}]))),
+                  patch("evalium.benchmark.run_paired", side_effect=stop)):
+                with self.assertRaises(KeyboardInterrupt):
+                    evaluate_instance(args, row, root, object(), None)
+            record = recovery_record(root, ["baseline", "guided"])
+            self.assertEqual(record["model_dispatch"], "started")
+            self.assertEqual(record["status"], "interrupted_generation")
 
     def test_retry_requires_checkpoint_and_disk_to_agree_before_generation(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -33,7 +33,7 @@ def developer_profile(replay, patch, selectors, native, work):
     applied = subprocess.run(["git", "apply", "-"], cwd=snapshot, input=patch, capture_output=True, check=False)
     if applied.returncode:
         return {"status": "developer_patch_apply_failed"}
-    selection = developer_panel(native, selectors, changed_files=frozen_patch_paths(snapshot, patch))
+    selection = developer_panel(native, selectors, changed_files=frozen_patch_paths(snapshot, patch), root=snapshot)
     if selection is None:
         return {"status": "unsupported_developer_selectors"}
     worker = Sandbox(replace(replay.case, head=snapshot), replay.image, platform=replay.platform,

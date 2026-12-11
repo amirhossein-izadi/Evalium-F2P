@@ -8,8 +8,19 @@ from evalium.environments.issue_text import ISSUE_CHARS, present_issue
 from evalium.failure_paths import failure_fingerprint
 from evalium.generation.access_context import MAX_FILE_BYTES, access_hints
 from evalium.generation.tools.base_examples import BaseExamples, FindBaseExamples
+from evalium.generation.tools.issue import IssueReader, ReadIssue
 from evalium.generation.tools.pagination import SOURCE_PAGE_CHARS, read_source_page
 from evalium.generation.tools.source import InspectSource, InspectSourceReader, ReadSource, SourceReader
+
+
+def test_issue_reader_recovers_text_from_the_omitted_middle():
+    before = "\n\n".join("First section " + "x" * 200 for _ in range(55))
+    after = "\n\n".join("Later section " + "y" * 200 for _ in range(55))
+    full_issue = before + "\n\nThe decisive regression evidence.\n\n" + after
+    assert "decisive regression evidence" not in present_issue(full_issue)
+    line = before.count("\n") + 3
+    feedback = IssueReader(full_issue)(ReadIssue(start=line, lines=1))
+    assert feedback.payload.splitlines()[1] == f"{line}: The decisive regression evidence."
 
 
 @pytest.fixture(params=["legacy", "grounded"])

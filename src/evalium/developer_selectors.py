@@ -4,25 +4,14 @@ This standard-library-only module is also mounted in historical worker images.
 """
 import re
 import subprocess
-from pathlib import Path, PurePosixPath
+from pathlib import PurePosixPath
 
-from .native_runner.recipes import FUNCTION_RUNNERS
-from .native_runner.selectors import function_selector
-
-
-IDENTIFIER = r"[A-Za-z_]\w*"
-DISPLAY = re.compile(r"(test\w*) \((" + IDENTIFIER + r"(?:\." + IDENTIFIER + r"){1,})\)", re.ASCII)
-
-
-def django_label(display):
-    match = DISPLAY.fullmatch(display)
-    if not match:
-        return None
-    method, owner = match.groups()
-    # Older Python prints module.Class, newer Python prints module.Class.method.
-    if owner.endswith("." + method):
-        return owner if owner.count(".") >= 2 else None
-    return owner + "." + method
+from .failure_paths import production_frames
+from .native_runner.recipes import COMMAND_RUNNERS, FUNCTION_RUNNERS
+from .native_runner.selectors import DOTTED_ID, UNITTEST_DISPLAY as DISPLAY
+from .native_runner.selectors import (
+    function_selector, resolve_unittest_labels, unittest_label as django_label, unittest_source_selector,
+)
 
 
 def _source_paths(module):
@@ -34,14 +23,7 @@ def _source_paths(module):
 
 def django_source_selector(root, display_selector):
     """Resolve a historical display ID to one repository-local review source."""
-    label = django_label(display_selector)
-    if not label:
-        return None
-    module, owner, method = label.rsplit(".", 2)
-    root = Path(root).resolve()
-    files = [name for name in _source_paths(module) if (root / name).resolve().is_relative_to(root)
-             and (root / name).is_file()]
-    return "::".join([files[0], owner, method]) if len(files) == 1 else None
+    return unittest_source_selector(root, django_label(display_selector), search_root="tests")
 
 
 def frozen_patch_paths(root, patch):
@@ -50,7 +32,7 @@ def frozen_patch_paths(root, patch):
     return [row.split(b"\t", 2)[-1].decode() for row in rows if row]
 
 
-def developer_panel(native, selectors, *, changed_files=None):
+def developer_panel(native, selectors, *, changed_files=None, root=None):
     """Build the existing testbed command with precisely the requested test IDs."""
     if (not selectors or any(not isinstance(s, str) or not s for s in selectors)
             or len(set(selectors)) != len(selectors)):
@@ -79,27 +61,17 @@ def developer_panel(native, selectors, *, changed_files=None):
         if changed_files is not None:
             panel["changed_test_files"] = list(changed_files)
         return panel
-    if native.get("family") != "django":
+    search_root = COMMAND_RUNNERS.get(native.get("family"), {}).get("unittest_search_root")
+    if search_root is None:
         return None
-    if not command or not re.fullmatch(IDENTIFIER + r"(?:\." + IDENTIFIER + r"){1,}", command[-1], re.ASCII):
+    if not command or not re.fullmatch(DOTTED_ID, command[-1], re.ASCII):
         return None
-    labels = {selector: django_label(selector) for selector in selectors}
-    if None in labels.values() or len(set(labels.values())) != len(labels):
+    labels = resolve_unittest_labels(selectors, root, changed_files, search_root=search_root)
+    if labels is None:
         return None
-    return {**native, "command": [*command[:-1], *labels.values()], "django_selectors": labels}
-
-
-def production_frames(frames):
-    result = []
-    for filename, line, function in frames:
-        path = PurePosixPath(filename)
-        if path.parts[:2] not in {("/", "repo"), ("/", "testbed")}:
-            continue
-        if ({"tests", "testing", "test"} & set(path.parts[2:]) or path.name.startswith("test_")
-                or path.name.endswith("_test.py") or path.name in {"test.py", "tests.py", "conftest.py"}):
-            continue
-        result.append({"path": "/".join(path.parts[2:]), "line": int(line), "function": function})
-    return result[-4:]
+    panel = {**native, "command": [*command[:-1], *labels.values()], "unittest_selectors": labels}
+    panel.pop("django_selectors", None)
+    return panel
 
 
 def selector_observations(observations, selector):

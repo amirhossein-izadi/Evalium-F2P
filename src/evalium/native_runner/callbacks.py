@@ -7,7 +7,7 @@ from pathlib import Path
 import traceback
 from unittest.mock import patch
 
-from ..failure_paths import failure_fingerprint
+from ..failure_paths import causal_product_exception, failure_fingerprint
 from .recipes import FUNCTION_RUNNERS, panel_function_selectors
 from .selectors import resolve_function_selectors
 
@@ -79,6 +79,7 @@ class FunctionResults:
             "in_test_body": bool(body), "test_line": frames[body[-1]].lineno if body else None,
             "production_frames": self.production_frames((f.filename, f.lineno, f.name) for f in descendants),
             "exception": exc_info[0].__name__, "exception_bases": [cls.__name__ for cls in exc_info[0].__mro__],
+            "causal_product_exception": causal_product_exception(exc_info[1]),
             "failure_fingerprint": failure_fingerprint(message),
             "detail": detail, "message": message[-1200:],
         }
