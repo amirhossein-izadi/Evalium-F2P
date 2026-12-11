@@ -9,7 +9,7 @@ from pydantic import Field, model_validator
 from ...observability import span
 from .base_examples import corpus_for
 from .feedback import Feedback
-from .pagination import read_rows, source_page
+from .pagination import read_source_page, source_page
 
 
 class ReadSource(Action):
@@ -85,7 +85,7 @@ class InspectSourceReader(SourceReader):
         if not permitted:
             return Feedback(payload="Path is outside the permitted snapshot scope.")
         try:
-            if path.resolve(strict=True) != path or not path.is_file() or path.stat().st_size > 1024 * 1024:
+            if path.resolve(strict=True) != path or not path.is_file():
                 return Feedback(payload="Source path is unavailable in this snapshot.")
         except (OSError, RuntimeError):
             return Feedback(payload="Source path is unavailable in this snapshot.")
@@ -95,11 +95,11 @@ class InspectSourceReader(SourceReader):
 def _read(path, action, *, header=""):
     try:
         with path.open(encoding="utf-8", errors="replace") as stream:
-            rows = read_rows(stream, action.start, action.lines)
+            page = read_source_page(stream, start=action.start, count=action.lines,
+                                    column=action.column, header=header)
     except (OSError, ValueError):
         return Feedback(payload="Source path is unavailable in this snapshot.")
-    return Feedback(payload=source_page(rows, start=action.start, count=action.lines,
-                                        column=action.column, header=header))
+    return Feedback(payload=page)
 
 
 class ReadSourceTool(ToolDefinition[ReadSource, Feedback]):

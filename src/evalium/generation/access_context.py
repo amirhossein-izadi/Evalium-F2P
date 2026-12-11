@@ -61,16 +61,29 @@ def signature(owner, node):
 
 
 def read_module(base, relative):
+    return read_module_result(base, relative)[0]
+
+
+def read_module_result(base, relative):
+    """Return the parsed module and the size of a file skipped by the AST limit."""
     path = base / relative
     try:
         if not path.is_relative_to(base) or path.resolve(strict=True) != path:
-            return None
-        if not path.is_file() or path.stat().st_size > MAX_FILE_BYTES:
-            return None
+            return None, None
+        if not path.is_file():
+            return None, None
+        size = path.stat().st_size
+        if size > MAX_FILE_BYTES:
+            return None, size
         with tokenize.open(path) as stream:
-            return ast.parse(stream.read())
+            return ast.parse(stream.read()), None
     except (OSError, RuntimeError, SyntaxError, UnicodeError, ValueError):
-        return None
+        return None, None
+
+
+def large_source_reference(path, revision, size):
+    return {"path": path.as_posix(), "revision": revision,
+            "size_bytes": size, "index_limit_bytes": MAX_FILE_BYTES}
 
 
 def changed_observables(function, points):
@@ -101,10 +114,13 @@ def access_hints(base, head, changed_paths, *, mode=True):
     paths = [p for p in paths if p.suffix == ".py" and not p.is_absolute()
              and ".." not in p.parts and not any(part.startswith(".") for part in p.parts)
              and corpus_for(p) is None]
-    entries = []
+    entries, unindexed = [], []
     for path in paths[:MAX_FILES]:
-        before = read_module(base, path)
-        after = read_module(head, path)
+        before, base_size = read_module_result(base, path)
+        after, head_size = read_module_result(head, path)
+        for revision, size in (("base", base_size), ("head", head_size)):
+            if size is not None:
+                unindexed.append(large_source_reference(path, revision, size))
         if before is None or after is None:
             continue
         functions = list(definitions(before.body))
@@ -134,6 +150,9 @@ def access_hints(base, head, changed_paths, *, mode=True):
     entries = entries[:MAX_ENTRIES]
     evidence = {"kind": "static_base_access", "status": "found" if entries else "no_base_definition",
                 "entries": entries}
+    if unindexed:
+        evidence["unindexed_sources"] = unindexed
+        evidence["read_source_hint"] = "Read unindexed files by path and revision with read_source."
     if mode in ROUTE_MODES:
         from .access_routes import add_routes
 

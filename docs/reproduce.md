@@ -122,6 +122,11 @@ single oversized line, `next_column` with the same path and revision. A symbol
 or base-example response can cite a location when a complete excerpt does not
 fit. An empty path lists permitted paths.
 
+Line reads stop once they have enough text for a page. A continuation can report
+a null `line_chars` or `elided_lines` when the remaining text has yet to be read.
+If an AST lookup skips a large source file, the response cites the path and
+revision to use for line reading.
+
 Each search has a
 bounded scope and returns its status. The expected behavior comes from the issue
 and public contract. Old calls and declarations are evidence for constructing

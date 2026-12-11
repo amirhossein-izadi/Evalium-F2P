@@ -3,9 +3,10 @@
 import ast
 from collections import deque
 from functools import lru_cache
+from itertools import islice
 from pathlib import Path
 
-from ..access_context import definitions, read_module, signature
+from ..access_context import definitions, large_source_reference, read_module_result, signature
 from ..access_routes import base_paths, imports, module_name
 from .base_examples import corpus_for
 from .pagination import read_rows, source_excerpt
@@ -46,8 +47,8 @@ class SymbolIndex:
 
     def _read_module(self, revision, path):
         if not production_path(path) or (revision == "head" and path not in self.allowed):
-            return None
-        return read_module(self.roots[revision], path)
+            return None, None
+        return read_module_result(self.roots[revision], path)
 
     def lookup(self, symbol, *, revision="base", path=None, include_body=True):
         if any(not part.isidentifier() for part in symbol.split(".")):
@@ -57,6 +58,7 @@ class SymbolIndex:
         ):
             return {"revision": revision, "status": "path_outside_source_scope", "matches": []}
         matches, seen_paths, seen_queries = [], set(), set()
+        unindexed = {}
         queries = deque([symbol])
         remaining = MAX_LOOKUPS
         while queries and remaining and len(matches) < MAX_MATCHES:
@@ -68,7 +70,9 @@ class SymbolIndex:
                 if remaining == 0 or len(matches) == MAX_MATCHES or (local_name and queries):
                     break
                 remaining -= 1
-                tree = self._module(revision, relative)
+                tree, size = self._module(revision, relative)
+                if size is not None and relative not in unindexed:
+                    unindexed[relative] = large_source_reference(relative, revision, size)
                 if tree is None:
                     continue
                 module = module_name(relative)
@@ -97,7 +101,14 @@ class SymbolIndex:
         status = ("ambiguous" if len(matches) > 1 else "found") if matches else (
             "lookup_limit" if remaining == 0 else "not_found"
         )
-        return {"revision": revision, "status": status, "matches": matches}
+        result = {"revision": revision, "status": status, "matches": matches}
+        if unindexed:
+            if status == "not_found":
+                result["status"] = "index_size_limit"
+            result.update(unindexed_sources=list(islice(unindexed.values(), MAX_MATCHES)),
+                          unindexed_source_count=len(unindexed),
+                          read_source_hint="Read unindexed files by path and revision with read_source.")
+        return result
 
     def _paths(self, query, revision, path):
         if path is not None:
@@ -119,7 +130,7 @@ class SymbolIndex:
         from .class_view import class_view
 
         relative = Path(match["path"])
-        tree = self._module(revision, relative)
+        tree, _ = self._module(revision, relative)
         if tree is not None:
             node = next((n for n in tree.body if isinstance(n, ast.ClassDef) and n.lineno == match["line"]), None)
             if node is not None:
