@@ -48,6 +48,22 @@ def _read_line(stream, *, offset=0, keep=None):
     return _SourceLine("".join(pieces), length) if length else None
 
 
+def read_selected_lines(stream, numbers, *, max_chars):
+    """Yield requested physical lines, using None for an oversized line."""
+    for number in range(1, max(numbers, default=0) + 1):
+        wanted = number in numbers
+        line = _read_line(stream, keep=max_chars if wanted else None)
+        if line is None:
+            return
+        if not wanted:
+            continue
+        if line.chars is None:
+            _read_line(stream)  # Finish skipping the oversized line before reading the next one.
+            yield number, None
+        else:
+            yield number, line.text
+
+
 def read_source_page(stream, *, start, count, column=1, header=""):
     """Read a page from a file without retaining oversized lines or their prefixes."""
     rows = []

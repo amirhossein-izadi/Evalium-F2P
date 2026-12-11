@@ -39,6 +39,19 @@ def read_db(root):
     return sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=5)
 
 
+def capture_trace():
+    return _active.get()
+
+
+@contextmanager
+def attach_trace(context):
+    token = _active.set(context)
+    try:
+        yield
+    finally:
+        _active.reset(token)
+
+
 def worker_digest():
     root = Path(__file__).resolve().parents[1]
     result = hashlib.sha256()

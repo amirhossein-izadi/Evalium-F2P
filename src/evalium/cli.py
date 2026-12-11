@@ -84,9 +84,10 @@ def run_command(args, parser):
         from .artifacts import write_json
         from .leakage import audit_experiment
 
-        report = audit_experiment(args.experiment_dir)
-        write_json(args.experiment_dir / "leakage-audit.json", report)
+        report = audit_experiment(args.experiment_dir, cache=args.cache)
+        write_json(args.output or args.experiment_dir / "leakage-audit.json", report)
         print(json.dumps({"status": report["status"], "hits": len(report["hits"]),
+                          "public_source_matches": len(report["public_source_matches"]),
                           "scanned_files": report["scanned_files"]}, indent=2))
         return 0 if report["status"] == "clean" else 1
     if args.command == "evaluate":

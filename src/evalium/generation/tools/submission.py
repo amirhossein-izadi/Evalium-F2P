@@ -104,7 +104,11 @@ class CandidateReviewer(ToolExecutor):
                     "status", "test_line", "exception",
                 ) if key in first} if first["status"] != "passed" else None)
             else:
-                feedback[f"first_{side}_detail"] = first.get("detail", "")[-900:]
+                detail = first.get("detail", "")
+                key = f"first_{side}_detail"
+                feedback[key] = detail[-900:]
+                if len(detail) > 900:
+                    feedback[f"{key}_omitted_chars"] = len(detail) - 900
         if preview or self.symbol_index is not None or self.feedback_policy == "structured":
             hint = REPAIR_HINTS.get(feedback["screening_verdict"])
             if hint:

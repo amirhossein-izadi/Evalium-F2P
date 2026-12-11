@@ -9,7 +9,9 @@ from ..artifacts import write_json
 from ..behavior_overlap import write_behavior_overlap
 from ..case import sha
 from ..cohort import cohort_directory, retryable_before_generation
+from ..environments.mirror import is_sha256
 from ..environments.swebench import require_swebench
+from ..images import ImagePin
 from ..observability import recording, span
 from ..observability.journal import worker_digest
 from ..results import compare_models
@@ -29,23 +31,63 @@ def publish_stage(target, build):
         staged.rename(target)
 
 
-def run_experiment(path, output, cache, secrets_file, resume):
+def _pin_identity(entry):
+    if isinstance(entry, dict):
+        pin = ImagePin(**entry)
+        return pin.image_id, pin.manifest_digest
+    if not isinstance(entry, str) or not is_sha256(entry):
+        raise ValueError("Expected a recorded sha256 image identity")
+    return entry, None
+
+
+def _validate_resume_pins(path, pins):
+    if not path.is_file():
+        raise ValueError("Experiment image pins are missing; restore the recorded images.json before resuming")
+    current = json.loads(path.read_bytes())
+    for instance, entry in pins.items():
+        expected_id, expected_digest = _pin_identity(entry)
+        if instance not in current:
+            raise ValueError(f"Experiment image pin for {instance} is missing")
+        image_id, digest = _pin_identity(current[instance])
+        if image_id != expected_id or (expected_digest is not None and digest != expected_digest):
+            raise ValueError(f"Experiment image pin for {instance} differs from the recorded identity")
+
+
+def run_experiment(path, output, cache, secrets_file, resume, *, schedule=None, seed_pins=None, jobs=None):
     plan, panels, manifest = load_experiment(path)
+    if jobs is not None:
+        manifest["jobs"] = jobs
+    pins = None
+    if seed_pins is not None:
+        raw = seed_pins.read_bytes()
+        document = json.loads(raw)
+        if not isinstance(document, dict) or not set(plan.instances) <= document.keys():
+            raise ValueError("Image pins must cover every assigned instance")
+        pins = {instance: document[instance] for instance in plan.instances}
+        for entry in pins.values():
+            _pin_identity(entry)
+        manifest["initial_image_pins_sha256"] = sha(raw)
     require_swebench()
     output = output.resolve()
     with cohort_directory(output, resume, "experiment.json"):
         manifest_path = output / "experiment.json"
         if resume and json.loads(manifest_path.read_text()) != manifest:
             raise ValueError("Experiment configuration differs from the original run")
+        if pins is not None:
+            image_path = output / "images.json"
+            if resume:
+                _validate_resume_pins(image_path, pins)
+            else:
+                write_json(image_path, pins)
         if not resume:
             write_json(manifest_path, manifest)
         with recording(output, resumed=resume, assigned=len(plan.instances)) as trace:
-            result = execute_models(plan, panels, output, cache, secrets_file)
+            result = execute_models(plan, panels, output, cache, secrets_file, schedule=schedule)
             trace["outcome"] = result["stage"]
             return 0 if result.get("machine_stage") == "complete" else 1
 
 
-def execute_models(plan, panels, output, cache, secrets_file):
+def execute_models(plan, panels, output, cache, secrets_file, *, schedule=None):
     report = {"models": {}, "panels": {}, "stage": "generation"}
     report_path = output / "results.json"
     write_json(report_path, report)
@@ -84,7 +126,10 @@ def execute_models(plan, panels, output, cache, secrets_file):
         )
         with span("model.cohort", model=model.model) as fields:
             if not sealed:
-                verified(args, destination)
+                if schedule is None:
+                    verified(args, destination)
+                else:
+                    verified(args, destination, schedule=schedule)
             summary = json.loads((destination / "summary.json").read_text())
             model_complete = summary["infrastructure_counts"] == {"ready": len(plan.instances)}
             fields["outcome"] = "complete" if model_complete else "complete_with_gaps"
@@ -197,10 +242,11 @@ def evaluate_frozen(plan, panels, output, cache, report, complete):
         report["behavior_overlap"] = write_behavior_overlap(plan, panels, output, entries)
     from ..leakage import audit_experiment
 
-    leakage = audit_experiment(output)
+    leakage = audit_experiment(output, cache=cache)
     write_json(output / "leakage-audit.json", leakage)
     report["leakage_audit"] = {"status": leakage["status"], "hits": len(leakage["hits"]),
-                              "scanned_files": leakage["scanned_files"]}
+                              "scanned_files": leakage["scanned_files"],
+                              "public_source_matches": len(leakage["public_source_matches"])}
     if leakage["status"] != "clean":
         complete = False
     report["machine_stage"] = "complete" if complete else "complete_with_gaps"

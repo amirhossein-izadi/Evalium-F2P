@@ -100,6 +100,8 @@ def prompt_manifest(profile: PromptProfile, refinement_protocol="legacy", judge=
         names.append("focused_refinement.md")
     if "check_test" in writer_interventions:
         names.append("check_test.md")
+    if "coverage_context" in writer_interventions:
+        names.append("coverage_context.md")
     if refinement_protocol == "repair_probe":
         names.append("shared_repair.md")
     if refinement_protocol != "legacy":
@@ -113,11 +115,15 @@ def prompt_manifest(profile: PromptProfile, refinement_protocol="legacy", judge=
                 names.extend(["contract_review.md", "contract_feedback.md"])
             else:
                 names.append("executable_review.md" if refinement_protocol in {"probe", "repair_probe"} else "behavior_judge.md")
-    return {
+    manifest = {
         "profile": profile,
         "asset_sha256": {name: sha256(_assets(name)).hexdigest() for name in names},
         "writer_tool_sha256": writer_tool_digest(),
     }
+    if "coverage_context" in writer_interventions:
+        source = files("evalium.generation").joinpath("coverage_context.py").read_bytes()
+        manifest["coverage_context_sha256"] = sha256(source).hexdigest()
+    return manifest
 
 
 def focused_refinement_context(**values):
@@ -126,6 +132,10 @@ def focused_refinement_context(**values):
 
 def check_test_guidance():
     return _assets("check_test.md").decode().strip()
+
+
+def annotated_coverage_guidance(excerpt):
+    return Template(_assets("coverage_context.md").decode()).substitute(excerpt=excerpt).strip()
 
 
 def refinement(arm: str, lines, arcs, predicates, examples) -> str:

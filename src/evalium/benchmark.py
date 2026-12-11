@@ -15,7 +15,7 @@ ARMS = ("baseline", "guided")
 MATCHED_CALLS = 6
 
 
-def generation_arms(*, contrast=False, judge=False, refinement_protocol="legacy"):
+def generation_arms(*, contrast=False, judge=False, refinement_protocol="legacy", writer_interventions=()):
     arms = list(ARMS)
     if refinement_protocol == "historical":
         arms.extend(("repair", "review"))
@@ -23,18 +23,21 @@ def generation_arms(*, contrast=False, judge=False, refinement_protocol="legacy"
         arms.append("contrast")
     if judge:
         arms.append("judge")
+    if "coverage_context" in writer_interventions:
+        arms.append("guided_context")
     return arms
 
 
 def run_paired(sandbox, provider, output, provenance, *, contrast=False, contrast_mode="condition", judge=False,
                base_examples=True, prompt_profile="testing", evidence_router=None, refinement_protocol="legacy",
                preflight_head=None, calls_per_stage=MATCHED_CALLS, draft_access_context=False, feedback_policy=None,
-               writer_interventions=()):
+               writer_interventions=(), reverse_guided=False):
     from .agent import generate_pair, select_candidate
     from .generation.final_selection import qualified, relaunch_incumbent, score_screened
     from .generation.selection import target_recovery
 
-    arms = generation_arms(contrast=contrast, judge=judge, refinement_protocol=refinement_protocol)
+    arms = generation_arms(contrast=contrast, judge=judge, refinement_protocol=refinement_protocol,
+                           writer_interventions=writer_interventions)
     matched = judge or refinement_protocol != "legacy"
     study = {"dispatch_limit": calls_per_stage, "draft_dispatch_limit": calls_per_stage, "direct_draft": True} if matched else {}
     if refinement_protocol != "legacy":
@@ -43,7 +46,11 @@ def run_paired(sandbox, provider, output, provenance, *, contrast=False, contras
         study["feedback_policy"] = feedback_policy
     if writer_interventions:
         study["writer_interventions"] = writer_interventions
-    histories = generate_pair(sandbox, provider, output, arms, contrast_mode, preflight_head=preflight_head,
+    order = arms.copy()
+    if reverse_guided and "guided_context" in order:
+        standard, annotated = order.index("guided"), order.index("guided_context")
+        order[standard], order[annotated] = order[annotated], order[standard]
+    histories = generate_pair(sandbox, provider, output, order, contrast_mode, preflight_head=preflight_head,
                               base_examples=base_examples, prompt_profile=prompt_profile, evidence_router=evidence_router,
                               draft_access_context=draft_access_context, **study)
     rows = []
@@ -101,6 +108,8 @@ def run_paired(sandbox, provider, output, provenance, *, contrast=False, contras
         "estimated_cost_usd": draft_usage["estimated_cost_usd_without_cache_discount"],
         "calls": len(draft_usage["calls"]),
     }, "runs": rows}
+    if "guided_context" in arms:
+        summary["refinement_order"] = order
     if refinement_protocol == "repair_probe":
         summary["shared_repair"] = json.loads((output / "draft" / "shared-repair.json").read_bytes())
     if histories:

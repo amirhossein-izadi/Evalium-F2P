@@ -2,4 +2,6 @@
 
 from typing import Literal
 
-WriterIntervention = Literal["check_test", "focused_refinement", "qualified_fallback", "api_change_diagnostics"]
+WriterIntervention = Literal[
+    "check_test", "focused_refinement", "qualified_fallback", "api_change_diagnostics", "coverage_context",
+]

@@ -62,7 +62,8 @@ def compare_faults(panel, evidence, candidate, selectors):
 def write_behavior_overlap(plan, panels, root, frozen_entries):
     """Emit post-freeze comparisons with the assigned PR/arm denominator, also on partial runs."""
     arms = generation_arms(judge=plan.judge, contrast=plan.contrast != "off",
-                           refinement_protocol=plan.refinement_protocol)
+                           refinement_protocol=plan.refinement_protocol,
+                           writer_interventions=getattr(plan, "writer_interventions", ()))
     def identity(row):
         arm = row.get("arm")
         if arm is None:

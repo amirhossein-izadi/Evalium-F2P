@@ -9,8 +9,9 @@ from ..contrast import changed_predicates, disagreement_examples
 from ..observability import span
 from ..provider import Provider
 from .behavior_judge import feedback, review_draft
+from .coverage_context import coverage_context
 from .prompts import refinement
-from .prompts.rendering import focused_refinement_context, secondary_scenario_guidance
+from .prompts.rendering import annotated_coverage_guidance, focused_refinement_context, secondary_scenario_guidance
 from .runtime import create_conversation, create_model, run_turn
 from .tools.submission import CandidateReviewer
 from .triage import writer_triage
@@ -88,12 +89,17 @@ def refine_arm(source, sandbox, provider, output, arm, draft, settings):
     reviewer.attempts.append(anchor)
     reviewer.save_screening()
 
-    guided = arm in {"guided", "contrast", "judge", "repair", "review"}
+    guided = arm in {"guided", "guided_context", "contrast", "judge", "repair", "review"}
     holes = draft.targets["lines"]["targets"] if guided else []
     missing_arcs = draft.targets["branches"]["targets"] if guided else []
     predicates = changed_predicates(sandbox.case.head, sandbox.changed) if arm == "contrast" else []
     examples = disagreement_examples(predicates) if arm == "contrast" and settings.contrast_mode == "disagreement" else []
     prompt = refinement(arm, holes, missing_arcs, predicates, examples)
+    excerpt = ""
+    if arm == "guided_context":
+        excerpt = coverage_context(sandbox.case.head, sandbox.changed, holes, missing_arcs)
+        if excerpt:
+            prompt += "\n" + annotated_coverage_guidance(excerpt)
     triage = None
     if settings.adaptive_writer:
         if anchor["behavioral_candidate"]:
@@ -149,6 +155,7 @@ def refine_arm(source, sandbox, provider, output, arm, draft, settings):
                 "common_coverage_targets": draft.targets,
                 "uncovered_changed_lines_shown": holes or [],
                 "uncovered_changed_branches_shown": missing_arcs,
+                **({"coverage_context_shown": excerpt} if arm == "guided_context" else {}),
                 "arm": arm,
                 **({"writer_triage_shown": triage} if triage else {}),
                 "changed_predicates_shown": predicates,

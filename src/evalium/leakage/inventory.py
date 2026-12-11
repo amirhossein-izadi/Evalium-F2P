@@ -150,7 +150,7 @@ def _inventory(root):
         cohort = _json(folder / "cohort.json")
         from ..benchmark import generation_arms
         arms = generation_arms(contrast=manifest["contrast"] != "off", judge=manifest.get("judge", False),
-                               refinement_protocol=refinement)
+                               refinement_protocol=refinement, writer_interventions=manifest.get("writer_interventions", ()))
         if (cohort["model"] != model["model"] or cohort["instances"] != instances
                 or set(cohort["arms"]) != set(arms)
                 or cohort.get("evidence_schema") != manifest.get("evidence_schema")
@@ -163,6 +163,11 @@ def _inventory(root):
             case = folder / instance
             result = _json(case / "result.json")
             statuses = {r["arm"]: r["status"] for r in result["runs"]}
+            if (result["instance"] == instance and result.get("finished") is True
+                    and result.get("status") == "error" and not statuses):
+                problems.append(f"{instance}: stopped in {result.get('phase', 'unknown phase')} "
+                                f"before recording arms ({result.get('error_type', 'unknown error')})")
+                continue
             if result["instance"] != instance or not cohort["arms"] or set(statuses) != set(cohort["arms"]):
                 problems.append(f"{instance}: incomplete arm ledger")
             stages = ["draft", *(arm for arm in cohort["arms"] if statuses.get(arm) != "no_shared_draft")]

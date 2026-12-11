@@ -26,6 +26,18 @@ def _observations(repeats):
     return [dict(ob) for _ in range(repeats) for ob in replay]
 
 
+def test_legacy_feedback_discloses_the_omitted_detail_prefix(tmp_path):
+    raw = _observations(2)
+    for item in raw:
+        if item["revision"] == "base":
+            item["detail"] = "prefix" + "x" * 900
+    reviewer = CandidateReviewer(Mock(), tmp_path, guided=False)
+    feedback = reviewer.feedback(reference_verdict(raw, None))
+    assert feedback["first_base_detail"] == "x" * 900
+    assert feedback["first_base_detail_omitted_chars"] == 6
+    assert "first_head_detail_omitted_chars" not in feedback
+
+
 def test_preview_is_not_screening_and_retries_infrastructure_failures(tmp_path):
     raw = _observations(1)
     initial = [{**raw[0], "status": "runner_error"}, raw[1]]
@@ -176,6 +188,29 @@ def test_focused_context_and_preview_through_openhands(tmp_path):
             inputs[context, arm] = len(json.dumps(request["messages"]).encode())
     assert inputs["focused", "baseline"] < inputs["full", "baseline"]
     assert inputs["focused", "guided"] < inputs["full", "guided"]
+
+
+def test_annotated_guidance_is_a_separate_arm_with_the_same_draft(tmp_path):
+    base, head = tmp_path / "base", tmp_path / "head"
+    for root in (base, head):
+        root.mkdir()
+        (root / "feature.py").write_text("def feature(value):\n    if value:\n        return value\n    return 0\n")
+    case = SimpleNamespace(base=base, head=head, patch="Public patch.",
+                           instance=SimpleNamespace(context=["feature.py"], issue="Return the value."))
+    sandbox = Mock(case=case, changed={"feature.py": {2, 3}})
+    sandbox.verify.side_effect = lambda _source, repeats: reference_verdict(_observations(repeats), None)
+    provider = Provider("gpt-4o-mini", SecretStr("fixture"), {})
+    requests = []
+    with patch("openhands.sdk.llm.llm.litellm_completion", side_effect=_request_response(requests)):
+        generate_pair(sandbox, provider, tmp_path, arms=("baseline", "guided", "guided_context"),
+                      writer_interventions=["check_test", "coverage_context"],
+                      dispatch_limit=4, draft_dispatch_limit=4, feedback_policy="structured")
+    common = json.loads((tmp_path / "guided/protocol.json").read_text())
+    annotated = json.loads((tmp_path / "guided_context/protocol.json").read_text())
+    assert annotated["draft_sha256"] == common["draft_sha256"]
+    assert annotated["common_coverage_targets"] == common["common_coverage_targets"]
+    assert "#TO_COVER" not in common["revision_prompt"]
+    assert "3 #TO_COVER:         return value" in annotated["revision_prompt"]
 
 
 def test_fallback_accepts_only_independently_qualified_incumbent(tmp_path):

@@ -9,6 +9,7 @@ import json
 from hashlib import sha256
 from importlib.resources import files
 from pathlib import Path
+from typing import Literal
 
 from openhands.sdk import Action, ToolDefinition
 from openhands.sdk.llm import Message
@@ -51,6 +52,7 @@ class RatingAction(Action):
     scenario_ids: list[str] = Field(default_factory=list, max_length=12)
     rationale: str = Field(min_length=10, max_length=1500)
     confidence: float = Field(ge=0.0, le=1.0)
+    readability: Literal["clear", "requires_inference", "uncertain"] = "uncertain"
 
 
 class RecordRatingTool(ToolDefinition[RatingAction, Feedback]):
@@ -195,6 +197,7 @@ def judge_experiment(experiment_dir, provider: Provider, reviewer="deepseek-judg
                 "rationale": rating.rationale,
             }
             details[code] = {"status": "rated", "confidence": rating.confidence,
+                             "readability": rating.readability,
                              "scenario_ids": rating.scenario_ids,
                              "response_id": getattr(response, "id", None)}
 
@@ -214,7 +217,7 @@ def judge_experiment(experiment_dir, provider: Provider, reviewer="deepseek-judg
         estimate = totals["prompt_tokens"] * prompt_rate + totals["completion_tokens"] * completion_rate
     summary = {
         "reviewer": reviewer,
-        "evidence_protocol": "blind-method-v2",
+        "evidence_protocol": "blind-method-v3",
         "model": provider.model,
         "items": len(ratings),
         "invalid_responses": sum(row["status"] == "invalid_response" for row in details.values()),
@@ -233,5 +236,11 @@ def judge_experiment(experiment_dir, provider: Provider, reviewer="deepseek-judg
                                 if row["relation"] == "uncertain" or row["failure_cause"] == "uncertain"
                                 or row["expectation_basis"] == "unknown")
     summary["rejected"] = len(ratings) - summary["accepted"] - summary["uncertain"]
+    for origin in ("generated", "developer"):
+        codes = {code for code, owners in key.get("owners", {}).items() if any(o["origin"] == origin for o in owners)}
+        summary.setdefault("readability_by_origin", {})[origin] = {
+            label: sum(details[code].get("readability", "uncertain") == label for code in codes)
+            for label in ("clear", "requires_inference", "uncertain")
+        }
     write_json(experiment_dir / "review" / "judge-report.json", summary)
     return summary

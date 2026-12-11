@@ -10,6 +10,7 @@ import time
 from copy import copy
 
 from .artifacts import write_json
+from .cache import digest, file_lock
 from .case import sha
 from .cohort import EVIDENCE_SCHEMA, protocol_revision, track_generation
 from .environments.swebench import require_swebench
@@ -75,8 +76,13 @@ def evaluate_instance(args, row, case_dir, provider, control):
                               pinned=pinned) as (image, sandbox, options):
             digest = sandbox.provisioning.get("manifest_digest")
             if pins and (entry is None or digest and isinstance(entry, str)):
-                locked[row["instance_id"]] = {"image_id": sandbox.image, "manifest_digest": digest} if digest else sandbox.image
-                write_json(pins, locked)
+                with file_lock(pins.with_suffix(".lock")):
+                    locked = json.loads(pins.read_text()) if pins.exists() else {}
+                    value = {"image_id": sandbox.image, "manifest_digest": digest} if digest else sandbox.image
+                    if locked.get(row["instance_id"]) not in (None, entry, value):
+                        raise ValueError("Official image pin changed during provisioning")
+                    locked[row["instance_id"]] = value
+                    write_json(pins, locked)
             record.update(image_source=args.image_source, provisioning=sandbox.provisioning, image=image, image_id=sandbox.image, base_commit=row["base_commit"],
                           patch_sha256=sha(row["patch"].encode()), phase="preflight")
             if digest:
@@ -120,6 +126,8 @@ def evaluate_instance(args, row, case_dir, provider, control):
                         draft_access_context=getattr(args, "draft_access_context", False),
                         feedback_policy=getattr(args, "feedback_policy", None),
                         writer_interventions=getattr(args, "writer_interventions", ()),
+                        **({"reverse_guided": args.instances.index(row["instance_id"]) % 2 == 1}
+                           if "coverage_context" in getattr(args, "writer_interventions", ()) else {}),
                     )
                 record["solved_by_arm"] = {
                     arm["arm"]: bool(arm.get("behavioral_candidate") and arm.get("p2p"))
@@ -140,7 +148,15 @@ def evaluate_instance(args, row, case_dir, provider, control):
     return record
 
 
-def verified(args, output):
+def evaluate_row(args, row, output, provider, control):
+    instance = row["instance_id"]
+    with span("instance", instance=instance) as fields:
+        record = evaluate_instance(args, row, output / instance, provider, control)
+        fields.update(outcome=record["status"], phase=record["phase"], error_type=record.get("error_type"))
+        return record
+
+
+def verified(args, output, *, schedule=None):
     from .cohort import cohort_directory, recovery_record
     from .generation.prompts import prompt_manifest
     from .provider import Provider
@@ -153,7 +169,8 @@ def verified(args, output):
     control = args.control.read_bytes() if args.control else None
     from .benchmark import MATCHED_CALLS, generation_arms
     arms = generation_arms(contrast=args.contrast, judge=getattr(args, "judge", False),
-                           refinement_protocol=getattr(args, "refinement_protocol", "legacy")) if args.generate else []
+                           refinement_protocol=getattr(args, "refinement_protocol", "legacy"),
+                           writer_interventions=getattr(args, "writer_interventions", ())) if args.generate else []
     writer_settings = getattr(args, "writer_settings", None)
     refinement = getattr(args, "refinement_protocol", "legacy")
     revision = protocol_revision(refinement, writer_settings is not None)
@@ -203,9 +220,14 @@ def verified(args, output):
         ):
             raise ValueError("Resume requires the original cohort, model, intervention, budget and control")
         records = {}
+        checkpoints = {}
         if args.resume:
             for instance in args.instances:
-                record = recovery_record(output / instance, arms)
+                with file_lock(output / ".case-locks" / instance):
+                    record = recovery_record(output / instance, arms)
+                    state = output / instance / "result.json"
+                    if record is None and state.exists():
+                        checkpoints[instance] = digest(state)
                 if record is not None:
                     records[instance] = record
         remaining = len(rows) - len(records)
@@ -245,14 +267,12 @@ def verified(args, output):
             write_json(output / "summary.json", summarize(output))
 
         save()
-        for row in rows:
-            instance = row["instance_id"]
-            if instance not in records:
-                with span("instance", instance=instance) as fields:
-                    record = evaluate_instance(args, row, output / instance, provider, control)
-                    fields.update(outcome=record["status"], phase=record["phase"], error_type=record.get("error_type"))
-                    records[instance] = record
-                save()
+        pending = [row for row in rows if row["instance_id"] not in records]
+        outcomes = (schedule(args, pending, output, provider, control, arms, checkpoints) if schedule else
+                    (evaluate_row(args, row, output, provider, control) for row in pending))
+        for record in outcomes:
+            records[record["instance"]] = record
+            save()
     return 0 if all(r["status"] == "ready" for r in records.values()) else 1
 
 

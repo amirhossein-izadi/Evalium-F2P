@@ -9,6 +9,7 @@ from ..developer_selectors import django_label
 
 def _tokens(experiment_dir, study_panels=()):
     tokens = {}
+    developer_lines = {}
 
     def add(kind, value):
         value = str(value).strip()
@@ -34,6 +35,7 @@ def _tokens(experiment_dir, study_panels=()):
                     line = line.strip()
                     if len(line) >= 50:
                         add("developer_source_line", line[:100])
+                        developer_lines.setdefault(line[:100], set()).add(line)
 
     panels = [*(experiment_dir / "panels").rglob("discrimination.json"), *study_panels]
     for path in panels:
@@ -47,7 +49,7 @@ def _tokens(experiment_dir, study_panels=()):
         manifest = json.loads(manifest_path.read_text())
         for panel in manifest.get("panels", []):
             add("panel_path", Path(panel).name)
-    return tokens
+    return tokens, developer_lines
 
 
 def _scan_files(experiment_dir):
