@@ -67,6 +67,24 @@ def draft_usage_guidance(evidence: dict) -> str:
     return _assets(asset).decode().strip() + "\n" + json.dumps(evidence, ensure_ascii=False)
 
 
+@cache
+def writer_tool_digest() -> str:
+    """Pin the tool registry, conditional registration and implementation sources."""
+    generation = files("evalium.generation")
+    resources = {
+        "access_context.py": generation.joinpath("access_context.py"),
+        "runtime.py": generation.joinpath("runtime.py"),
+        "request_policy.py": generation.joinpath("request_policy.py"),
+        "issue_text.py": files("evalium.environments").joinpath("issue_text.py"),
+    }
+    resources.update({f"tools/{tool.name}": tool for tool in generation.joinpath("tools").iterdir()
+                      if tool.is_file() and tool.name.endswith(".py")})
+    digest = sha256()
+    for name, resource in sorted(resources.items()):
+        digest.update(name.encode() + b"\0" + sha256(resource.read_bytes()).digest())
+    return digest.hexdigest()
+
+
 def prompt_manifest(profile: PromptProfile, refinement_protocol="legacy", judge=False, *,
                     draft_access_context=False, writer_interventions=()) -> dict:
     if profile not in {"core", "testing"}:
@@ -98,6 +116,7 @@ def prompt_manifest(profile: PromptProfile, refinement_protocol="legacy", judge=
     return {
         "profile": profile,
         "asset_sha256": {name: sha256(_assets(name)).hexdigest() for name in names},
+        "writer_tool_sha256": writer_tool_digest(),
     }
 
 

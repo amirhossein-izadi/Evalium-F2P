@@ -148,6 +148,9 @@ class ExperimentTests(unittest.TestCase):
             self.assertEqual(report["models"]["first"]["cohort"]["draft_access_context"], "routes")
             self.assertEqual(report["models"]["first"]["cohort"]["feedback_policy"], "structured")
             self.assertEqual(report["models"]["first"]["reproduction_funnel"]["contrast"]["conditional_f2p_and_p2p_rate"], 1)
+            with patch("evalium.generation.prompts.rendering.writer_tool_digest", return_value="changed"):
+                with self.assertRaisesRegex(ValueError, "differs"):
+                    run_experiment(config, out, root / "cache", None, True)
             config.write_text(config.read_text().replace('draft_access_context = "routes"', 'draft_access_context = "observables"'))
             with self.assertRaisesRegex(ValueError, "differs"):
                 run_experiment(config, out, root / "cache", None, True)

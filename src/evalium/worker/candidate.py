@@ -9,7 +9,7 @@ import sys
 import traceback
 import unittest
 
-from ..failure_paths import causal_product_exception, failure_fingerprint, normalize_temp_paths, production_frames
+from ..failure_paths import causal_product_exception, exception_fingerprint, normalize_temp_paths, production_frames
 from .django_candidate import configure_candidate
 
 _ASSERT_EQUAL = unittest.TestCase.assertEqual.__code__
@@ -97,7 +97,7 @@ class Result(unittest.TestResult):
                       test_line=test_lines[-1] if test_lines else None,
                       exception_bases=[cls.__name__ for cls in err[0].__mro__],
                       causal_product_exception=causal_product_exception(err[1]),
-                      failure_fingerprint=failure_fingerprint(str(err[1])),
+                      failure_fingerprint=exception_fingerprint(err[1]),
                       exception=err[0].__name__, detail=self._exc_info_to_string(err, test)[-3500:])
         if in_body and operands:
             record["assertion_operands"] = operands
@@ -118,8 +118,8 @@ def run_suite(suite, candidate, body_context):
                 or any(c["status"] != "assertion_failure" or not c["in_test_body"] for c in cases)):
             return unknown
         keys = sorted((c["subtest"], c["occurrence"], c["test_line"], c["message"]) for c in cases)
-        normalized = sorted((normalize_temp_paths(test), occurrence, line, normalize_temp_paths(message))
-                            for test, occurrence, line, message in keys)
+        normalized = sorted((normalize_temp_paths(case["subtest"]), case["occurrence"],
+                             case["test_line"], case["failure_fingerprint"]) for case in cases)
         digest = sha256(json.dumps(normalized, separators=(",", ":")).encode()).hexdigest()
         # Store one readable representative trace and the exact identity of all
         # failures. Replay matching compares the digest across base/variant runs.

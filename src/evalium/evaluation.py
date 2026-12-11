@@ -48,6 +48,13 @@ def screening_verdict(score):
     return "behavioral_candidate_pending_review"
 
 
+def preview_verdict(score):
+    screening = screening_verdict(score)
+    if screening == "behavioral_candidate_pending_review":
+        return "observed_flip_requires_replays"
+    return screening
+
+
 def verdict(score):
     screening = screening_verdict(score)
     if screening == "behavioral_candidate_pending_review" and not score["p2p"]["passed"]:

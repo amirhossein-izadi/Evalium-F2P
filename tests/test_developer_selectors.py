@@ -6,7 +6,9 @@ import sys
 import tempfile
 import unittest
 
-from evalium.developer_selectors import developer_panel, django_label, django_result, django_source_selector
+from evalium.developer_selectors import (
+    developer_panel, django_label, django_result, django_source_selector, selector_observations,
+)
 from evalium.native_runner.selectors import resolve_unittest_labels, unittest_source_selector
 
 
@@ -201,6 +203,22 @@ class Contract(unittest.TestCase):
     def test_not_selected(self):
         raise AssertionError("must not be executed")
 
+    def test_partial_skip(self):
+        with self.subTest(case="optional"):
+            self.skipTest("optional")
+        with self.subTest(case="available"):
+            self.assertEqual(1, 1)
+
+    def test_failure_and_skip(self):
+        with self.subTest(case="optional"):
+            self.skipTest("optional")
+        with self.subTest(case="available"):
+            self.fail("observed failure")
+
+    @unittest.skip("whole test skipped")
+    def test_whole_skip(self):
+        pass
+
 unittest.main(module=None, verbosity=0)
 ''')
             labels = {"valid behavior": "__main__.Contract.test_ok", "repeatable case": "__main__.Contract.test_subtests"}
@@ -219,3 +237,15 @@ unittest.main(module=None, verbosity=0)
             result = run_unittest_panel(panel, TestBodyContext(),
                                         lambda: run_native(wrong, dict(os.environ), root=root))
             self.assertEqual(result["status"], "incomplete_runner_evidence")
+
+            mixed = {name: f"__main__.Contract.test_{name}"
+                     for name in ("partial_skip", "failure_and_skip", "whole_skip")}
+            command = [sys.executable, str(script), *mixed.values()]
+            result = run_unittest_panel({"unittest_selectors": mixed}, TestBodyContext(),
+                                        lambda: run_native(command, dict(os.environ), root=root))
+            self.assertEqual(result["calls"], {
+                "partial_skip": "subtest_skipped", "failure_and_skip": "failed", "whole_skip": "skipped",
+            })
+            self.assertEqual(result["skipped_subtests"], {"partial_skip": 1, "failure_and_skip": 1})
+            self.assertEqual(result["call_failures"]["failure_and_skip"]["exception"], "AssertionError")
+            self.assertEqual(selector_observations([result], "failure_and_skip")[0]["status"], "subtest_skipped")

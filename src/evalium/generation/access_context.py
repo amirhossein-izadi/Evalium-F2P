@@ -13,6 +13,7 @@ FUNCTION = (ast.FunctionDef, ast.AsyncFunctionDef)
 MAX_FILES = 16
 MAX_FILE_BYTES = 192 * 1024
 MAX_ENTRIES = 6
+SIGNATURE_CHARS = 1200
 GROUNDED_WRITER_MODES = {"grounded", "grounded_v3"}
 ROUTE_MODES = {"routes", "dynamic"} | GROUNDED_WRITER_MODES
 DraftAccess = Annotated[bool, Strict()] | Literal["routes", "observables", "dynamic", "grounded", "grounded_v3"]
@@ -55,9 +56,39 @@ def signature(owner, node):
     prefix = "async " if isinstance(node, ast.AsyncFunctionDef) else ""
     value = prefix + name + "(" + ast.unparse(node.args) + ")"
     result = {"symbol": name, "line": node.lineno, "signature": value}
-    if len(value) > 1200:
-        result.update(signature=None, signature_truncated=True, signature_total_chars=len(value))
+    if len(value) > SIGNATURE_CHARS:
+        partial = _parameter_prefix(node.args, budget=SIGNATURE_CHARS - len(prefix + name + "(…)"))
+        abbreviated = prefix + name + "(" + ", ".join([*partial, "…"]) + ")"
+        result.update(signature=abbreviated if len(abbreviated) <= SIGNATURE_CHARS else None,
+                      signature_truncated=True, signature_total_chars=len(value))
     return result
+
+
+def _parameters(args):
+    positional = [*args.posonlyargs, *args.args]
+    defaults = [None] * (len(positional) - len(args.defaults)) + args.defaults
+    for index, (arg, default) in enumerate(zip(positional, defaults), start=1):
+        yield ast.unparse(arg) if default is None else f"{ast.unparse(arg)}={ast.unparse(default)}"
+        if index == len(args.posonlyargs):
+            yield "/"
+    if args.vararg:
+        yield "*" + ast.unparse(args.vararg)
+    elif args.kwonlyargs:
+        yield "*"
+    for arg, default in zip(args.kwonlyargs, args.kw_defaults):
+        yield ast.unparse(arg) if default is None else f"{ast.unparse(arg)}={ast.unparse(default)}"
+    if args.kwarg:
+        yield "**" + ast.unparse(args.kwarg)
+
+
+def _parameter_prefix(args, budget):
+    parts = []
+    for parameter in _parameters(args):
+        budget -= len(parameter) + len(", ")
+        if budget < 0:
+            break
+        parts.append(parameter)
+    return parts
 
 
 def read_module(base, relative):

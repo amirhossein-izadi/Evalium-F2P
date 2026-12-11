@@ -148,22 +148,33 @@ def compare_instance(frozen, rows, original, sandbox, native):
                                         native_panel=selection)
             observations[revision] = [workers[revision].observe(revision, b"", "panel") for _ in range(3)]
         expected = set(selectors)
-        def stable_calls(revision, desired):
-            return {name for name in expected if all(
-                ob.get("calls", {}).get(name) == desired and name not in ob.get("setup_or_teardown_errors", [])
-                for ob in observations[revision])}
-        base_failed = stable_calls("base", "failed")
         per_selector = {name: {
             revision: selector_observations(observations[revision], name) for revision in ("base", "head")
         } for name in selectors}
-        unavailable = {"unmeasured", "runner_error", "setup_error", "skipped", "nonstandard_outcome"}
+
+        def stable_calls(revision, statuses):
+            return {name for name, sides in per_selector.items()
+                    if all(obs["status"] in statuses for obs in sides[revision])}
+
+        failure_statuses = {"assertion_failure", "error"}
+        base_failed = stable_calls("base", failure_statuses)
+        unavailable = {"unmeasured", "runner_error", "setup_error", "nonstandard_outcome"}
         observation_gaps = {
             revision: sorted(name for name, sides in per_selector.items()
                              if any(obs["status"] in unavailable for obs in sides[revision]))
             for revision in ("base", "head")
         }
+        skipped = {
+            revision: {
+                kind: sorted(name for name, sides in per_selector.items()
+                             if any(obs["status"] == event for obs in sides[revision]))
+                for kind, event in (("whole_test", "skipped"), ("subtest", "subtest_skipped"))
+            }
+            for revision in ("base", "head")
+        }
         head_failures = sorted(name for name, sides in per_selector.items()
-                               if any(obs["status"] in {"assertion_failure", "error"} for obs in sides["head"]))
+                               if any(obs["status"] in failure_statuses for obs in sides["head"]))
+        head_passed = stable_calls("head", {"passed"})
         reference = {
             name: reference_verdict([
                 obs for revision in ("base", "head")
@@ -223,11 +234,14 @@ def compare_instance(frozen, rows, original, sandbox, native):
         generated.append({**row, "status": "replayed", "replay": replay, "coverage_overlap": overlaps["changed_lines"],
                           "coverage_overlap_by_scope": overlaps})
     status = "incomplete_developer_observations" if any(observation_gaps.values()) else "evaluated"
-    return {**report, "status": status, "developer_repeatable_outcome_flip": bool(relevant),
+    return {**report, "developer_observation_schema": 2, "status": status,
+            "developer_repeatable_outcome_flip": bool(relevant),
             "review_sources": review_sources, "developer_relevant_tests": relevant,
             "developer_head_failures": head_failures, "developer_observation_gaps": observation_gaps,
+            "developer_skips": skipped,
+            "developer_without_stable_head_pass": sorted(expected - head_passed),
             "developer_without_stable_base_failure": sorted(expected - base_failed),
-            "developer_base_passes": sorted(stable_calls("base", "passed")),
+            "developer_base_passes": sorted(stable_calls("base", {"passed"})),
             "developer": observations, "reference_by_selector": reference, "p2p": p2p,
             "relevant_subset_head": comparable, "generated": generated}
 

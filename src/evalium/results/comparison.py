@@ -14,7 +14,7 @@ _MATCHED_SETTINGS = (
     ("draft_access_context", "Model comparison requires the same draft access treatment"),
     ("writer_interventions", "Model comparison requires the same writer interventions"),
     ("feedback_policy", "Model comparison requires the same screening feedback policy"),
-    ("prompts", "Model comparison requires matching prompt profiles and asset digests"),
+    ("prompts", "Model comparison requires matching prompt profiles, asset digests and writer tool digests"),
     ("contrast_mode", "Model comparison requires matching contrast modes"),
     ("refinement_protocol", "Model comparison requires matching refinement protocols"),
     ("review_protocol", "Model comparison requires matching reviewer budgets and draft settings"),

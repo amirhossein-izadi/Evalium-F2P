@@ -1,6 +1,7 @@
 """Record stable failure identities and repository frame evidence."""
 
 from hashlib import sha256
+from itertools import dropwhile
 from pathlib import PurePosixPath
 import re
 import traceback
@@ -16,9 +17,25 @@ def normalize_temp_paths(message):
 
 
 def failure_fingerprint(message):
-    """Hash the complete exception message before formatting or clipping it."""
+    """Hash the complete exception message and notes before display clipping."""
     canonical = normalize_temp_paths(message.rstrip("\r\n"))
     return sha256(canonical.encode("utf-8", errors="surrogatepass")).hexdigest()
+
+
+def traceback_fingerprint(header, continuation):
+    """Hash the exception text beneath its type, using the same rule for every runner."""
+    _, separator, message = header.partition(":")
+    if message.startswith(" "):
+        message = message[1:]
+    return failure_fingerprint(message + "\n" + continuation if separator else continuation)
+
+
+def exception_fingerprint(error):
+    lines = traceback.format_exception_only(type(error), error)
+    # SyntaxError renders location and source lines before the exception header.
+    formatted = dropwhile(lambda line: line[:1].isspace(), lines)
+    header = next(formatted)[:-1]
+    return traceback_fingerprint(header, "".join(formatted))
 
 
 def production_frames(frames):

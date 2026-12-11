@@ -151,32 +151,40 @@ def _column_page(rows, *, start, column, header, budget):
 
 
 def source_excerpt(rows, *, start, count, end_line):
-    """Show whole lines from a named definition, with coordinates for the rest."""
-    shown = []
-    used = 0
-    for line in rows[:count]:
-        length = len(line) + bool(shown)
-        if used + length > EXCERPT_CHARS:
-            break
-        used += length
-        shown.append(line)
-    next_line = start + len(shown)
-    result = {
+    """Show bounded source with a whole-line or same-line continuation."""
+    shown, continuation = _line_excerpt(rows[:count], start, end_line, EXCERPT_CHARS, separator=1)
+    return {
         "source": "\n".join(shown),
         "source_start_line": start,
-        "source_end_line_shown": next_line - 1 if shown else None,
-        "source_truncated": next_line <= end_line,
+        "source_end_line_shown": start + len(shown) - 1 if shown else None,
+        "source_truncated": bool(continuation),
+        **continuation,
     }
-    if result["source_truncated"]:
-        result["next_start"] = next_line
-    return result
+
+
+def _line_excerpt(rows, start, end, budget, *, separator=0):
+    shown = []
+    for line in rows:
+        needed = len(line) + (separator if shown else 0)
+        if needed > budget:
+            if not shown:
+                return [line[:budget]], {
+                    "next_start": start, "next_column": budget + 1,
+                    "column_window": {"line": start, "start_column": 1,
+                                      "end_column": budget, "line_chars": len(line)},
+                }
+            break
+        shown.append(line)
+        budget -= needed
+    next_start = start + len(shown)
+    return shown, {"next_start": next_start} if next_start <= end else {}
 
 
 def block_lines(lines, first, last, *, max_lines, width):
-    """Keep a complete cited block within the previous excerpt budget."""
-    size = last - first + 1
-    if size <= max_lines:
-        block = lines[first - 1:last]
-        if sum(map(len, block)) <= size * width:
-            return {"lines": block}
-    return {"lines": [], "omitted_lines": size}
+    """Preserve the visible prefix of a fixture, setup, or invocation citation."""
+    count = min(max_lines, last - first + 1)
+    shown, continuation = _line_excerpt(lines[first - 1:first - 1 + count], first, last, count * width)
+    result = {"lines": shown, **continuation}
+    if omitted := last - first + 1 - len(shown):
+        result["omitted_lines"] = omitted
+    return result

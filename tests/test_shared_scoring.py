@@ -1,7 +1,11 @@
 """Identical public behaviors must earn identical discrimination scores for both test origins."""
 from copy import deepcopy
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 from evalium.developer_selectors import selector_observations
 from evalium.discrimination import score_panel
@@ -50,6 +54,69 @@ class SharedScoringTests(unittest.TestCase):
         self.assertEqual(outcome([event]*3, self.test_id), "rejected")
         changed = {**event, "detail": event["detail"].replace("A != B", "A != C")}
         self.assertEqual(outcome([event, changed, event], self.test_id), "inconclusive")
+
+    def test_missing_legacy_fingerprint_cannot_establish_a_stable_flip(self):
+        from evalium.discrimination.outcomes import outcome
+        from evalium.failure_paths import failure_fingerprint
+
+        base = {"revision": "base", "test": self.test_id, "exception": "AssertionError",
+                "status": "assertion_failure", "in_test_body": True, "detail": " \n"}
+        head = {"revision": "head", "test": self.test_id, "status": "passed"}
+        score = reference_verdict([base, head] * 2, None)
+        self.assertTrue(score["raw_flip"])
+        self.assertFalse(score["stable_flip"])
+        self.assertFalse(score["behavioral_candidate"])
+        self.assertEqual(outcome([base] * 2, self.test_id), "inconclusive")
+        modern = {**base, "failure_fingerprint": failure_fingerprint("")}
+        self.assertTrue(reference_verdict([modern, head] * 2, None)["behavioral_candidate"])
+        self.assertEqual(outcome([modern] * 2, self.test_id), "rejected")
+        for field in ("failure_fingerprint", "subtest_failure_digest"):
+            malformed = {**modern, field: ["invalid digest"]}
+            self.assertFalse(reference_verdict([malformed, head] * 2, None)["behavioral_candidate"])
+            self.assertEqual(outcome([malformed] * 2, self.test_id), "inconclusive")
+
+    def test_developer_comparison_separates_skips_from_missing_and_failed(self):
+        from evalium.case import Case
+        from evalium.study import compare_instance
+
+        selectors = ["test_sample.py::test_" + name for name in ("skip", "subtest", "failed", "missing")]
+        skipped, partial, failed, missing = selectors
+        developer_patch = (
+            "diff --git a/test_sample.py b/test_sample.py\n"
+            "new file mode 100644\n--- /dev/null\n+++ b/test_sample.py\n@@ -0,0 +1 @@\n+# test sample\n"
+        )
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            base, head = root / "base", root / "head"
+            base.mkdir()
+            head.mkdir()
+            case = Case(SimpleNamespace(instance_id="fixture"), base, head, root, "")
+            sandbox = SimpleNamespace(case=case, image="fixture", platform=None, python="python", changed={})
+            original = {"instance_id": "fixture", "test_patch": developer_patch,
+                        "FAIL_TO_PASS": json.dumps(selectors)}
+            native = {"pytest": selectors, "options": []}
+            for status, gaps in (("skipped", []), ("unmeasured", [missing])):
+                with self.subTest(status=status):
+                    def observe(revision, candidate, mode):
+                        return {"revision": revision, "exit_code": 1, "status": "panel_failure",
+                                "calls": {skipped: "skipped", partial: "failed",
+                                          failed: "failed", missing: status},
+                                "call_failures": {failed: {"exception": "AssertionError", "in_test_body": True,
+                                                           "detail": "AssertionError: unrecovered"}},
+                                "skipped_subtests": {partial: 1}}
+
+                    with patch("evalium.study.Sandbox", return_value=SimpleNamespace(observe=observe)):
+                        comparison = compare_instance(root, [], original, sandbox, native)
+                    self.assertEqual(comparison["status"],
+                                     "incomplete_developer_observations" if gaps else "evaluated")
+                    self.assertEqual(comparison["developer_observation_gaps"], {"base": gaps, "head": gaps})
+                    expected_skips = {"whole_test": sorted([skipped] if gaps else [skipped, missing]),
+                                      "subtest": [partial]}
+                    self.assertEqual(comparison["developer_skips"], {"base": expected_skips, "head": expected_skips})
+                    self.assertEqual(comparison["developer_head_failures"], [failed])
+                    self.assertEqual(comparison["developer_without_stable_head_pass"], sorted(selectors))
+                    self.assertEqual(comparison["developer_without_stable_base_failure"],
+                                     sorted([skipped, partial, missing]))
 
     def test_causal_exception_grades_identically_and_rescore_is_idempotent(self):
         report = score_panel(self.panel())

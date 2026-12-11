@@ -91,6 +91,34 @@ class DispatchTests(unittest.TestCase):
         self.assertIn("Issue: literal $patch", draft)
         self.assertIn("diff with ${issue} and braces {}", draft)
 
+    def test_writer_tool_digest_tracks_source_and_registration(self):
+        from evalium.generation.prompts.rendering import writer_tool_digest
+
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            tools = root / "evalium.generation" / "tools"
+            tools.mkdir(parents=True)
+            environment = root / "evalium.environments"
+            environment.mkdir()
+            (environment / "issue_text.py").write_text("initial issue rendering")
+            (tools.parent / "request_policy.py").write_text("initial request settings")
+            access = tools.parent / "access_context.py"
+            access.write_text("initial symbol extraction")
+            runtime = tools.parent / "runtime.py"
+            runtime.write_text("register reader")
+            tool = tools / "issue.py"
+            tool.write_text("read initial issue")
+            with patch("evalium.generation.prompts.rendering.files", side_effect=lambda name: root / name):
+                digest = writer_tool_digest.__wrapped__
+                first = digest()
+                runtime.write_text("register reader and issue reader")
+                second = digest()
+                tool.write_text("read and page issue")
+                third = digest()
+                access.write_text("include parameter prefix")
+                fourth = digest()
+        self.assertEqual(len({first, second, third, fourth}), 4)
+
     def test_native_fork_keeps_parent_call_context_when_given_parent_agent(self):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)

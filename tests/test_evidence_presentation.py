@@ -1,16 +1,20 @@
 import json
+import re
+import traceback
 from io import StringIO
 
 import pytest
 
 from evalium.developer_selectors import _failure_detail
 from evalium.environments.issue_text import ISSUE_CHARS, present_issue
-from evalium.failure_paths import failure_fingerprint
-from evalium.generation.access_context import MAX_FILE_BYTES, access_hints
+from evalium.failure_paths import exception_fingerprint, failure_fingerprint
+from evalium.generation.access_context import MAX_FILE_BYTES, SIGNATURE_CHARS, access_hints
 from evalium.generation.tools.base_examples import BaseExamples, FindBaseExamples
 from evalium.generation.tools.issue import IssueReader, ReadIssue
-from evalium.generation.tools.pagination import SOURCE_PAGE_CHARS, read_source_page
+from evalium.generation.tools.pagination import EXCERPT_CHARS, SOURCE_PAGE_CHARS, read_source_page
 from evalium.generation.tools.source import InspectSource, InspectSourceReader, ReadSource, SourceReader
+
+_ISSUE_OMISSION = re.compile(r"\n\n\[\.\.\. (\d+) characters omitted from the middle of the issue \.\.\.\]\n\n")
 
 
 def test_issue_reader_recovers_text_from_the_omitted_middle():
@@ -130,23 +134,39 @@ def test_oversized_module_provides_a_line_read_citation(tmp_path):
     assert draft["unindexed_sources"][0] == lookup["unindexed_sources"][0]
 
 
-def test_long_symbol_has_exact_pointer_instead_of_partial_signature(tmp_path):
+def test_long_symbol_preserves_whole_parameters_and_pages_its_definition(tmp_path):
     root = tmp_path.resolve()
     path = root / "api.py"
-    args = ", ".join(f"parameter_{index}=None" for index in range(90))
+    params = ["key", "/", "handler=lambda left, right: (left, right)", "*", *(
+        f"parameter_{index}=None" for index in range(150)
+    )]
+    args = ", ".join(params)
     def_line = f"def method({args}):"
     path.write_text(def_line + "\n    return 1\n")
     reader = InspectSourceReader(root, root, [path.name], [path.name])
     match = json.loads(reader(InspectSource(symbol="api.method")).payload)["matches"][0]
-    assert match["signature"] is None
+    signature = match["signature"]
+    assert len(signature) <= SIGNATURE_CHARS
+    assert signature.startswith("method(key, /, handler=lambda left, right: (left, right), *, parameter_0=None")
+    assert signature.endswith("=None, …)")
     assert match["signature_truncated"]
     assert match["path"] == path.name
-    assert match["source"].splitlines() == [def_line, "    return 1"]
+    assert match["source"] == def_line[:EXCERPT_CHARS]
+    assert match["column_window"]["line_chars"] == len(def_line)
+    assert match["next_start"] == 1 and match["next_column"] == EXCERPT_CHARS + 1
+    continuation = reader(InspectSource(path=path.name, start=match["next_start"], column=match["next_column"])).payload
+    assert _page(continuation)[0][0].endswith("] " + def_line[EXCERPT_CHARS:])
+
+
+def test_symbol_excerpt_defers_a_long_later_line_intact(tmp_path):
+    root = tmp_path.resolve()
+    path = root / "api.py"
     path.write_text("def method():\n    result = " + repr("x" * 3000) + "\n    return result\n")
     reader = InspectSourceReader(root, root, [path.name], [path.name])
     match = json.loads(reader(InspectSource(symbol="api.method")).payload)["matches"][0]
     assert match["source"] == "def method():"
     assert match["next_start"] == 2
+    assert "next_column" not in match
 
 
 def test_base_search_exposes_window_and_keeps_whole_nearby_lines(tmp_path):
@@ -170,9 +190,21 @@ def test_long_issue_keeps_complete_reproduction_after_fenced_log():
     assert len(result) <= ISSUE_CHARS
     assert result.startswith("# Regression")
     assert result.endswith(suffix.lstrip("\r\n"))
-    assert result.count(fence) == 2
-    assert "characters omitted from the middle" in result
+    left, _, right = _ISSUE_OMISSION.split(result)
+    assert left.count(fence) == 2 and left.endswith(fence)
+    assert right.count(fence) == 4 and right.startswith(fence)
+    assert len(result) > ISSUE_CHARS * 7 // 8
     assert present_issue("x" * ISSUE_CHARS) == "x" * ISSUE_CHARS
+
+
+def test_sparse_issue_paragraphs_keep_head_and_tail_near_their_budgets():
+    text = "# Failure\n\n" + "single log line\n" * 2000 + "\n## Expected\nThe reproduction still fails.\n"
+    result = present_issue(text)
+    left, count, right = _ISSUE_OMISSION.split(result)
+    assert 7800 <= len(left) <= 8000
+    assert right.endswith("## Expected\nThe reproduction still fails.\n")
+    assert len(text) - len(left) - len(right) == int(count)
+    assert len(result) <= ISSUE_CHARS
 
 
 def test_django_fingerprint_uses_multiline_message_before_clipping():
@@ -185,3 +217,20 @@ def test_django_fingerprint_uses_multiline_message_before_clipping():
     assert left["detail"] == right["detail"]
     assert left["failure_fingerprint"] == failure_fingerprint("left" + ending)
     assert left["failure_fingerprint"] != right["failure_fingerprint"]
+
+
+@pytest.mark.parametrize("message", ["", "failure text\n\n", "\nmultiline\n  details"])
+def test_django_and_structured_failures_canonicalize_notes_identically(message):
+    prefix = ('Traceback (most recent call last):\n'
+              '  File "/repo/tests/http/tests.py", line 30, in test_example\n'
+              '    self.fail(reason)\n')
+    hashes = []
+    for note in ("note A\nwith context", "note B\nwith context"):
+        error = AssertionError(message)
+        assert exception_fingerprint(error) == failure_fingerprint(message)
+        error.add_note(note)
+        formatted = "".join(traceback.format_exception_only(type(error), error))
+        observation = _failure_detail("http.tests.RequestTests.test_example", prefix + formatted)
+        hashes.append(exception_fingerprint(error))
+        assert observation["failure_fingerprint"] == hashes[-1]
+    assert hashes[0] != hashes[1]

@@ -7,7 +7,7 @@ import traceback
 import unittest
 from unittest.mock import patch
 
-from ..failure_paths import causal_product_exception, failure_fingerprint, normalize_temp_paths, production_frames
+from ..failure_paths import causal_product_exception, exception_fingerprint, normalize_temp_paths, production_frames
 
 
 def _observe_first(original, observe):
@@ -24,6 +24,7 @@ class UnittestResults:
         self.calls = {}
         self.failures = {}
         self.errors = set()
+        self.skipped_subtests = Counter()
         self.active = None
         self.invalid = False
 
@@ -56,7 +57,10 @@ class UnittestResults:
             self.invalid = True
             return
         if self.active not in self.calls:
-            self.invalid = True
+            if self.skipped_subtests[self.active]:
+                self.calls[self.active] = "subtest_skipped"
+            else:
+                self.invalid = True
         failure = self.failures.get(self.active)
         if self.subtests and (self.other_failure or self.invalid_subtest):
             self.calls[self.active] = "nonstandard_outcome"
@@ -79,7 +83,13 @@ class UnittestResults:
         self._status(test, "passed")
 
     def skipped(self, test, reason):
-        self._status(getattr(test, "test_case", test), "skipped")
+        parent = getattr(test, "test_case", None)
+        if parent is None:
+            self._status(test, "skipped")
+        elif self.active is not None and self.by_id.get(parent.id()) == self.active:
+            self.skipped_subtests[self.active] += 1
+        else:
+            self.invalid = True
 
     def nonstandard(self, test, *args):
         self._status(test, "nonstandard_outcome")
@@ -112,7 +122,7 @@ class UnittestResults:
             "exception": exception.__name__, "exception_bases": [cls.__name__ for cls in exception.__mro__],
             "production_frames": production_frames(descendants),
             "causal_product_exception": causal_product_exception(value),
-            "failure_fingerprint": failure_fingerprint(message), "detail": detail[-3500:], "message": message[-1200:],
+            "failure_fingerprint": exception_fingerprint(value), "detail": detail[-3500:], "message": message[-1200:],
         }
         self.calls[self.active] = "error" if self.active in self.errors else "failed"
         self.failures.setdefault(self.active, evidence)
@@ -134,8 +144,10 @@ class UnittestResults:
                 or code not in (0, 1) or (bool(code) != failures and "nonstandard_outcome" not in self.calls.values())):
             return {"status": "incomplete_runner_evidence", "exit_code": code, "coverage_measured": False,
                     "detail": process.stdout[-4000:]}
-        return {"status": "passed" if all(s == "passed" for s in self.calls.values()) else "panel_failure",
+        passed = not self.skipped_subtests and all(s == "passed" for s in self.calls.values())
+        return {"status": "passed" if passed else "panel_failure",
                 "exit_code": code, "calls": self.calls, "call_failures": self.failures,
+                "skipped_subtests": dict(self.skipped_subtests),
                 "failure_details": {selector: failure["detail"] for selector, failure in self.failures.items()},
                 "setup_or_teardown_errors": sorted(self.errors)}
 

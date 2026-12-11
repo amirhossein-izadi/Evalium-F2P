@@ -103,6 +103,16 @@ class GroundedWriterTests(unittest.TestCase):
         self.assertEqual(evidence["access"]["mode"], "grounded")
         self.assertNotIn("NEW_VALUE", str(evidence))
 
+    def test_call_example_retains_a_prefix_of_a_multiline_fixture(self):
+        self.write(self.base, "tests/conftest.py", "import pytest\n\n@pytest.fixture\ndef fixture():\n"
+                   "    first = 1\n    second = 2\n    third = 3\n    return first + second + third\n")
+        search = GroundedExamples(self.base, self.changed)
+        result = json.loads(search(FindGroundedExamples(query="pkg.api.Client.send", corpus="tests")).payload)
+        fixture = next(item for item in result["matches"][0]["base_setup"] if item["kind"] == "fixture")
+        self.assertEqual(fixture["lines"], ["@pytest.fixture", "def fixture():", "    first = 1"])
+        self.assertEqual(fixture["next_start"], 6)
+        self.assertEqual(fixture["omitted_lines"], 3)
+
     def test_follow_citation_to_old_test_and_resolve_assigned_receiver(self):
         self.write(self.base, "tests/test_api.py",
                    "from pkg.api import Client as C\n\ndef test_send():\n"

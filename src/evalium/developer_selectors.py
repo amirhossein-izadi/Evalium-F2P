@@ -6,7 +6,7 @@ import re
 import subprocess
 from pathlib import PurePosixPath
 
-from .failure_paths import production_frames
+from .failure_paths import production_frames, traceback_fingerprint
 from .native_runner.recipes import COMMAND_RUNNERS, FUNCTION_RUNNERS
 from .native_runner.selectors import DOTTED_ID, UNITTEST_DISPLAY as DISPLAY
 from .native_runner.selectors import (
@@ -84,6 +84,9 @@ def selector_observations(observations, selector):
             status = "runner_error"
         elif selector in run.get("setup_or_teardown_errors", []):
             status = "setup_error"
+        elif run.get("skipped_subtests", {}).get(selector):
+            # Match generated unittest evaluation, which abstains on skipped subtests.
+            status = "subtest_skipped"
         elif status == "failed":
             status = "assertion_failure" if failure.get("exception") == "AssertionError" else "error"
         result.append({**failure, "status": status, "test": selector, "revision": run.get("revision"),
@@ -92,8 +95,6 @@ def selector_observations(observations, selector):
 
 
 def _failure_detail(label, block):
-    from .failure_paths import failure_fingerprint
-
     # Use the final traceback, since errors during exception handling can replace
     # the original failure. Abstain on fixture errors and inherited test frames
     # outside the selected module rather than treating them as behavioral flips.
@@ -105,16 +106,12 @@ def _failure_detail(label, block):
     frames = re.findall(r'^  File "([^"]+)", line (\d+), in (\S+)\s*$', trace, re.M)
     in_body = any(name == method and ("/" + path).endswith(endings)
                   for path, _, name in frames)
-    exception = re.search(r"^([\w.]+)(?::([^\n]*))?$", trace, re.M)
+    exception = re.search(r"^([\w.]+)(?::[^\n]*)?$", trace, re.M)
     if not frames or not exception:
         return None
-    # The first unindented exception line after the final traceback frames
-    # starts the message. Its body may itself quote lines that look like errors.
-    message = exception[2] or ""
-    if message.startswith(" "):
-        message = message[1:]
+    # The remaining text can contain multiline messages and exception notes.
     return {"exception": exception[1].split(".")[-1], "in_test_body": in_body,
-            "failure_fingerprint": failure_fingerprint(message + trace[exception.end():]),
+            "failure_fingerprint": traceback_fingerprint(exception[0], trace[exception.end() + 1:]),
             "message": exception[0][:1200], "detail": block[-3500:], "production_frames": production_frames(frames)}
 
 

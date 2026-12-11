@@ -119,19 +119,22 @@ def failure_signature(observation):
     """Compare full worker identities without treating legacy excerpts as full evidence."""
     kind = observation.get("exception")
     subtests = observation.get("subtest_failure_digest")
+    if subtests is not None and not isinstance(subtests, str):
+        return observation.get("test"), kind, observation.get("test_line"), None, None
     prefix = observation.get("test"), kind, observation.get("test_line"), subtests
     if subtests:
         return (*prefix, ("subtests", subtests))
     if "failure_fingerprint" in observation:
         digest = observation["failure_fingerprint"]
-        return (*prefix, ("message_v1", digest) if digest else None)
+        return (*prefix, ("message_v1", digest) if isinstance(digest, str) and digest else None)
     lines = (observation.get("detail") or "").rstrip().splitlines()
     if kind:
         for index in range(len(lines) - 1, -1, -1):
             if lines[index] == kind or lines[index].startswith(kind + ":"):
                 lines = lines[index:]
                 break
-    return (*prefix, normalize_temp_paths("\n".join(lines)))
+    legacy_detail = normalize_temp_paths("\n".join(lines))
+    return (*prefix, legacy_detail or None)
 
 
 def reference_verdict(observations, instance):

@@ -1,4 +1,5 @@
 import json
+from copy import deepcopy
 from types import SimpleNamespace
 from unittest.mock import Mock, call, patch
 
@@ -10,7 +11,7 @@ from evalium.agent import generate_pair
 from evalium.case import sha
 from evalium.generation.final_selection import relaunch_incumbent
 from evalium.generation.tools.submission import CandidateReviewer, SubmitTest
-from evalium.leakage.inventory import _verify_previews, _verify_trace
+from evalium.leakage.inventory import _preview_event_ids, _verify_previews, _verify_trace
 from evalium.provider import Provider
 from evalium.sandbox import Sandbox, reference_verdict
 
@@ -18,7 +19,7 @@ from evalium.sandbox import Sandbox, reference_verdict
 def _observations(repeats):
     replay = [
         {"revision": "base", "status": "assertion_failure", "exception": "AssertionError",
-         "in_test_body": True, "test_line": 5},
+         "in_test_body": True, "test_line": 5, "detail": "AssertionError: wrong value"},
         {"revision": "head", "status": "passed",
          "changed_lines": {"feature.py": {"eligible": [2, 3], "hit": [2]}}},
     ]
@@ -53,6 +54,60 @@ def test_preview_is_not_screening_and_retries_infrastructure_failures(tmp_path):
         call(submission.source.encode(), repeats=1),
         call(submission.source.encode(), repeats=2),
     ]
+
+
+def test_preview_audit_binds_every_execution_without_counting_cache_hits(tmp_path):
+    valid = _observations(1)
+    transient = [{**valid[0], "status": "runner_error"}, valid[1]]
+    sandbox = Mock()
+    sandbox.verify.side_effect = [
+        reference_verdict(transient, None), reference_verdict(valid, None), reference_verdict(valid, None),
+    ]
+    reviewer = CandidateReviewer(sandbox, tmp_path, guided=False)
+    events = []
+    for i, source in enumerate(("same", "same", "same", "other", "other")):
+        feedback = reviewer.preview(source)
+        events += [
+            {"id": str(i), "kind": "ActionEvent", "tool_name": "check_test",
+             "tool_call_id": f"call-{i}", "action": {"source": source}},
+            {"id": f"response-{i}", "kind": "ObservationEvent", "tool_name": "check_test", "action_id": str(i),
+             "tool_call_id": f"call-{i}", "observation": {"payload": feedback.payload, "is_error": False}},
+        ]
+    trace = {"draft": events}
+    turn = {"conversation_id": "draft", "start_event_index": 0, "event_count": len(events),
+            "tool_actions": {"check_test": 5}}
+    ledger_path = tmp_path / "previews.json"
+    ledger = json.loads(ledger_path.read_text())
+    assert len(ledger) == sandbox.verify.call_count == 3
+    _verify_previews(tmp_path, [turn], trace)
+
+    ledger_path.write_text(json.dumps(ledger[:1]))
+    with pytest.raises(ValueError, match="missing execution"):
+        _verify_previews(tmp_path, [turn], trace)
+
+    wrong_observations = deepcopy(ledger)
+    wrong_observations[1]["observations"][0]["status"] = "passed"
+    ledger_path.write_text(json.dumps(wrong_observations))
+    with pytest.raises(ValueError, match="inconsistent preview entry"):
+        _verify_previews(tmp_path, [turn], trace)
+
+    wrong_verdict = {**ledger[-1]["feedback"], "screening_verdict": "passes_on_both"}
+    ledger[-1]["feedback"] = wrong_verdict
+    ledger_path.write_text(json.dumps(ledger))
+    for event in events[-4:]:
+        if event["kind"] == "ObservationEvent":
+            event["observation"]["payload"] = json.dumps(wrong_verdict)
+    with pytest.raises(ValueError, match="verdict disagrees"):
+        _verify_previews(tmp_path, [turn], trace)
+
+    ledger_path.unlink()
+    with pytest.raises(ValueError, match="action count"):
+        _verify_previews(tmp_path, [{**turn, "tool_actions": {}}], trace)
+    with pytest.raises(ValueError, match="missing observations"):
+        _verify_previews(tmp_path, [{**turn, "event_count": len(events) - 1}], {"draft": events[:-1]})
+    with pytest.raises(ValueError, match="omit preview events"):
+        _verify_previews(tmp_path, [{**turn, "start_event_index": len(events), "event_count": 0,
+                                    "tool_actions": {}}], trace)
 
 
 def _request_response(requests):
@@ -97,8 +152,10 @@ def test_focused_context_and_preview_through_openhands(tmp_path):
                                       dispatch_limit=4, draft_dispatch_limit=4, feedback_policy="structured")
         assert len(requests) == 5
         draft_stage = output / "draft"
-        turns = json.loads((draft_stage / "usage.json").read_text())["sdk_turns"]
-        _verify_previews(draft_stage, turns)
+        draft_usage = json.loads((draft_stage / "usage.json").read_text())
+        turns = draft_usage["sdk_turns"]
+        draft_traces = _verify_trace(draft_stage, draft_usage)
+        _verify_previews(draft_stage, turns, draft_traces)
         (draft_stage / "previews.json").rename(draft_stage / "omitted.json")
         with pytest.raises(FileNotFoundError):
             _verify_previews(draft_stage, turns)
@@ -107,7 +164,9 @@ def test_focused_context_and_preview_through_openhands(tmp_path):
         for arm, request in zip(("baseline", "guided"), requests[-2:], strict=True):
             stage = output / arm
             usage = json.loads((stage / "usage.json").read_text())
-            _verify_trace(stage, usage)
+            traces = _verify_trace(stage, usage)
+            inherited = _preview_event_ids(draft_traces) if context == "full" else frozenset()
+            _verify_previews(stage, usage["sdk_turns"], traces, inherited)
             messages = str(request["messages"])
             assert ("ONLY_IN_DRAFT_TOOL_HISTORY" in messages) == (context == "full")
             assert "frozen draft bytes" in messages

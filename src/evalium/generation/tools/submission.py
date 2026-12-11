@@ -7,7 +7,7 @@ from pydantic import Field
 
 from ...artifacts import write_json
 from ...case import sha
-from ...evaluation import screening_verdict
+from ...evaluation import preview_verdict, screening_verdict
 from ...observability import span
 from ...sandbox import Sandbox
 from ..selection import coverage_feedback
@@ -88,7 +88,7 @@ class CandidateReviewer(ToolExecutor):
         observations = verification["observations"]
         feedback = {
             "behavioral_candidate": verification["behavioral_candidate"],
-            "screening_verdict": screening_verdict(verification),
+            "screening_verdict": preview_verdict(verification) if preview else screening_verdict(verification),
             "base_failure_kind": verification.get("failure_kind"),
             "base": [r["status"] for r in observations if r["revision"] == "base"],
             "head": [r["status"] for r in observations if r["revision"] == "head"],
@@ -122,8 +122,6 @@ class CandidateReviewer(ToolExecutor):
             feedback["api_failure_evidence"] = api_evidence
         if preview:
             feedback.pop("behavioral_candidate")
-            if feedback["screening_verdict"] == "behavioral_candidate_pending_review":
-                feedback["screening_verdict"] = "observed_flip_requires_replays"
         return feedback
 
     def save_screening(self):

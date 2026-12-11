@@ -186,6 +186,26 @@ def test_native(configured):
         self.assertNotEqual(first["detail"], second["detail"])
         self.assertEqual(first["subtest_failure_digest"], second["subtest_failure_digest"])
 
+    def test_exception_notes_distinguish_failures_in_candidate_and_subtests(self):
+        from textwrap import indent
+
+        from evalium.sandbox import reference_verdict
+
+        for subtest in (False, True):
+            with self.subTest(subtest=subtest):
+                failures = []
+                for note in ("state A", "another state B"):
+                    body = f"error = AssertionError('same assertion')\nerror.add_note({note!r})\nraise error"
+                    self.write_subtests("with self.subTest():\n" + indent(body, "    ") if subtest else body)
+                    failures.append(dict(self.observe_file(), revision="base"))
+                first, second = failures
+                self.assertNotEqual(first["failure_fingerprint"], second["failure_fingerprint"])
+                if subtest:
+                    self.assertNotEqual(first["subtest_failure_digest"], second["subtest_failure_digest"])
+                head = {"status": "passed", "test": first["test"], "revision": "head"}
+                self.assertTrue(reference_verdict([first, first, head, head], None)["stable_flip"])
+                self.assertFalse(reference_verdict([first, second, head, head], None)["stable_flip"])
+
     def test_single_subtest_preserves_parent_id_and_actual_assertion_in_body(self):
         self.write_subtests('with self.subTest():\n    self.fail("wrong")')
         failure = self.observe_file()

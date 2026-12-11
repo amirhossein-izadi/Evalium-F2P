@@ -50,6 +50,19 @@ class ResearchHarnessTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "asset digests"):
             compare_models({"a": study("old"), "b": study("new")})
 
+    def test_same_prompt_assets_are_insufficient_when_writer_tools_differ(self):
+        from unittest.mock import patch
+
+        from evalium.generation.prompts import prompt_manifest
+
+        original = prompt_manifest("core")
+        with patch("evalium.generation.prompts.rendering.writer_tool_digest", return_value="changed"):
+            changed = prompt_manifest("core")
+        self.assertEqual(original["asset_sha256"], changed["asset_sha256"])
+        with self.assertRaisesRegex(ValueError, "asset digests"):
+            compare_models({"a": {"cohort": {"prompts": original}},
+                            "b": {"cohort": {"prompts": changed}}})
+
     def test_only_changed_predicates_are_disclosed(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -164,7 +177,8 @@ class ResearchHarnessTests(unittest.TestCase):
     def test_reverse_flip_requires_repeated_behavioral_failure_on_head(self):
         base = {"revision": "base", "status": "passed", "test": "test_it"}
         head = {"revision": "head", "status": "assertion_failure", "test": "test_it",
-                "in_test_body": True, "exception": "AssertionError", "test_line": 9}
+                "in_test_body": True, "exception": "AssertionError", "test_line": 9,
+                "detail": "AssertionError: wrong value"}
         self.assertIs(reproduction_evidence({"observations": [base, head] * 2})["reverse_behavioral_flip"], True)
         self.assertIsNone(reproduction_evidence({"observations": [base, head]})["reverse_behavioral_flip"])
         broken = {**head, "status": "load_error"}

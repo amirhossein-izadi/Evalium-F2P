@@ -2,6 +2,7 @@
 
 import json
 import re
+from hashlib import sha256
 
 
 def _json(path):
@@ -24,31 +25,104 @@ def _verify_trace(stage, usage):
     if focused and set(expected) != {protocol["revision_conversation"]}:
         raise ValueError("unexpected focused SDK conversation")
     trace_root = stage if focused else stage.parent / "draft"
+    traces = {}
     for cid, end in expected.items():
+        if not end:
+            raise ValueError("incomplete SDK trajectory")
         trace = trace_root / "trajectory" / cid
         state = _json(trace / "base_state.json")
-        events = sorted((trace / "events").glob("event-*.json"))
-        if (not end or len(events) != end or state["id"].replace("-", "") != cid
-                or state["leaf_event_id"] != _json(events[-1])["id"]):
+        paths = sorted((trace / "events").glob("event-*.json"))
+        if len(paths) != end or state["id"].replace("-", "") != cid:
             raise ValueError("incomplete SDK trajectory")
-        for index, event in enumerate(events):
-            if event.name != f"event-{index:05}-{_json(event)['id']}.json":
+        events = [_json(path) for path in paths]
+        if state["leaf_event_id"] != events[-1]["id"]:
+            raise ValueError("incomplete SDK trajectory")
+        for index, (path, event) in enumerate(zip(paths, events, strict=True)):
+            if path.name != f"event-{index:05}-{event['id']}.json":
                 raise ValueError("missing or mismatched SDK event")
+        traces[cid] = events
+    return traces
 
 
-def _verify_previews(stage, turns):
-    count = sum(turn.get("tool_actions", {}).get("check_test", 0) for turn in turns)
+def _preview_event_ids(traces):
+    return {event["id"] for events in traces.values() for event in events
+            if event.get("tool_name") == "check_test" and event.get("kind") in {"ActionEvent", "ObservationEvent"}}
+
+
+def _preview_events(turns, traces, inherited):
+    expected_ids = _preview_event_ids(traces) - inherited
+    pending = {}
+    seen = set()
+    for turn in turns:
+        start, count = turn["start_event_index"], turn["event_count"]
+        events = traces[turn["conversation_id"]]
+        if start < 0 or count < 0 or start + count > len(events):
+            raise ValueError("invalid SDK turn range")
+        actions = 0
+        for event in events[start:start + count]:
+            if event.get("tool_name") != "check_test" or event.get("kind") not in {"ActionEvent", "ObservationEvent"}:
+                continue
+            event_id = event["id"]
+            if event_id not in expected_ids or event_id in seen:
+                raise ValueError("inherited or duplicate preview event in SDK turn")
+            seen.add(event_id)
+            if event["kind"] == "ActionEvent":
+                source = event["action"]["source"]
+                pending[event_id] = (event["tool_call_id"], sha256(source.encode()).hexdigest())
+                actions += 1
+            else:
+                expected = pending.pop(event["action_id"], None)
+                if expected is None or event["tool_call_id"] != expected[0] or event["observation"]["is_error"]:
+                    raise ValueError("unbound preview observation")
+                yield expected[1], json.loads(event["observation"]["payload"])
+        if actions != turn.get("tool_actions", {}).get("check_test", 0):
+            raise ValueError("preview action count disagrees with trajectory")
+    if pending:
+        raise ValueError("preview actions missing observations")
+    if seen != expected_ids:
+        raise ValueError("SDK turns omit preview events")
+
+
+def _verify_previews(stage, turns, traces=None, inherited=frozenset(), *, instance=None):
+    from ..evaluation import preview_verdict
+    from ..sandbox import reference_verdict
+
+    if traces is None:
+        traces = _verify_trace(stage, {"sdk_turns": turns})
+    previews = list(_preview_events(turns, traces, inherited))
     path = stage / "previews.json"
-    if not count and not path.exists():
+    if not previews and not path.exists():
         return
     ledger = _json(path)
-    if not isinstance(ledger, list) or not 0 < len(ledger) <= count:
+    if not isinstance(ledger, list) or not ledger:
         raise ValueError("incomplete preview ledger")
-    for row in ledger:
-        if (not re.fullmatch(r"[0-9a-f]{64}", row["sha256"])
-                or row["feedback"]["sha256"] != row["sha256"] or row["feedback"]["preview"] is not True
-                or [ob["revision"] for ob in row["observations"]] != ["base", "head"]):
+    cache = {}
+    index = 0
+    for digest, feedback in previews:
+        if feedback["sha256"] != digest or feedback["preview"] is not True:
+            raise ValueError("preview feedback does not identify its action")
+        if digest in cache:
+            if feedback != cache[digest]:
+                raise ValueError("cached preview feedback changed")
+            continue
+        if index >= len(ledger):
+            raise ValueError("missing execution record for preview")
+        row = ledger[index]
+        observations = row["observations"]
+        if (row["sha256"] != digest or row["feedback"] != feedback
+                or [ob["revision"] for ob in observations] != ["base", "head"]
+                or feedback["base"] != [observations[0]["status"]]
+                or feedback["head"] != [observations[1]["status"]]):
             raise ValueError("inconsistent preview entry")
+        index += 1
+        score = reference_verdict(observations, instance)
+        verdict = preview_verdict(score)
+        if feedback["screening_verdict"] != verdict or feedback["base_failure_kind"] != score["failure_kind"]:
+            raise ValueError("preview verdict disagrees with observations")
+        if verdict != "infrastructure_failure":
+            cache[digest] = feedback
+    if index != len(ledger):
+        raise ValueError("unmatched preview execution records")
 
 
 def _inventory(root):
@@ -76,6 +150,7 @@ def _inventory(root):
         if (cohort["model"] != model["model"] or cohort["instances"] != instances
                 or set(cohort["arms"]) != set(arms)
                 or cohort.get("evidence_schema") != manifest.get("evidence_schema")
+                or cohort.get("prompts") != manifest.get("prompts")
                 or cohort.get("draft_access_context") != manifest.get("draft_access_context")
                 or cohort.get("feedback_policy") != manifest.get("feedback_policy")
                 or cohort.get("writer_interventions", []) != manifest.get("writer_interventions", [])):
@@ -203,16 +278,22 @@ def _shared_repair_errors(case, arms, dispatch_limit):
     return []
 
 
-def _stage_errors(root, case, stages, no_draft):
+def _stage_errors(root, case, stages, no_draft, *, instance=None):
     problems = []
+    draft_previews = frozenset()
     for name in stages:
         stage = case / name
         try:
             usage = _json(stage / "usage.json")
-            _verify_trace(stage, usage)
-            _verify_previews(stage, usage["sdk_turns"])
+            traces = _verify_trace(stage, usage)
+            protocol = _json(stage / "protocol.json") if name != "draft" else {}
+            inherited = frozenset()
+            if name == "draft":
+                draft_previews = _preview_event_ids(traces)
+            elif protocol.get("revision_context") != "focused":
+                inherited = draft_previews
+            _verify_previews(stage, usage["sdk_turns"], traces, inherited, instance=instance)
             if name != "draft":
-                protocol = _json(stage / "protocol.json")
                 if (protocol["arm"] != name or
                         usage["sdk_turns"][-1]["conversation_id"] != protocol["revision_conversation"]):
                     raise ValueError("arm and conversation disagree")
@@ -231,19 +312,21 @@ def _stage_errors(root, case, stages, no_draft):
 
 
 def _study_inventory(root, scan_roots, panels):
-    from ..case import sha
+    from ..case import Instance, available_cases, sha
 
     design = _json(root / "design.json")
     results = _json(root / "results.json")
     if results["design_sha256"] != sha((root / "design.json").read_bytes()) or not design["cases"]:
         raise ValueError("missing or mismatched study design")
     problems = []
+    configured_cases = set(available_cases())
     for spec in design["cases"]:
         case = root / spec["instance"]
         outcome = results["cases"][spec["instance"]]
         stages = ["draft", *design["arms"]]
         scan_roots.extend(case / stage for stage in stages)
-        problems.extend(_stage_errors(root, case, stages, no_draft=False))
+        instance = Instance.load(case.name) if case.name in configured_cases else None
+        problems.extend(_stage_errors(root, case, stages, no_draft=False, instance=instance))
         panel_path = case / "panel-results.json"
         panels.append(panel_path)
         panel = _json(panel_path)
