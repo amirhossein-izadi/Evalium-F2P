@@ -11,7 +11,7 @@ from copy import copy
 
 from .artifacts import write_json
 from .case import sha
-from .cohort import protocol_revision
+from .cohort import EVIDENCE_SCHEMA, protocol_revision
 from .environments.swebench import require_swebench
 from .environments.verified import (
     DATASET_REVISION,
@@ -149,7 +149,7 @@ def verified(args, output):
     draft_access = args.generate and getattr(args, "draft_access_context", False)
     feedback_policy = getattr(args, "feedback_policy", None) if args.generate else None
     interventions = list(getattr(args, "writer_interventions", ())) if args.generate else []
-    spec = {"protocol_revision": revision, "instances": args.instances, "dataset_revision": DATASET_REVISION, "arms": arms,
+    spec = {"protocol_revision": revision, "evidence_schema": EVIDENCE_SCHEMA, "instances": args.instances, "dataset_revision": DATASET_REVISION, "arms": arms,
             "base_examples": args.base_examples if args.generate else None,
             **({"evidence_router": args.evidence_router} if args.generate and getattr(args, "evidence_router", None) else {}),
             **({"draft_access_context": draft_access} if draft_access else {}),

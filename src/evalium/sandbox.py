@@ -114,16 +114,22 @@ class Sandbox:
 
 
 def failure_signature(observation):
-    """Keep the entire normalized exception message, including a multiline assertion diff."""
-    lines = (observation.get("detail") or "").rstrip().splitlines()
+    """Compare full worker identities without treating legacy excerpts as full evidence."""
     kind = observation.get("exception")
+    subtests = observation.get("subtest_failure_digest")
+    prefix = observation.get("test"), kind, observation.get("test_line"), subtests
+    if subtests:
+        return (*prefix, ("subtests", subtests))
+    if "failure_fingerprint" in observation:
+        digest = observation["failure_fingerprint"]
+        return (*prefix, ("message_v1", digest) if digest else None)
+    lines = (observation.get("detail") or "").rstrip().splitlines()
     if kind:
         for index in range(len(lines) - 1, -1, -1):
             if lines[index] == kind or lines[index].startswith(kind + ":"):
                 lines = lines[index:]
                 break
-    return (observation.get("test"), kind, observation.get("test_line"),
-            observation.get("subtest_failure_digest"), normalize_temp_paths("\n".join(lines)))
+    return (*prefix, normalize_temp_paths("\n".join(lines)))
 
 
 def reference_verdict(observations, instance):
@@ -135,7 +141,7 @@ def reference_verdict(observations, instance):
         "assertion_failure", "error", "load_error"
     }
     stable = raw and all(r["status"] == "passed" for r in after)
-    stable = stable and len(signatures) == 1 and all(
+    stable = stable and len(signatures) == 1 and all(sig[-1] is not None for sig in signatures) and all(
         r["status"] == before[0]["status"] for r in before
     )
     stable = stable and (not before[0].get("test") or all(r.get("test") == before[0]["test"] for r in after))

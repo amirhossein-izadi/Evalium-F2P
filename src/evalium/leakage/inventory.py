@@ -75,6 +75,7 @@ def _inventory(root):
                                refinement_protocol=manifest.get("refinement_protocol", "legacy"))
         if (cohort["model"] != model["model"] or cohort["instances"] != instances
                 or set(cohort["arms"]) != set(arms)
+                or cohort.get("evidence_schema") != manifest.get("evidence_schema")
                 or cohort.get("draft_access_context") != manifest.get("draft_access_context")
                 or cohort.get("feedback_policy") != manifest.get("feedback_policy")
                 or cohort.get("writer_interventions", []) != manifest.get("writer_interventions", [])):

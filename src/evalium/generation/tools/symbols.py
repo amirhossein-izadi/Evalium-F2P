@@ -3,12 +3,12 @@
 import ast
 from collections import deque
 from functools import lru_cache
-from itertools import islice
 from pathlib import Path
 
 from ..access_context import definitions, read_module, signature
 from ..access_routes import base_paths, imports, module_name
 from .base_examples import corpus_for
+from .pagination import read_rows, source_excerpt
 
 MAX_MATCHES = 4
 MAX_LOOKUPS = 64
@@ -91,7 +91,7 @@ class SymbolIndex:
             for match in matches:
                 summary = self._class_summary(revision, match) if self.class_summaries else None
                 if summary is None:
-                    match["source"] = self._excerpt(revision, match)
+                    match.update(self._excerpt(revision, match))
                 else:
                     match.update(summary)
         status = ("ambiguous" if len(matches) > 1 else "found") if matches else (
@@ -130,11 +130,11 @@ class SymbolIndex:
         path = self.roots[revision] / match["path"]
         try:
             with path.open(encoding="utf-8", errors="replace") as stream:
-                return "".join(line[:200] for line in islice(
-                    stream, match["line"] - 1, min(match["end_line"], match["line"] + 11)
-                ))
+                start, end = match["line"], match["end_line"]
+                count = min(12, end - start + 1)
+                return source_excerpt(read_rows(stream, start, count), start=start, count=count, end_line=end)
         except OSError:
-            return ""
+            return {"source": "", "source_truncated": True, "next_start": match["line"]}
 
 
 def _declarations(tree, name):
@@ -146,9 +146,8 @@ def _declarations(tree, name):
         if isinstance(node, ast.ClassDef) and node.name == name:
             constructor = next((child for _, child in definitions(node.body, node.name)
                                 if child.name == "__init__"), None)
+            description = signature(node.name, constructor) if constructor else {"signature": f"class {node.name}"}
             yield {
-                "symbol": node.name,
-                "line": node.lineno,
-                "end_line": node.lineno,
-                "signature": signature(node.name, constructor)["signature"] if constructor else f"class {node.name}",
+                **description, "symbol": node.name, "line": node.lineno, "end_line": node.lineno,
+                **({"signature_line": constructor.lineno} if constructor else {}),
             }

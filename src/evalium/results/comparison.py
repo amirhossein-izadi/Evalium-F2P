@@ -7,6 +7,7 @@ from statistics import mean
 from .metrics import paired_flip_statistics, paired_scopes
 
 _MATCHED_SETTINGS = (
+    ("evidence_schema", "Model comparison requires identical evidence schemas"),
     ("protocol_revision", "Model comparison requires identical generation protocol revisions"),
     ("base_examples", "Model comparison requires the same base-example tool setting"),
     ("evidence_router", "Model comparison requires matching auxiliary decision models"),

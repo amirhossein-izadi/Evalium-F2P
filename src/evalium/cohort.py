@@ -7,6 +7,7 @@ from .artifacts import write_json
 
 _UNPAID_PHASES = {"prepare_environment", "preflight", "control"}
 _RUNNER_FAILURES = {"timeout", "runner_error"}
+EVIDENCE_SCHEMA = 1
 
 
 def protocol_revision(refinement, has_writer_settings):

@@ -53,8 +53,11 @@ def local_target(owner, call):
 def signature(owner, node):
     name = f"{owner}.{node.name}" if owner else node.name
     prefix = "async " if isinstance(node, ast.AsyncFunctionDef) else ""
-    return {"symbol": name, "line": node.lineno,
-            "signature": (prefix + name + "(" + ast.unparse(node.args) + ")")[:360]}
+    value = prefix + name + "(" + ast.unparse(node.args) + ")"
+    result = {"symbol": name, "line": node.lineno, "signature": value}
+    if len(value) > 1200:
+        result.update(signature=None, signature_truncated=True, signature_total_chars=len(value))
+    return result
 
 
 def read_module(base, relative):

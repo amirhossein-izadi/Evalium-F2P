@@ -5,6 +5,7 @@ from pathlib import Path
 
 from ..access_context import FUNCTION, calls_in
 from ..access_routes import dotted_name, imports, shadowed_names
+from .pagination import block_lines
 
 MAX_TEST_FILES = 160
 MAX_MATCHES = 4
@@ -45,11 +46,15 @@ def call_examples(search, symbol, *, path=None):
                         or local_class and imported and resolved.endswith("." + symbol)):
                     continue
                 first = call.lineno
-                last = min(call.end_lineno, first + 3)
-                match = {"path": name, "line": first, "start_line": first,
-                         "lines": [line[:180] for line in lines[first - 1:last]],
-                         "test": test.name, "invocation": ast.unparse(call)[:260],
-                         "symbol": resolved, "match": "import_binding" if imported else "name_match"}
+                invocation = ast.unparse(call)
+                match = {"path": name, "line": first, "start_line": first, "end_line": call.end_lineno,
+                         **block_lines(lines, first, call.end_lineno, max_lines=4, width=180),
+                         "test": test.name, "symbol": resolved,
+                         "match": "import_binding" if imported else "name_match"}
+                if len(invocation) <= 260:
+                    match["invocation"] = invocation
+                else:
+                    match.update(invocation=None, invocation_truncated=True, invocation_total_chars=len(invocation))
                 match["local_setup"] = _local_setup(test, call, lines)
                 setup = search.setup_evidence(match)
                 for assignment in match["local_setup"]:
@@ -116,8 +121,8 @@ def _local_setup(test, call, lines):
             continue
         targets = stmt.targets if isinstance(stmt, ast.Assign) else [stmt.target]
         if any(isinstance(target, ast.Name) and target.id in names for target in targets):
-            end = min(stmt.end_lineno, stmt.lineno + 2)
-            assignments.append({"line": stmt.lineno, "lines": [line[:160] for line in lines[stmt.lineno - 1:end]]})
+            assignments.append({"line": stmt.lineno, "end_line": stmt.end_lineno,
+                                **block_lines(lines, stmt.lineno, stmt.end_lineno, max_lines=3, width=160)})
             if len(assignments) == 2:
                 break
     return list(reversed(assignments))

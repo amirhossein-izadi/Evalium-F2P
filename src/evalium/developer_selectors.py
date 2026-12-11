@@ -115,6 +115,8 @@ def selector_observations(observations, selector):
 
 
 def _failure_detail(label, block):
+    from .failure_paths import failure_fingerprint
+
     # Use the final traceback, since errors during exception handling can replace
     # the original failure. Abstain on fixture errors and inherited test frames
     # outside the selected module rather than treating them as behavioral flips.
@@ -129,7 +131,13 @@ def _failure_detail(label, block):
     exception = re.search(r"^([\w.]+)(?::([^\n]*))?$", trace, re.M)
     if not frames or not exception:
         return None
+    # The first unindented exception line after the final traceback frames
+    # starts the message. Its body may itself quote lines that look like errors.
+    message = exception[2] or ""
+    if message.startswith(" "):
+        message = message[1:]
     return {"exception": exception[1].split(".")[-1], "in_test_body": in_body,
+            "failure_fingerprint": failure_fingerprint(message + trace[exception.end():]),
             "message": exception[0][:1200], "detail": block[-3500:], "production_frames": production_frames(frames)}
 
 

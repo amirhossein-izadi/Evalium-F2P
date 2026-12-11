@@ -8,7 +8,7 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from ..case import sha
-from ..cohort import protocol_revision
+from ..cohort import EVIDENCE_SCHEMA, protocol_revision
 from ..environments.verified import DATASET_REVISION
 from ..generation.access_context import DraftAccess
 from ..generation.interventions import WriterIntervention
@@ -124,6 +124,7 @@ def load_experiment(path):
     revision = protocol_revision(plan.refinement_protocol, any(m.writer_settings for m in plan.models))
     manifest.update(
         protocol_revision=revision,
+        evidence_schema=EVIDENCE_SCHEMA,
         dataset_revision=DATASET_REVISION,
         panel_hashes={instance: value[1] for instance, value in panels.items()},
         maximum_estimated_budget_usd=sum(model.budget_usd for model in plan.models),

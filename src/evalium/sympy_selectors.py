@@ -115,11 +115,15 @@ class SympyResults:
         # frames called by the selected test can attribute an error to product code.
         descendants = frames[body[-1] + 1:] if body else []
         detail = "".join(traceback.format_exception(*exc_info))[-3500:]
+        from .failure_paths import failure_fingerprint
+
+        message = str(exc_info[1])
         self.failures[self.active] = {
             "in_test_body": bool(body), "test_line": frames[body[-1]].lineno if body else None,
             "production_frames": self.production_frames((f.filename, f.lineno, f.name) for f in descendants),
             "exception": exc_info[0].__name__, "exception_bases": [cls.__name__ for cls in exc_info[0].__mro__],
-            "detail": detail, "message": str(exc_info[1])[-1200:],
+            "failure_fingerprint": failure_fingerprint(message),
+            "detail": detail, "message": message[-1200:],
         }
         if not body:
             self.errors.append(self.active)

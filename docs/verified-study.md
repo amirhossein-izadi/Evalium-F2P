@@ -17,6 +17,13 @@ The experiment asks whether issue-grounded review helps a generated regression t
 
 A text match on an error message, a high assertion count, or 100% patch coverage is insufficient to infer that a test rejects an incomplete fix. Existing evidence includes a reference F2P success that missed the equality case in [SymPy #24661](../experiments/reviewer-calibration/README.md).
 
+Failure stability uses a fingerprint of the full normalized exception message.
+The traceback excerpt is retained for display. Frozen observations without the
+fingerprint keep their historical interpretation. For a new score, replay the
+frozen test on both revisions with the current worker. New experiments and
+cohorts record their evidence schema and use a fresh output directory when the
+schema changes.
+
 ## Worker runbook
 
 Run in Bash in an isolated checkout of the assigned commit on the existing Linux Docker worker. Keep the existing provider file private. The following commands use the configured OpenCode Go DeepSeek model and the approved pilot settings. Run a single two-PR generation cohort under the manifest's estimated USD 2 ceiling. Starting another cohort needs its own budget decision.

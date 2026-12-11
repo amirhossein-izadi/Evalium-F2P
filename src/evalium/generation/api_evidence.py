@@ -92,7 +92,8 @@ def public_keyword_change(case, changed, candidate, verdict):
     # Require an unambiguous imported call on the actual failure line in that case.
     target = owner or (None if attr == "__init__" else attr)
     symbol = _public_call(candidate, failure["test_line"], target, keyword)
-    if symbol is None or not re.search(rf"\b{re.escape(keyword)}\b", case.instance.issue):
+    issue = getattr(case.instance, "issue_full", "") or case.instance.issue
+    if symbol is None or not re.search(rf"\b{re.escape(keyword)}\b", issue):
         return None
     imported_module, terminal = symbol.rsplit(".", 1)
     if attr == "__init__":

@@ -7,6 +7,7 @@ import sys
 import traceback
 
 if __package__:
+    from ..failure_paths import failure_fingerprint
     from .candidate import load_candidate, run_suite
     from .coverage_metrics import COVERAGE_ERROR as _COVERAGE_ERROR
     from .coverage_metrics import TestBodyContext, patch_coverage, start_coverage
@@ -14,6 +15,7 @@ if __package__:
     from .trace_access import collect
 else:
     sys.path[:0] = ["/worker-lib", "/coverage-lib", "/repo"]
+    from evalium_runtime.failure_paths import failure_fingerprint
     from evalium_runtime.worker.candidate import load_candidate, run_suite
     from evalium_runtime.worker.coverage_metrics import COVERAGE_ERROR as _COVERAGE_ERROR
     from evalium_runtime.worker.coverage_metrics import TestBodyContext, patch_coverage, start_coverage
@@ -60,6 +62,7 @@ def observe(mode, panel, changed, repo=Path("/repo"), candidate="/candidate.py")
                 result["panel"] = run_panel(panel, body_context)
     except Exception as exc:
         result = {"status": "load_error", "exception": type(exc).__name__,
+                  "failure_fingerprint": failure_fingerprint(str(exc)),
                   "detail": traceback.format_exc()[-3500:]}
     finally:
         if cov is not None:

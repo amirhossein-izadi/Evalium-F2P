@@ -1,5 +1,4 @@
 import json
-from itertools import islice
 from pathlib import Path
 from typing import Literal
 
@@ -10,12 +9,14 @@ from pydantic import Field, model_validator
 from ...observability import span
 from .base_examples import corpus_for
 from .feedback import Feedback
+from .pagination import read_rows, source_page
 
 
 class ReadSource(Action):
     path: str
     start: int = Field(default=1, ge=1)
     lines: int = Field(default=100, ge=1, le=100, description="Number of lines to read")
+    column: int = Field(default=1, ge=1, description="First character column when continuing a long line")
 
 
 class InspectSource(ReadSource):
@@ -36,19 +37,21 @@ class InspectSource(ReadSource):
 class SourceReader(ToolExecutor):
     def __init__(self, root: Path, allowed: list[str]):
         self.root = root
-        self.allowed = allowed
+        self.allowed = sorted(set(allowed))
+
+    def _paths(self, action):
+        start = action.start - 1
+        paths = self.allowed[start:start + action.lines + 1]
+        return Feedback(payload=source_page(paths, start=action.start, count=action.lines, header="Available files:\n", show_next=True))
 
     @span("tool.read_source")
     def __call__(self, action: ReadSource, conversation=None) -> Feedback:
         if action.path not in self.allowed:
-            return Feedback(payload="Available files: " + ", ".join(sorted(self.allowed)))
+            return self._paths(action)
         path = (self.root / action.path).resolve()
         if not path.is_relative_to(self.root.resolve()) or not path.is_file():
             return Feedback(payload="Source is outside the available tree.")
-        lines = path.read_text(errors="replace").splitlines()
-        start = action.start - 1
-        listing = enumerate(lines[start : start + action.lines], action.start)
-        return Feedback(payload="\n".join(f"{i}: {line}" for i, line in listing)[:9000])
+        return _read(path, action)
 
 
 class InspectSourceReader(SourceReader):
@@ -66,6 +69,8 @@ class InspectSourceReader(SourceReader):
             return Feedback(payload=json.dumps(self.index.lookup(
                 action.symbol, revision=action.revision, path=action.path,
             ), ensure_ascii=False))
+        if action.path == "":
+            return self._paths(action)
         relative = Path(action.path)
         root = self.index.roots[action.revision]
         path = root / relative
@@ -82,25 +87,34 @@ class InspectSourceReader(SourceReader):
         try:
             if path.resolve(strict=True) != path or not path.is_file() or path.stat().st_size > 1024 * 1024:
                 return Feedback(payload="Source path is unavailable in this snapshot.")
-            with path.open(encoding="utf-8", errors="replace") as stream:
-                rows = enumerate(islice(stream, action.start - 1, action.start + action.lines - 1), action.start)
-                payload = "\n".join(f"{number}: {line.rstrip()[:500]}" for number, line in rows)[:9000]
         except (OSError, RuntimeError):
             return Feedback(payload="Source path is unavailable in this snapshot.")
-        return Feedback(payload=f"{action.revision} {relative.as_posix()}\n" + payload)
+        return _read(path, action, header=f"{action.revision} {relative.as_posix()}\n")
+
+
+def _read(path, action, *, header=""):
+    try:
+        with path.open(encoding="utf-8", errors="replace") as stream:
+            rows = read_rows(stream, action.start, action.lines)
+    except (OSError, ValueError):
+        return Feedback(payload="Source path is unavailable in this snapshot.")
+    return Feedback(payload=source_page(rows, start=action.start, count=action.lines,
+                                        column=action.column, header=header))
 
 
 class ReadSourceTool(ToolDefinition[ReadSource, Feedback]):
     @classmethod
     def create(cls, conv_state, root, allowed, base=None, preferred=(), class_summaries=False):
+        continuation = (" For a paged result, use next_start and next_column (if present) with the same "
+                        "path and revision. An empty path lists the allowed paths.")
         if base is not None:
             description = ("Inspect a production symbol or numbered lines. Read cited old tests and "
                            "docs by path on base. Head reads are limited to allowlisted production. A symbol "
-                           "lookup yields signatures, source locations and bounded excerpts.")
+                           "lookup yields signatures, source locations and bounded excerpts. Continue a symbol excerpt by path.")
             if class_summaries:
                 description += " Class lookup summarizes members and includes constructor source where it fits."
-            return [cls(description=description,
+            return [cls(description=description + continuation,
                         action_type=InspectSource, observation_type=Feedback,
                         executor=InspectSourceReader(base, root, allowed, preferred, class_summaries=class_summaries))]
-        return [cls(description="Read a slice of a permitted source or pre-PR test file.",
+        return [cls(description="Read numbered lines from a permitted source or pre-PR test file." + continuation,
                     action_type=ReadSource, observation_type=Feedback, executor=SourceReader(Path(root), allowed))]

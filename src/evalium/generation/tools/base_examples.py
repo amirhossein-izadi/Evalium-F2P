@@ -13,6 +13,7 @@ from pydantic import Field, StringConstraints
 
 from ...observability import span
 from .feedback import Feedback
+from .pagination import block_lines
 
 
 class FindBaseExamples(Action):
@@ -192,12 +193,8 @@ class BaseExamples(ToolExecutor):
                     continue
                 start = max(1, number - action.context_lines)
                 previous_end = min(len(lines), number + action.context_lines)
-                excerpt = [value[:160] for value in lines[start - 1:previous_end]]
-                # Preserve the hit even on a long line. The other lines start at column one.
-                column = min(max(0, pos - 20), max(0, len(line) - 160))
-                excerpt[number - start] = line[column:column + 160]
-                matches.append({"path": relative, "line": number, "start_line": start,
-                                "match_excerpt_start_column": column + 1, "lines": excerpt})
+                matches.append({"path": relative, "line": number,
+                                **_match_excerpt(lines, start, previous_end, number, pos)})
                 if len(matches) == self.MAX_RESULTS:
                     status = "result_limit"
                     break
@@ -240,10 +237,33 @@ def _fixture_defs(module):
             yield name, node, decorator
 
 
+def _match_excerpt(lines, start, end, number, position):
+    width = 160
+    hit = lines[number - 1]
+    column = min(max(0, position - 20), max(0, len(hit) - width))
+    window = hit[column:column + width]
+    left, right = number, number
+    remaining = (end - start + 1) * width - len(window)
+    while left > start and len(lines[left - 2]) <= remaining:
+        left -= 1
+        remaining -= len(lines[left - 1])
+    while right < end and len(lines[right]) <= remaining:
+        remaining -= len(lines[right])
+        right += 1
+    result = {
+        "start_line": left, "match_excerpt_start_column": column + 1,
+        "lines": [*lines[left - 1:number - 1], window, *lines[number:right]],
+    }
+    if len(window) < len(hit):
+        result["match_line_chars"] = len(hit)
+    if omitted := left - start + end - right:
+        result["omitted_context_lines"] = omitted
+    return result
+
+
 def _citation(kind, path, lines, first, last):
-    end = min(first + 2, last)
-    return {"kind": kind, "path": path.as_posix(), "start_line": first, "end_line": end,
-            "lines": [line[:160] for line in lines[first - 1:end]]}
+    return {"kind": kind, "path": path.as_posix(), "start_line": first, "end_line": last,
+            **block_lines(lines, first, last, max_lines=3, width=160)}
 
 
 class FindBaseExamplesTool(ToolDefinition[FindBaseExamples, Feedback]):

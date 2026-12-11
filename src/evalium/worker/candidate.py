@@ -10,7 +10,7 @@ import traceback
 import unittest
 
 from ..developer_selectors import production_frames
-from ..failure_paths import normalize_temp_paths
+from ..failure_paths import failure_fingerprint, normalize_temp_paths
 from .django_candidate import configure_candidate
 
 _ASSERT_EQUAL = unittest.TestCase.assertEqual.__code__
@@ -97,6 +97,7 @@ class Result(unittest.TestResult):
         record = dict(status=status, test=test.id(), in_test_body=in_body, production_frames=production[-4:],
                       test_line=test_lines[-1] if test_lines else None,
                       exception_bases=[cls.__name__ for cls in err[0].__mro__],
+                      failure_fingerprint=failure_fingerprint(str(err[1])),
                       exception=err[0].__name__, detail=self._exc_info_to_string(err, test)[-3500:])
         if in_body and operands:
             record["assertion_operands"] = operands

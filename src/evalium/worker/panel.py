@@ -9,6 +9,7 @@ import traceback
 from unittest.mock import patch
 
 from ..developer_selectors import django_result, production_frames
+from ..failure_paths import failure_fingerprint
 from .trace_access import run_native
 
 
@@ -77,6 +78,7 @@ def run_pytest_panel(selectors, options, body_context):
                 self.failures[item.nodeid] = {
                     "production_frames": production_frames((f.filename, f.lineno, f.name) for f in frames),
                     "exception": info.type.__name__, "exception_bases": [cls.__name__ for cls in info.type.__mro__],
+                    "failure_fingerprint": failure_fingerprint(str(info.value)),
                     "in_test_body": body, "detail": detail, "message": str(info.value)[-1200:],
                 }
 

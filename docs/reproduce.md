@@ -116,7 +116,13 @@ assignments, or pytest fixtures when identified statically.
 | `submit_test` | Screen both revisions as usual and cite failure type, candidate line, available production frames and base definitions for unresolved names. |
 
 Qualified lookup follows explicit Python import aliases. Dynamic dispatch and
-runtime import resolution are outside the static analysis. Each search has a
+runtime import resolution are outside the static analysis. Source pages show
+complete numbered lines within the page budget. Use `next_start` and, for a
+single oversized line, `next_column` with the same path and revision. A symbol
+or base-example response can cite a location when a complete excerpt does not
+fit. An empty path lists permitted paths.
+
+Each search has a
 bounded scope and returns its status. The expected behavior comes from the issue
 and public contract. Old calls and declarations are evidence for constructing
 test inputs. The submission response omits raw assertion diffs and exception

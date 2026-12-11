@@ -6,7 +6,7 @@ import subprocess
 import tarfile
 import tempfile
 from contextlib import contextmanager
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 from ..cache import materialize
@@ -17,6 +17,7 @@ from ..panels import proposals
 from ..sandbox import Sandbox, added_lines
 from ..study import VERIFIED_PARQUET_SHA256
 from .build_artifacts import provision_artifacts
+from .issue_text import present_issue
 
 PYTHON = "/opt/miniconda3/envs/testbed/bin/python"
 DATASET_REVISION = "c104f840cc67f8b6eec6f759ebc8b2693d585d4a"
@@ -34,6 +35,7 @@ class PublicTask:
     issue: str
     context: list[str]
     panel: tuple[str, ...] = ()
+    issue_full: str = field(default="", repr=False)
 
 
 def load_public(cache, ids):
@@ -139,11 +141,15 @@ def prepare_verified(cache, row, pull=False, *, source="published", policy="miss
             if (head / path).is_file():
                 context.add(path)
         issue = re.sub(r"https?://[^\s)>]+", "[link omitted]", row["problem_statement"])
-        task = PublicTask(row["instance_id"], revision, issue[:12000], sorted(context))
+        presented = present_issue(issue)
+        task = PublicTask(row["instance_id"], revision, presented, sorted(context), issue_full=issue)
         case = Case(task, base, head, library, patch, coverage_error)
         sandbox = Sandbox(case, image_id, platform=PLATFORM, python=PYTHON,
                           native_panel=options[0] if options else None)
-        sandbox.provisioning = {**asdict(image), "source_archive_cache_hit": hit, "source_tree": base_tree}
+        sandbox.provisioning = {
+            **asdict(image), "source_archive_cache_hit": hit, "source_tree": base_tree,
+            "issue_text": {"total_chars": len(issue), "presented_chars": len(presented), "elided": presented != issue},
+        }
         if artifacts:
             sandbox.provisioning["build_artifacts"] = artifacts
         yield image.reference, sandbox, options

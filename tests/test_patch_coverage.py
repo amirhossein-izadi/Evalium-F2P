@@ -143,16 +143,40 @@ def test_native(configured):
     def test_tempfile_directory_identity_is_normalized_in_assertion_but_not_its_contents(self):
         from evalium.sandbox import reference_verdict
 
-        self.write_subtests('import tempfile\nwith tempfile.TemporaryDirectory(dir="/tmp") as folder:\n'
-                            '    self.assertNotIn("duplicate term", "\\x1b[91m" + folder + '
-                            '"/known/input.rst:8: duplicate term")')
+        source = ('import tempfile\nwith tempfile.TemporaryDirectory(dir="/tmp") as folder:\n'
+                  '    self.assertNotIn("duplicate term", "\\x1b[91m" + folder + '
+                  '"/known/input.rst:8: duplicate term")')
+        self.write_subtests(source)
         first, second = self.observe_file(), self.observe_file()
         self.assertNotEqual(first["detail"], second["detail"])
         before = [dict(r, revision="base") for r in (first, second)]
         head = {"status": "passed", "test": first["test"], "revision": "head"}
         self.assertTrue(reference_verdict(before + [head, head], None)["behavioral_candidate"])
-        before[-1]["detail"] = second["detail"].replace("input.rst:8", "input.rst:11")
+        self.write_subtests(source.replace("input.rst:8", "input.rst:11"))
+        before[-1] = dict(self.observe_file(), revision="base")
         self.assertFalse(reference_verdict(before + [head, head], None)["stable_flip"])
+
+    def test_failure_fingerprint_preserves_distinct_messages(self):
+        from evalium.discrimination.outcomes import outcome
+        from evalium.sandbox import reference_verdict
+
+        for suffix in ("x" * 4000, "\nAssertionError: quoted example"):
+            with self.subTest(suffix_length=len(suffix)):
+                messages = ("wrong expected value" + suffix, "wrong output type" + suffix)
+                observations = []
+                for message in messages:
+                    self.write_subtests("self.fail(" + repr(message) + ")")
+                    observations.append(dict(self.observe_file(), revision="base"))
+                first, second = observations
+                self.assertNotEqual(first["failure_fingerprint"], second["failure_fingerprint"])
+                if len(suffix) > 3500:
+                    self.assertEqual(first["detail"], second["detail"])
+                head = {"status": "passed", "test": first["test"], "revision": "head"}
+                self.assertFalse(reference_verdict(observations + [head, head], None)["stable_flip"])
+                self.assertEqual(outcome(observations, first["test"]), "inconclusive")
+                self.assertEqual(outcome([first, first], first["test"]), "rejected")
+                legacy = {key: value for key, value in first.items() if key != "failure_fingerprint"}
+                self.assertFalse(reference_verdict([legacy, first, head, head], None)["stable_flip"])
 
     def test_tempfile_directory_identity_is_normalized_in_subtests(self):
         self.write_subtests('import tempfile\nwith tempfile.TemporaryDirectory(dir="/tmp") as folder:\n'
