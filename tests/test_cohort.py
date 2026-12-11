@@ -162,7 +162,7 @@ class CohortTests(unittest.TestCase):
                 self.assertTrue((output / "b/restarts/checkpoint-1.json").is_file())
                 manifest_path = output / "cohort.json"
                 manifest = json.loads(manifest_path.read_text())
-                write_json(manifest_path, {**manifest, "evidence_schema": 2})
+                write_json(manifest_path, {**manifest, "evidence_schema": manifest["evidence_schema"] - 1})
                 with self.assertRaisesRegex(ValueError, "original cohort"):
                     verified(args, output)
                 write_json(manifest_path, manifest)

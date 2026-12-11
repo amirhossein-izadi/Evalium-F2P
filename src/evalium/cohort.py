@@ -8,7 +8,7 @@ from .artifacts import write_json
 
 _UNPAID_PHASES = {"prepare_environment", "preflight", "control"}
 _RUNNER_FAILURES = {"timeout", "runner_error"}
-EVIDENCE_SCHEMA = 3
+EVIDENCE_SCHEMA = 4
 _generation_boundary = ContextVar("evalium_generation_boundary", default=None)
 
 

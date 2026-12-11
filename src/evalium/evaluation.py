@@ -1,7 +1,10 @@
 """Score a candidate from any generator using fresh base/head observations."""
 from .coverage import stable_coverage
+from .failure_paths import exception_identity
 from .oracles import audit_assertion
 from .sandbox import classify_base_failure, reference_verdict
+
+FINAL_REPEATS = 3
 
 
 def reproduction_evidence(score):
@@ -34,7 +37,8 @@ def screening_verdict(score):
     if statuses & {"load_error", "invalid_test_count", "nonstandard_outcome"}:
         return "invalid_candidate"
     for side in ("base", "head"):
-        signatures = {(r["status"], r.get("test"), r.get("exception")) for r in observations if r["revision"] == side}
+        signatures = {(r["status"], r.get("test"), exception_identity(r))
+                      for r in observations if r["revision"] == side}
         if len(signatures) != 1:
             return "inconsistent_replays"
     if any(r["status"] != "passed" for r in observations if r["revision"] == "head"):
@@ -62,14 +66,18 @@ def verdict(score):
     return screening
 
 
+def panel_passed(baseline, joint):
+    return (all(r["status"] == "passed" for r in baseline)
+            and joint["status"] == "passed" and joint.get("panel", {}).get("status") == "passed")
+
+
 def final_score(sandbox, candidate, *, audit=False):
-    score = sandbox.verify(candidate, repeats=3)
+    score = sandbox.verify(candidate, repeats=FINAL_REPEATS)
     panel = [sandbox.observe(revision, b"", "panel") for revision in ("base", "head")]
     joint = sandbox.observe("head", candidate, "combined")
     score["p2p"] = {
         "baseline": panel, "with_candidate": joint,
-        "passed": all(r["status"] == "passed" for r in panel)
-        and joint["status"] == "passed" and joint.get("panel", {}).get("status") == "passed",
+        "passed": panel_passed(panel, joint),
     }
     changed = stable_coverage([r for r in score["observations"] if r["revision"] == "head"])
     score["coverage_comparable"] = changed is not None

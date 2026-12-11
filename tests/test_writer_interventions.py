@@ -185,7 +185,8 @@ def test_fallback_accepts_only_independently_qualified_incumbent(tmp_path):
         (tmp_path / name).write_bytes(contents)
         candidates.append({"artifact": name, "sha256": sha(contents), "behavioral_candidate": True})
     draft, revision = candidates
-    passed = {"behavioral_candidate": True, "p2p": {"passed": True}, "verdict": "scored"}
+    passed = {"behavioral_candidate": True, "p2p": {"passed": True}, "verdict": "scored",
+              "observations": _observations(3)}
     failed = {**passed, "p2p": {"passed": False}, "verdict": "preexisting_panel_failed"}
     with patch("evalium.generation.final_selection.final_score", side_effect=[passed, failed]) as replay:
         success, ledger = relaunch_incumbent(None, tmp_path, candidates, revision, failed, prefer_revision_on_tie=True)

@@ -7,7 +7,7 @@ import sys
 import traceback
 
 if __package__:
-    from ..failure_paths import exception_fingerprint
+    from ..failure_paths import exception_fields
     from ..native_runner.recipes import COMMAND_RUNNERS, panel_function_selectors
     from .candidate import load_candidate, run_suite
     from .coverage_metrics import COVERAGE_ERROR as _COVERAGE_ERROR
@@ -16,7 +16,7 @@ if __package__:
     from .trace_access import collect
 else:
     sys.path[:0] = ["/worker-lib", "/coverage-lib", "/repo"]
-    from evalium_runtime.failure_paths import exception_fingerprint
+    from evalium_runtime.failure_paths import exception_fields
     from evalium_runtime.native_runner.recipes import COMMAND_RUNNERS, panel_function_selectors
     from evalium_runtime.worker.candidate import load_candidate, run_suite
     from evalium_runtime.worker.coverage_metrics import COVERAGE_ERROR as _COVERAGE_ERROR
@@ -64,9 +64,7 @@ def observe(mode, panel, changed, repo=Path("/repo"), candidate="/candidate.py")
             if mode == "combined":
                 result["panel"] = run_panel(panel, body_context)
     except Exception as exc:
-        result = {"status": "load_error", "exception": type(exc).__name__,
-                  "failure_fingerprint": exception_fingerprint(exc),
-                  "detail": traceback.format_exc()[-3500:]}
+        result = {"status": "load_error", **exception_fields(exc), "detail": traceback.format_exc()[-3500:]}
     finally:
         if cov is not None:
             cov.stop()

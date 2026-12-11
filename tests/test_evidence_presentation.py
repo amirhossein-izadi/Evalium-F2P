@@ -83,6 +83,17 @@ def test_long_line_continues_at_exact_character_offsets(reader):
     assert _page(read(start=3))[0] == ["3: after"]
 
 
+def test_column_at_or_past_line_end_has_no_inverted_window(reader):
+    file, read = reader
+    file.write_text("abc\ndef\n")
+    assert _page(read(start=1, column=3))[1]["column_window"]["end_column"] == 3
+    for column in (4, 5):
+        rows, footer = _page(read(start=1, column=column))
+        assert rows == []
+        assert footer == {"status": "column_outside_line", "line": 1, "line_chars": 3, "next_start": 2}
+    assert _page(read(start=2, column=4))[1]["eof"]
+
+
 def test_large_file_allows_small_reads_and_column_continuations(reader):
     file, read = reader
     long_line = "λ" * 600_000 + "suffix"

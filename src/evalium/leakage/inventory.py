@@ -4,6 +4,8 @@ import json
 import re
 from hashlib import sha256
 
+from .selection import verify_selection_replays
+
 
 def _json(path):
     return json.loads(path.read_text())
@@ -141,12 +143,14 @@ def _inventory(root):
         if (panel["instance"] != instance or not panel["variants"]
                 or panel["panel_sha256"] != manifest["panel_hashes"][instance]):
             problems.append(f"{instance}: missing panel markers")
+    refinement = manifest.get("refinement_protocol", "legacy")
+    prefer_revision = manifest["contrast"] != "off" or bool(manifest.get("judge")) or refinement != "legacy"
     for model in models:
         folder = root / "models" / model["label"]
         cohort = _json(folder / "cohort.json")
         from ..benchmark import generation_arms
         arms = generation_arms(contrast=manifest["contrast"] != "off", judge=manifest.get("judge", False),
-                               refinement_protocol=manifest.get("refinement_protocol", "legacy"))
+                               refinement_protocol=refinement)
         if (cohort["model"] != model["model"] or cohort["instances"] != instances
                 or set(cohort["arms"]) != set(arms)
                 or cohort.get("evidence_schema") != manifest.get("evidence_schema")
@@ -179,7 +183,10 @@ def _inventory(root):
                 problems.extend(_shared_repair_errors(case, stages[1:], cohort["review_protocol"]["draft_call_limit"]))
             if manifest.get("refinement_protocol") == "hardening" and "judge" in stages:
                 problems.extend(_hardening_errors(case / "judge"))
-            problems.extend(_stage_errors(root, case, stages, all(v == "no_shared_draft" for v in statuses.values())))
+            problems.extend(_stage_errors(
+                root, case, stages, all(v == "no_shared_draft" for v in statuses.values()),
+                refinement_protocol=refinement, expected_preference=prefer_revision,
+            ))
     return problems
 
 
@@ -278,7 +285,7 @@ def _shared_repair_errors(case, arms, dispatch_limit):
     return []
 
 
-def _stage_errors(root, case, stages, no_draft, *, instance=None):
+def _stage_errors(root, case, stages, no_draft, *, instance=None, refinement_protocol=None, expected_preference=None):
     problems = []
     draft_previews = frozenset()
     for name in stages:
@@ -306,6 +313,14 @@ def _stage_errors(root, case, stages, no_draft, *, instance=None):
                     raise ValueError("missing screening observations")
                 for row in entries:
                     (stage / row["artifact"]).stat()
+                if name != "draft":
+                    enabled = ("qualified_fallback" in protocol.get("writer_interventions", [])
+                               and (name != "judge" or refinement_protocol != "hardening"))
+                    try:
+                        verify_selection_replays(stage, entries, enabled=enabled,
+                                                 expected_preference=expected_preference, instance=instance)
+                    except ValueError as exc:
+                        problems.append(f"{stage.relative_to(root)}: {exc}")
         except (OSError, KeyError, TypeError, ValueError, IndexError, AttributeError) as exc:
             problems.append(f"{stage.relative_to(root)}: {type(exc).__name__}")
     return problems
@@ -326,7 +341,8 @@ def _study_inventory(root, scan_roots, panels):
         stages = ["draft", *design["arms"]]
         scan_roots.extend(case / stage for stage in stages)
         instance = Instance.load(case.name) if case.name in configured_cases else None
-        problems.extend(_stage_errors(root, case, stages, no_draft=False, instance=instance))
+        problems.extend(_stage_errors(root, case, stages, no_draft=False, instance=instance,
+                                      refinement_protocol=design.get("refinement_protocol")))
         panel_path = case / "panel-results.json"
         panels.append(panel_path)
         panel = _json(panel_path)

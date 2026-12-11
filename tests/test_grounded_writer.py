@@ -76,7 +76,19 @@ class GroundedWriterTests(unittest.TestCase):
         self.assertNotIn("NEW_VALUE", result["source"])
         self.assertFalse(result["source_truncated"])
         legacy = InspectSourceReader(self.base, self.head, self.allowed, self.changed)
-        self.assertNotIn("field_14", legacy(InspectSource(symbol="pkg.api.Client")).payload)
+        header = json.loads(legacy(InspectSource(symbol="pkg.api.Client")).payload)["matches"][0]
+        self.assertEqual(header["source"], "class Client(Parent):")
+        self.assertEqual(header["end_line"], result["end_line"])
+        self.assertTrue(header["source_truncated"])
+        self.assertEqual(header["next_start"], 2)
+
+    def test_class_summary_points_to_an_unrepresented_nested_class(self):
+        self.write(self.base, "pkg/api.py", "class Client:\n    class Setup:\n        key = 1\n")
+        index = SymbolIndex(self.base, self.head, self.allowed, class_summaries=True)
+        result = index.lookup("pkg.api.Client")["matches"][0]
+        self.assertEqual(result["source"], "class Client:\n    ...")
+        self.assertTrue(result["source_truncated"])
+        self.assertEqual(result["next_start"], 2)
 
     def test_class_lookup_reports_omitted_members_under_utf8_byte_budget(self):
         self.write(self.base, "pkg/api.py", "class Client:\n    def __init__(self):\n"

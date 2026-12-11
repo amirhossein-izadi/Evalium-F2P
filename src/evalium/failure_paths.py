@@ -1,5 +1,6 @@
 """Record stable failure identities and repository frame evidence."""
 
+import builtins
 from hashlib import sha256
 from itertools import dropwhile
 from pathlib import PurePosixPath
@@ -38,6 +39,28 @@ def exception_fingerprint(error):
     return traceback_fingerprint(header, "".join(formatted))
 
 
+def _qualified_type(kind):
+    return f"{kind.__module__}.{kind.__qualname__}"
+
+
+def exception_fields(error):
+    kind = type(error)
+    return {"exception": kind.__name__, "exception_type": _qualified_type(kind),
+            "exception_bases": [cls.__name__ for cls in kind.__mro__],
+            "failure_fingerprint": exception_fingerprint(error)}
+
+
+def traceback_exception_type(name):
+    """Python suppresses the builtins module in a formatted traceback."""
+    kind = getattr(builtins, name, None)
+    return _qualified_type(kind) if isinstance(kind, type) and issubclass(kind, BaseException) else name
+
+
+def exception_identity(observation):
+    name = observation.get("exception_type") or observation.get("exception")
+    return traceback_exception_type(name) if isinstance(name, str) else None
+
+
 def production_frames(frames):
     result = []
     for filename, line, function in frames:
@@ -61,4 +84,5 @@ def causal_product_exception(error):
     frames = production_frames(
         (frame.filename, frame.lineno, frame.name) for frame in traceback.extract_tb(cause.__traceback__)
     )
-    return {"exception": type(cause).__name__, "frame": frames[-1]} if frames else None
+    return {"exception": type(cause).__name__, "exception_type": _qualified_type(type(cause)),
+            "frame": frames[-1]} if frames else None

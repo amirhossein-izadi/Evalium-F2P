@@ -9,7 +9,7 @@ import uuid
 
 from .observability import span
 from .case import Case
-from .failure_paths import normalize_temp_paths
+from .failure_paths import exception_identity, normalize_temp_paths
 
 
 def added_lines(patch: str) -> dict[str, list[int]]:
@@ -118,10 +118,11 @@ class Sandbox:
 def failure_signature(observation):
     """Compare full worker identities without treating legacy excerpts as full evidence."""
     kind = observation.get("exception")
+    identity = exception_identity(observation)
     subtests = observation.get("subtest_failure_digest")
     if subtests is not None and not isinstance(subtests, str):
-        return observation.get("test"), kind, observation.get("test_line"), None, None
-    prefix = observation.get("test"), kind, observation.get("test_line"), subtests
+        return observation.get("test"), identity, observation.get("test_line"), None, None
+    prefix = observation.get("test"), identity, observation.get("test_line"), subtests
     if subtests:
         return (*prefix, ("subtests", subtests))
     if "failure_fingerprint" in observation:

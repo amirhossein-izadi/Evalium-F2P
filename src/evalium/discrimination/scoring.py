@@ -145,7 +145,7 @@ def _score_developer(report, variants):
 
 def score_panel(report):
     """Regrade both origins from raw observations. Never promote missing evidence to a kill."""
-    report["scoring_protocol"] = "shared-origin-witness-v4"
+    report["scoring_protocol"] = "shared-origin-witness-v5"
     if report.get("status") == "reference_control_failed":
         return report
     variants = {v["id"]: v for v in report["variants"]}

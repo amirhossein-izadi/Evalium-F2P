@@ -286,6 +286,10 @@ class Suppressed(unittest.TestCase):
         self.assertEqual(variant_outcome([failure] * 3, failure["test"], [observe("Suppressed")] * 3),
                          "inconclusive")
 
+        different_type = {**failure, "exception_type": "application.ValueError"}
+        self.assertEqual(variant_outcome([failure, different_type], failure["test"], [witness] * 3), "inconclusive")
+        self.assertEqual(variant_outcome([different_type] * 3, failure["test"], [witness] * 3), "inconclusive")
+
     def test_corroborated_product_error_and_ambiguous_failures(self):
         from evalium.discrimination.outcomes import variant_outcome
 

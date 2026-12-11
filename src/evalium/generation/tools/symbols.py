@@ -142,7 +142,7 @@ class SymbolIndex:
         try:
             with path.open(encoding="utf-8", errors="replace") as stream:
                 start, end = match["line"], match["end_line"]
-                count = min(12, end - start + 1)
+                count = 1 if match.get("source_kind") == "class_header" else min(12, end - start + 1)
                 return source_excerpt(read_rows(stream, start, count), start=start, count=count, end_line=end)
         except OSError:
             return {"source": "", "source_truncated": True, "next_start": match["line"]}
@@ -159,6 +159,7 @@ def _declarations(tree, name):
                                 if child.name == "__init__"), None)
             description = signature(node.name, constructor) if constructor else {"signature": f"class {node.name}"}
             yield {
-                **description, "symbol": node.name, "line": node.lineno, "end_line": node.lineno,
+                **description, "symbol": node.name, "line": node.lineno, "end_line": node.end_lineno,
+                "source_kind": "class_header",
                 **({"signature_line": constructor.lineno} if constructor else {}),
             }

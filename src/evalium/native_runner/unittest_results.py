@@ -7,7 +7,7 @@ import traceback
 import unittest
 from unittest.mock import patch
 
-from ..failure_paths import causal_product_exception, exception_fingerprint, normalize_temp_paths, production_frames
+from ..failure_paths import causal_product_exception, exception_fields, normalize_temp_paths, production_frames
 
 
 def _observe_first(original, observe):
@@ -102,7 +102,7 @@ class UnittestResults:
         if self.active is None or self.active != self.by_id.get(test.id()):
             self.invalid = True
             return
-        exception, value, tb = err
+        _, value, tb = err
         body_line = None
         descendants = []
         while tb is not None:
@@ -119,10 +119,10 @@ class UnittestResults:
         message = str(value)
         evidence = {
             "in_test_body": body_line is not None, "test_line": body_line,
-            "exception": exception.__name__, "exception_bases": [cls.__name__ for cls in exception.__mro__],
+            **exception_fields(value),
             "production_frames": production_frames(descendants),
             "causal_product_exception": causal_product_exception(value),
-            "failure_fingerprint": exception_fingerprint(value), "detail": detail[-3500:], "message": message[-1200:],
+            "detail": detail[-3500:], "message": message[-1200:],
         }
         self.calls[self.active] = "error" if self.active in self.errors else "failed"
         self.failures.setdefault(self.active, evidence)
@@ -134,7 +134,8 @@ class UnittestResults:
             if evidence is not None:
                 if evidence["exception"] != "AssertionError" or not evidence["in_test_body"]:
                     self.invalid_subtest = True
-                key = (normalize_temp_paths(subtest.id()), evidence["test_line"] or -1, evidence["failure_fingerprint"])
+                key = (normalize_temp_paths(subtest.id()), evidence["test_line"] or -1,
+                       evidence["exception_type"], evidence["failure_fingerprint"])
                 self.subtests[key] += 1
 
     def observation(self, process):

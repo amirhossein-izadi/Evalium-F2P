@@ -2,6 +2,7 @@
 
 import re
 
+from ..failure_paths import exception_identity
 from ..sandbox import failure_signature
 
 PANEL_REPEATS = 3
@@ -40,18 +41,18 @@ def product_exception_signature(observation, *, wrapped=False):
             return None
         if "causal_product_exception" in observation:
             cause = observation["causal_product_exception"]
-            return _site_signature(cause["exception"], cause["frame"]) if cause else None
+            return _site_signature(cause, cause["frame"]) if cause else None
     elif observation.get("status") != "error":
         return None
     elif "causal_product_exception" in observation:
         product = observation.get("production_frames") or []
-        return _site_signature(exception, product[-1]) if product else None
+        return _site_signature(observation, product[-1]) if product else None
     return _legacy_product_exception_signature(observation, wrapped=wrapped)
 
 
-def _site_signature(kind, frame):
-    if kind in _PRODUCT_ERRORS:
-        return kind, (frame["path"], str(frame["line"]), frame["function"])
+def _site_signature(observation, frame):
+    if observation.get("exception") in _PRODUCT_ERRORS:
+        return exception_identity(observation), (frame["path"], str(frame["line"]), frame["function"])
     return None
 
 
@@ -73,7 +74,7 @@ def _legacy_product_exception_signature(observation, *, wrapped):
         product = observation.get("production_frames") or []
         if not product or product[-1] != {"path": path, "line": int(line), "function": function}:
             return None
-    return kind, (path, line, function)
+    return exception_identity({"exception": kind} if wrapped else observation), (path, line, function)
 
 
 def variant_outcome(observations, expected_test, witness):

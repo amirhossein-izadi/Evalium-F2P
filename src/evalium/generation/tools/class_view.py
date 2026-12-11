@@ -31,7 +31,7 @@ def _member(node, lines):
 
 
 def class_view(path, node):
-    """Return whole members and an explicit line pointer if some exceed the budget."""
+    """Return class evidence with a pointer to the first unrepresented member."""
     try:
         if path.resolve(strict=True) != path or path.stat().st_size > MAX_FILE_BYTES:
             return None
@@ -50,16 +50,15 @@ def class_view(path, node):
     first_omitted = None
     for member in node.body:
         chunk = _member(member, lines)
-        if chunk is None:
-            continue
-        size = len(chunk.encode()) + 1
-        if size > remaining:
-            if first_omitted is None:
-                first_omitted = _start(member)
-            continue
-        pieces.append(chunk)
-        remaining -= size
-    if first_omitted is not None or len(pieces) == 1:
+        if chunk is not None:
+            size = len(chunk.encode()) + 1
+            if size <= remaining:
+                pieces.append(chunk)
+                remaining -= size
+                continue
+        if first_omitted is None:
+            first_omitted = _start(member)
+    if first_omitted is not None:
         pieces.append("    ...")
     result.update(source="\n".join(pieces), source_truncated=first_omitted is not None)
     if first_omitted is not None:

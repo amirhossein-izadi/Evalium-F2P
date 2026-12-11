@@ -118,9 +118,10 @@ def _render_page(rows, *, start, count, column, header, budget, show_next):
 
 def _column_page(rows, *, start, column, header, budget):
     line = rows[0]
-    if line.chars is not None and column > line.chars + 1:
+    if line.chars is not None and column > line.chars:
         return _with_footer(header.rstrip("\n"), {
             "status": "column_outside_line", "line": start, "line_chars": line.chars,
+            **({"next_start": start + 1} if len(rows) > 1 else {"eof": True}),
         })
     size = min(len(line.text), budget)
     while size >= 0:

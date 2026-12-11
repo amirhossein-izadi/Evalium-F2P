@@ -6,7 +6,7 @@ import re
 import subprocess
 from pathlib import PurePosixPath
 
-from .failure_paths import production_frames, traceback_fingerprint
+from .failure_paths import production_frames, traceback_exception_type, traceback_fingerprint
 from .native_runner.recipes import COMMAND_RUNNERS, FUNCTION_RUNNERS
 from .native_runner.selectors import DOTTED_ID, UNITTEST_DISPLAY as DISPLAY
 from .native_runner.selectors import (
@@ -110,7 +110,8 @@ def _failure_detail(label, block):
     if not frames or not exception:
         return None
     # The remaining text can contain multiline messages and exception notes.
-    return {"exception": exception[1].split(".")[-1], "in_test_body": in_body,
+    return {"exception": exception[1].split(".")[-1], "exception_type": traceback_exception_type(exception[1]),
+            "in_test_body": in_body,
             "failure_fingerprint": traceback_fingerprint(exception[0], trace[exception.end() + 1:]),
             "message": exception[0][:1200], "detail": block[-3500:], "production_frames": production_frames(frames)}
 

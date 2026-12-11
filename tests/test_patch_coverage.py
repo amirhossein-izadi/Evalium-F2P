@@ -206,6 +206,23 @@ def test_native(configured):
                 self.assertTrue(reference_verdict([first, first, head, head], None)["stable_flip"])
                 self.assertFalse(reference_verdict([first, second, head, head], None)["stable_flip"])
 
+    def test_same_named_exceptions_from_different_modules_do_not_repeat(self):
+        from evalium.sandbox import reference_verdict
+
+        observations = []
+        for module in ("first", "second"):
+            self.write_subtests(f"raise type('Problem', (ValueError,), {{'__module__': {module!r}}})('same message')")
+            observations.append(dict(self.observe_file(), revision="base"))
+        first, second = observations
+        self.assertEqual(first["exception"], second["exception"])
+        self.assertEqual(first["failure_fingerprint"], second["failure_fingerprint"])
+        self.assertEqual([first["exception_type"], second["exception_type"]], ["first.Problem", "second.Problem"])
+        head = {"status": "passed", "test": first["test"], "revision": "head"}
+        self.assertTrue(reference_verdict([first, first, head, head], None)["stable_flip"])
+        self.assertFalse(reference_verdict([first, second, head, head], None)["stable_flip"])
+        legacy = {key: value for key, value in first.items() if key != "exception_type"}
+        self.assertTrue(reference_verdict([legacy, legacy, head, head], None)["stable_flip"])
+
     def test_single_subtest_preserves_parent_id_and_actual_assertion_in_body(self):
         self.write_subtests('with self.subTest():\n    self.fail("wrong")')
         failure = self.observe_file()
