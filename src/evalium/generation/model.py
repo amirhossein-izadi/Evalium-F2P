@@ -54,6 +54,7 @@ class BudgetedLLM(LLM):
     evalium_output_cap: int | None = None
     evalium_effort: str | None = None
     evalium_writer_thinking: str = "default"
+    evalium_single_tool_choice: str | None = None
     input_rate: float | None = None
     output_rate: float | None = None
     request_fee: float = 0
@@ -110,7 +111,14 @@ class BudgetedLLM(LLM):
         effort = self.evalium_effort or ("none" if self._no_provider_reasoning else None)
         if effort:
             request["reasoning"] = {**(request.get("reasoning") or {}), "effort": effort}
-        if self.base_url == f"{GO}/openai/v1":
+        choice = request.get("tool_choice")
+        named = choice.get("name") if isinstance(choice, dict) else None
+        auto = self.evalium_single_tool_choice == "auto" and (self._submit_only or named)
+        if auto and named and not self._submit_only:
+            request["tools"] = [t for t in request.get("tools") or [] if t.get("name") == named]
+            if len(request["tools"]) != 1:
+                raise DispatchLimitError("named_tool_missing")
+        if self.base_url == f"{GO}/openai/v1" or auto:
             request["tool_choice"] = "auto"
         elif self._submit_only:
             request["tool_choice"] = {"type": "function", "name": "submit_test"}
@@ -132,7 +140,8 @@ class BudgetedLLM(LLM):
         apply_chat_reasoning(request, base_url=self.base_url, model=self.model, effort=effort,
                              no_provider_reasoning=self._no_provider_reasoning,
                              writer_thinking=self.evalium_writer_thinking)
-        restrict_chat_tools(request, base_url=self.base_url, model=self.model, submit_only=self._submit_only)
+        restrict_chat_tools(request, base_url=self.base_url, model=self.model, submit_only=self._submit_only,
+                            single_tool_choice=self.evalium_single_tool_choice)
         record = chat_telemetry(request, purpose)
         self._reserve(request["messages"], request.get("tools"), request.get("tool_choice"), chat=record)
         request["max_retries"] = 0

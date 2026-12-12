@@ -38,18 +38,20 @@ def apply_chat_reasoning(request, *, base_url, model, effort, no_provider_reason
         request["reasoning_effort"] = effort
 
 
-def restrict_chat_tools(request, *, base_url, model, submit_only):
+def restrict_chat_tools(request, *, base_url, model, submit_only, single_tool_choice=None):
     if submit_only:
         allowed = [tool for tool in request.get("tools") or [] if tool["function"]["name"] == "submit_test"]
         if len(allowed) != 1:
             raise DispatchLimitError("submission_tool_missing")
         request.update(tools=allowed, tool_choice={"type": "function", "function": {"name": "submit_test"}})
     claude = base_url == ANTHROPIC or base_url == ROUTER and model.startswith("openai/anthropic/")
-    if claude and isinstance(request.get("tool_choice"), dict):
+    if (claude or single_tool_choice == "auto") and isinstance(request.get("tool_choice"), dict):
         # Thinking Claude models require auto. Expose only the requested tool.
         target = request["tool_choice"].get("function", {}).get("name")
         if target:
             request["tools"] = [tool for tool in request["tools"] if tool["function"]["name"] == target]
+            if len(request["tools"]) != 1:
+                raise DispatchLimitError("named_tool_missing")
             request["tool_choice"] = "auto"
 
 
@@ -57,6 +59,7 @@ def chat_telemetry(request, purpose):
     body = request.get("extra_body") or {}
     return {
         "purpose": purpose,
+        "tool_choice": "named" if isinstance(request.get("tool_choice"), dict) else request.get("tool_choice"),
         "thinking": (body.get("thinking") or {}).get("type", "default"),
         "reasoning_effort": (body.get("reasoning") or {}).get("effort", request.get("reasoning_effort")),
         "finish_reason": None,

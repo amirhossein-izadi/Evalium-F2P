@@ -169,7 +169,9 @@ def refine_arm(source, sandbox, provider, output, arm, draft, settings):
                 if arm == "judge" and settings.protocol == "hardening":
                     from .hardening import Hardening
 
-                    Hardening(sandbox, output).run(branch, reviewer, prompt)
+                    from .training_edits import training_rivals
+
+                    Hardening(sandbox, output, rivals=training_rivals(sandbox)).run(branch, reviewer, prompt)
                 else:
                     branch.send_message(prompt)
                     run_turn(branch)

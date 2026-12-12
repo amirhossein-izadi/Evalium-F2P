@@ -5,10 +5,9 @@ from itertools import chain
 from pathlib import Path
 
 from ..case import sha
-from ..evaluation import FINAL_REPEATS, panel_passed, verdict
+from ..evaluation import checked_reference, verdict
 from ..generation.final_selection import incumbent_replay_order, qualified
 from ..generation.selection import select_candidate
-from ..sandbox import reference_verdict
 
 
 def verify_selection_replays(stage, attempts, *, enabled, behavioral=False, expected_preference=None, instance=None):
@@ -47,7 +46,7 @@ def verify_selection_replays(stage, attempts, *, enabled, behavioral=False, expe
     elif not qualified(score):
         raise ValueError("missing fallback replay ledger")
     else:
-        verified = _verify_observations(score["observations"], score["p2p"], instance)
+        verified = checked_reference(score["observations"], score["p2p"], instance)
         if not qualified(verified) or verdict(verified) != score["verdict"]:
             raise ValueError("final observations require a fallback replay")
 
@@ -74,7 +73,7 @@ def _replay_choice(stage, attempts, initial, reason, ledger, final_score, prefer
         if "evidence" not in trial:
             raise ValueError("fallback trial observations were not recorded")
         evidence = trial["evidence"]
-        reference = _verify_observations(evidence["observations"], evidence["p2p"], instance)
+        reference = checked_reference(evidence["observations"], evidence["p2p"], instance)
         if (reference["behavioral_candidate"] != trial["behavioral_candidate"]
                 or reference["p2p"]["passed"] != trial["p2p"] or verdict(reference) != trial["verdict"]):
             raise ValueError("fallback trial verdict disagrees with observations")
@@ -97,13 +96,3 @@ def _replay_choice(stage, attempts, initial, reason, ledger, final_score, prefer
     }:
         raise ValueError("final observations disagree with fallback replay ledger")
     return selected, reason
-
-
-def _verify_observations(observations, panel, instance):
-    baseline, joint = panel["baseline"], panel["with_candidate"]
-    if ([row["revision"] for row in observations] != ["base", "head"] * FINAL_REPEATS
-            or [row["revision"] for row in baseline] != ["base", "head"] or joint["revision"] != "head"):
-        raise ValueError("incomplete fallback trial observations")
-    if panel["passed"] is not panel_passed(baseline, joint):
-        raise ValueError("fallback trial P2P disagrees with observations")
-    return {**reference_verdict(observations, instance), "p2p": panel}

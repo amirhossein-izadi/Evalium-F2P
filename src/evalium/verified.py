@@ -129,6 +129,8 @@ def evaluate_instance(args, row, case_dir, provider, control):
                         **({"reverse_guided": args.instances.index(row["instance_id"]) % 2 == 1}
                            if {"paired_focus", "coverage_context"}.intersection(getattr(args, "writer_interventions", ())) else {}),
                     )
+                if any(run["status"] == "model_timeout" for run in record["runs"]):
+                    record.update(status="partial_generation", phase="complete")
                 record["solved_by_arm"] = {
                     arm["arm"]: delivered(arm)
                     for arm in record["runs"]

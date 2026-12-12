@@ -127,3 +127,41 @@ def test_django_development_limits_reach_transport_and_fit_reservation(monkeypat
     assert plan.calls_per_stage == 12 and not plan.judge and plan.contrast == "off"
     assert provider.reserved_dispatch_cost_usd(3 * plan.calls_per_stage) == pytest.approx(1.769472)
     assert model.budget_usd == 2.0
+
+
+@pytest.mark.parametrize("route,api", [("chat-completions", "chat"), ("responses", "responses")])
+def test_optional_named_tool_override_reaches_serialized_request(monkeypatch, route, api):
+    from evalium.generation.behavior_judge import RecordReviewTool
+
+    monkeypatch.setenv("OPENCODE_API_KEY", "fixture")
+    settings = {"input_cap": "catalog", "output_cap": "catalog", "single_tool_choice": "auto"}
+    catalog = {"data": [{"id": "test-provider", "recommended_api": route}]}
+    with patch("evalium.provider.build_opener") as opener:
+        opener.return_value.open.return_value = BytesIO(json.dumps(catalog).encode())
+        provider = Provider.load("opencode-go/test-provider", None, writer_settings=settings)
+    assert provider.runtime_settings()["single_tool_choice"] == "auto"
+    assert provider.api_mode == api
+    llm = create_model(provider)
+    captured = []
+
+    def send(client, request, **kwargs):
+        captured.append(json.loads(request.content))
+        if api == "responses":
+            reply = {"id": "resp_1", "object": "response", "created_at": 1, "status": "completed",
+                     "model": "test-provider", "output": [{"id": "msg_1", "type": "message",
+                     "status": "completed", "role": "assistant", "content": [
+                         {"type": "output_text", "text": "ok", "annotations": []}]}]}
+        else:
+            reply = {"id": "chatcmpl-test", "model": "test-provider", "object": "chat.completion", "created": 1,
+                     "choices": [{"index": 0, "finish_reason": "stop", "message": {"role": "assistant", "content": "ok"}}]}
+        return httpx.Response(200, json=reply, request=request)
+
+    monkeypatch.setattr(httpx.Client, "send", send)
+    llm._submit_only = True
+    llm.generate(messages=[Message(role="user", content="submit")],
+                 tools=SubmitTestTool.create(None) + RecordReviewTool.create(None))
+    body, = captured
+    tool, = body["tools"]
+    assert tool.get("function", tool)["name"] == "submit_test"
+    assert body["tool_choice"] == "auto"
+    assert len(llm._dispatches) == 1

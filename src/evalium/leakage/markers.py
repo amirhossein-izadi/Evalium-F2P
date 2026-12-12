@@ -7,7 +7,7 @@ from pathlib import Path
 from ..developer_selectors import django_label
 
 
-def _tokens(experiment_dir, study_panels=()):
+def _tokens(experiment_dir, study_panels=(), extra=()):
     tokens = {}
     developer_lines = {}
 
@@ -20,13 +20,14 @@ def _tokens(experiment_dir, study_panels=()):
         add("generic_marker", marker)
 
     comparison_path = experiment_dir / "developer" / "comparison.json"
-    if comparison_path.is_file():
-        for row in json.loads(comparison_path.read_text()):
+    comparisons = json.loads(comparison_path.read_text()) if comparison_path.is_file() else []
+    for group, include_names in ((comparisons, False), (extra, True)):
+        for row in group:
             for selector in row.get("developer_tests", []):
                 if not isinstance(selector, str):
                     continue
                 native_label = django_label(selector)
-                if "::" in selector or native_label:
+                if include_names or "::" in selector or native_label:
                     add("developer_selector", selector)
                 if native_label:
                     add("developer_selector", native_label)

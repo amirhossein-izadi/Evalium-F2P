@@ -62,7 +62,7 @@ def test_hardening_retains_the_incumbent_on_a_loss_and_uses_the_remaining_budget
         reviewer.attempts.append({})
         return True
 
-    rival = SimpleNamespace(describe=lambda: {'id': 'rival'})
+    rival = SimpleNamespace(path='example.py', content=b'x = 1', describe=lambda: {'id': 'rival'})
     with patch('evalium.generation.hardening.public_rivals', return_value=dict.fromkeys(observations[0]['outcomes'], rival)), \
          patch('evalium.generation.hardening.run_turn', side_effect=submit):
         hardening = Hardening(None, tmp_path)

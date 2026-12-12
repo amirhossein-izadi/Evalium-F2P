@@ -99,3 +99,13 @@ def final_score(sandbox, candidate, *, audit=False):
     if audit:
         score["assertion_audit"] = audit_assertion(sandbox, candidate, score)
     return score
+
+
+def checked_reference(observations, panel, instance):
+    baseline, joint = panel["baseline"], panel["with_candidate"]
+    if ([row["revision"] for row in observations] != ["base", "head"] * FINAL_REPEATS
+            or [row["revision"] for row in baseline] != ["base", "head"] or joint["revision"] != "head"):
+        raise ValueError("incomplete fallback trial observations")
+    if panel["passed"] is not panel_passed(baseline, joint):
+        raise ValueError("fallback trial P2P disagrees with observations")
+    return {**reference_verdict(observations, instance), "p2p": panel}

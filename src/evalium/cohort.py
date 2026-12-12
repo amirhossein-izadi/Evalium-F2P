@@ -8,7 +8,7 @@ from .artifacts import write_json
 
 _UNPAID_PHASES = {"prepare_environment", "preflight", "control"}
 _RUNNER_FAILURES = {"timeout", "runner_error"}
-EVIDENCE_SCHEMA = 4
+EVIDENCE_SCHEMA = 5
 _generation_boundary = ContextVar("evalium_generation_boundary", default=None)
 
 
@@ -22,7 +22,7 @@ def delivered(run):
 def protocol_revision(refinement, has_writer_settings):
     # Older plans retain their recorded revision and remain resumable.
     if refinement == "hardening":
-        return 10
+        return 11
     return 9 if has_writer_settings or refinement == "repair_probe" else 8
 
 
@@ -124,7 +124,8 @@ def recovery_record(case_dir, arms):
                 runs = [dict(status="evaluated", **r) if "status" not in r
                         and type(r.get("p2p")) is bool and type(r.get("behavioral_candidate")) is bool
                         else r for r in runs]
-            record.update(phase="complete", status="ready", runs=runs,
+            status = "partial_generation" if any(r.get("status") == "model_timeout" for r in runs) else "ready"
+            record.update(phase="complete", status=status, runs=runs,
                           solved_by_arm={r["arm"]: delivered(r) for r in runs})
         elif _never_dispatched(record):
             history = _restart_checkpoint(case_dir, record)

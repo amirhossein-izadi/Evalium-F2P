@@ -10,7 +10,7 @@ from .markers import _marker_matches, _scan_files, _tokens, _visible_strings
 from .public_evidence import _displayed_source, corroborated_lines
 
 
-def audit_experiment(experiment_dir, cache=None):
+def audit_experiment(experiment_dir, cache=None, *, developer_dataset=None):
     root = Path(experiment_dir)
     errors = []
     scan_roots, panels = [], []
@@ -23,8 +23,13 @@ def audit_experiment(experiment_dir, cache=None):
     except (OSError, KeyError, TypeError, ValueError, IndexError, AttributeError) as exc:
         errors.append(f"evidence inventory: {type(exc).__name__}")
     try:
-        tokens, developer_lines = _tokens(root, panels)
-    except (OSError, KeyError, TypeError, ValueError, AttributeError) as exc:
+        extra = []
+        if developer_dataset is not None:
+            from .developer_markers import sealed_markers
+
+            extra = sealed_markers(root, developer_dataset)
+        tokens, developer_lines = _tokens(root, panels, extra)
+    except (OSError, KeyError, TypeError, ValueError, AttributeError, ImportError) as exc:
         errors.append(f"marker inventory: {type(exc).__name__}")
         tokens, developer_lines = {}, {}
     hits = []
@@ -79,6 +84,8 @@ def audit_experiment(experiment_dir, cache=None):
     kinds = {kind for names in tokens.values() for kind in names}
     return {"status": "findings" if findings else "insufficient_evidence" if errors else "clean",
             "marker_scope": sorted(kinds),
+            **({"sealed_developer_marker_instances": [row["instance"] for row in extra]}
+               if developer_dataset is not None else {}),
             "developer_markers_checked": any(kind.startswith("developer_") for kind in kinds),
             "scanned_files": scanned, "forbidden_tokens": len(tokens), "evidence_gaps": errors,
             "hits": findings, "public_source_matches": public_hits,

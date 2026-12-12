@@ -4,6 +4,10 @@ import json
 from contextlib import closing
 from pathlib import Path
 
+from openhands.sdk.conversation.exceptions import ConversationRunError
+from openhands.sdk.llm.exceptions import LLMTimeoutError
+
+from .artifacts import write_json
 from .case import sha
 from .generation.access_context import GROUNDED_WRITER_MODES, DraftAccess
 from .generation.behavior_judge import judge_guidance
@@ -249,6 +253,24 @@ def generate_pair(
         if (list(writer_interventions) == [INTERVENTION] and refinement_protocol == "legacy"
                 and list(arms) == ["baseline", "guided"] and saturated(draft)):
             return {arm: record_skip(output / arm, shared, provider.model) for arm in arms}
-        for arm in arms:
-            histories[arm] = refine_arm(source, sandbox, provider, output / arm, arm, shared, settings)
+        return _refine_independently(arms, source, sandbox, provider, output, shared, settings)
+
+
+def _refine_independently(arms, source, sandbox, provider, output, shared, settings):
+    """A model timeout spends this fork's budget. Keep independent siblings intact."""
+    histories = {}
+    for arm in arms:
+        stage = output / arm
+        try:
+            histories[arm] = refine_arm(source, sandbox, provider, stage, arm, shared, settings)
+        except (LLMTimeoutError, ConversationRunError) as exc:
+            cause = exc.original_exception if isinstance(exc, ConversationRunError) else exc
+            if not isinstance(cause, LLMTimeoutError):
+                raise
+            # A fork must have closed its usage ledger. Never turn a write failure
+            # or an unaccounted provider request into a normal missing candidate.
+            usage = json.loads((stage / "usage.json").read_bytes())
+            write_json(stage / "arm-error.json", {"arm": arm, "status": "model_timeout",
+                                                  "dispatch_count": usage["dispatch_count"]})
+            histories[arm] = None
     return histories

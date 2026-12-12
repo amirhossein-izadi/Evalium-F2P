@@ -48,9 +48,7 @@ def run_paired(sandbox, provider, output, provenance, *, contrast=False, contras
                base_examples=True, prompt_profile="testing", evidence_router=None, refinement_protocol="legacy",
                preflight_head=None, calls_per_stage=MATCHED_CALLS, draft_access_context=False, feedback_policy=None,
                writer_interventions=(), reverse_guided=False):
-    from .agent import generate_pair, select_candidate
-    from .generation.final_selection import qualified, relaunch_incumbent, score_screened
-    from .generation.selection import target_recovery
+    from .agent import generate_pair
 
     arms = generation_arms(contrast=contrast, judge=judge, refinement_protocol=refinement_protocol,
                            writer_interventions=writer_interventions)
@@ -70,12 +68,31 @@ def run_paired(sandbox, provider, output, provenance, *, contrast=False, contras
     histories = generate_pair(sandbox, provider, output, order, contrast_mode, preflight_head=preflight_head,
                               base_examples=base_examples, prompt_profile=prompt_profile, evidence_router=evidence_router,
                               draft_access_context=draft_access_context, **study)
+    return score_forks(sandbox, provider.model if histories else None, output, provenance, arms, histories, matched=matched,
+                       base_examples=base_examples, evidence_router=evidence_router,
+                       contrast=contrast, refinement_protocol=refinement_protocol,
+                       writer_interventions=writer_interventions, refinement_order=order if paired_arm else None)
+
+
+def score_forks(sandbox, model, output, provenance, arms, histories, *, matched, contrast,
+                refinement_protocol, writer_interventions=(), refinement_order=None,
+                base_examples=True, evidence_router=None):
+    """Grade completed forks without relying on the baseline having finished."""
+    from .generation.final_selection import qualified, relaunch_incumbent, score_screened
+    from .generation.selection import select_candidate, target_recovery
+
     rows = []
+    draft = next((history[0] for history in histories.values() if history), None)
     for arm in arms:
         run = output / arm
         if arm not in histories:
             rows.append({"arm": arm, "status": "no_shared_draft"})
             continue
+        if histories[arm] is None:
+            rows.append({"arm": arm, "status": "model_timeout"})
+            continue
+        if not histories[arm] or histories[arm][0]["sha256"] != draft["sha256"]:
+            raise ValueError("Missing or inconsistent shared draft across forks")
         hardening = None
         selection = None
         fallback_pool = histories[arm]
@@ -108,11 +125,11 @@ def run_paired(sandbox, provider, output, provenance, *, contrast=False, contras
             fields.update(behavioral_candidate=score["behavioral_candidate"], p2p=score["p2p"]["passed"],
                           verdict=score.get("verdict"))
         (run / "selected.py").write_bytes(candidate)
-        recovery = target_recovery(histories["baseline"][0], score, protocol)
+        recovery = target_recovery(draft, score, protocol)
         report = {
             **provenance, "draft_target_recovery": recovery,
             "candidate_sha256": selected["sha256"],
-            "generation": {"model": provider.model, "guided": arm != "baseline", "arm": arm,
+            "generation": {"model": model, "guided": arm != "baseline", "arm": arm,
                            "base_examples": base_examples, "evidence_router": evidence_router,
                            "prefer_revision_on_equal_coverage": contrast or matched,
                            "selected": selected["artifact"], "selection_reason": reason,
@@ -137,15 +154,15 @@ def run_paired(sandbox, provider, output, provenance, *, contrast=False, contras
         "estimated_cost_usd": draft_usage["estimated_cost_usd_without_cache_discount"],
         "calls": len(draft_usage["calls"]),
     }, "runs": rows}
-    if paired_arm:
-        summary["refinement_order"] = order
+    if refinement_order:
+        summary["refinement_order"] = refinement_order
     if refinement_protocol == "repair_probe":
         summary["shared_repair"] = json.loads((output / "draft" / "shared-repair.json").read_bytes())
-    if histories:
-        draft = histories["baseline"][0]
+    if draft:
         summary["draft"].update(sha256=draft["sha256"], screened_behavioral_flip=draft["behavioral_candidate"])
         baseline, guided = rows[:2]
-        if (baseline["behavioral_candidate"] and baseline["p2p"]
+        if (baseline["status"] == guided["status"] == "evaluated"
+                and baseline["behavioral_candidate"] and baseline["p2p"]
                 and guided["behavioral_candidate"] and guided["p2p"]
                 and baseline["changed_lines"] and baseline["changed_lines"] == guided["changed_lines"]
                 and baseline["denominator_sha256"] == guided["denominator_sha256"]):

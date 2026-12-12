@@ -86,7 +86,11 @@ def run_command(args, parser):
         from .artifacts import write_json
         from .leakage import audit_experiment
 
-        report = audit_experiment(args.experiment_dir, cache=args.cache)
+        if args.developer_dataset is not None and (
+            not args.output or args.output.resolve().is_relative_to(args.experiment_dir.resolve())
+        ):
+            parser.error("Use a separate --output file for the independent developer scan")
+        report = audit_experiment(args.experiment_dir, cache=args.cache, developer_dataset=args.developer_dataset)
         write_json(args.output or args.experiment_dir / "leakage-audit.json", report)
         print(json.dumps({"status": report["status"], "hits": len(report["hits"]),
                           "public_source_matches": len(report["public_source_matches"]),
@@ -147,6 +151,22 @@ def run_command(args, parser):
         if not args.output:
             parser.error("discriminate requires --output")
         return discriminate(args)
+
+    if args.command == "panel-summary":
+        from .experiment.panel_report import publish_report
+
+        print(json.dumps(publish_report(args.experiment_dir, args.assessment_dir), indent=2))
+        return 0
+
+    if args.command == "panel-batch":
+        from .experiment.panel_report import publish_report
+        from .experiment.panel_batch import run_batch
+
+        if not args.output:
+            parser.error("panel-batch requires --output")
+        statuses = run_batch(args)
+        print(json.dumps(publish_report(args.experiment_dir, args.output), indent=2))
+        return 0 if all(value == "complete" for value in statuses.values()) else 1
 
     if args.command in {"validate-auto-panel", "auto-panel"}:
         from .discrimination.automatic import automatic_panel, validate_automatic_panel

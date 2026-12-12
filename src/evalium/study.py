@@ -64,10 +64,17 @@ def read_frozen(root: Path):
     rows = json.loads((root / "freeze.json").read_text())
     if not rows:
         raise ValueError("Freeze manifest contains no generated tests")
+    seen = set()
     for row in rows:
+        key = (row["instance"], row["model"], row.get("arm", "guided" if row["guided"] else "baseline"))
+        if key in seen:
+            raise ValueError("Duplicate frozen instance, model, and arm")
+        seen.add(key)
         for name in ("candidate", "report"):
             filename = row[name]
-            if Path(filename).name != filename or sha((root / filename).read_bytes()) != row[f"{name}_sha256"]:
+            path = root / filename
+            if (Path(filename).name != filename or path.is_symlink() or not path.is_file()
+                    or sha(path.read_bytes()) != row[f"{name}_sha256"]):
                 raise ValueError(f"Frozen {name} failed verification")
         report = json.loads((root / row["report"]).read_bytes())
         generation = report.get("generation") or {}

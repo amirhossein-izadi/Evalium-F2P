@@ -19,7 +19,7 @@ from .scoring import score_panel
 
 
 def panel_file(directory, name, digest):
-    if Path(name).name != name:
+    if Path(name).name != name or (directory / name).is_symlink():
         raise ValueError(f"Expected a local panel filename: {name}")
     data = (directory / name).read_bytes()
     if sha(data) != digest:
@@ -65,13 +65,24 @@ def shared_feedback_edit(snapshot, edits):
     return False
 
 
-def feedback_edit_keys(report):
+def feedback_edit_keys(report, sandbox=None):
+    """Recover AST identities from the pinned snapshots for older byte-only ledgers."""
+    rivals = None
     edits = set()
     for evidence in ("review_conversion", "hardening", "behavioral_selection"):
         for edit in report.get(evidence, {}).get("offered_edits", []):
             edits.add((edit["path"], edit["id"]))
             if "tree_id" in edit:
                 edits.add((edit["path"], edit["tree_id"]))
+            elif sandbox is not None:
+                from ..generation.review_probes import public_rivals
+
+                if rivals is None:
+                    rivals = public_rivals(sandbox)
+                rival = rivals.get(edit["id"])
+                if rival is None or rival.path != edit["path"]:
+                    raise ValueError("Cannot verify the identity of a generation feedback edit")
+                edits.add((rival.path, tree_id(rival.path, rival.content)))
     return edits
 
 
@@ -110,7 +121,7 @@ def measure(sandbox, panel_path, frozen, entries, developer=None):
         if (stored["base_commit"] != task.base_commit or
                 stored["patch_sha256"] != panel["patch_sha256"]):
             raise ValueError("Frozen report targets a different production revision")
-        feedback_edits.update(feedback_edit_keys(stored))
+        feedback_edits.update(feedback_edit_keys(stored, sandbox))
         source = (frozen / entry["candidate"]).read_bytes()
         reference = final_score(sandbox, source)
         row = {**entry, "reference": reference, "variants": {}}

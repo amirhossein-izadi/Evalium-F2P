@@ -131,7 +131,7 @@ def prompt_manifest(profile: PromptProfile, refinement_protocol="legacy", judge=
     if "coverage_context" in writer_interventions:
         source = files("evalium.generation").joinpath("coverage_context.py").read_bytes()
         manifest["coverage_context_sha256"] = sha256(source).hexdigest()
-    if "behavioral_selection" in writer_interventions:
+    if "behavioral_selection" in writer_interventions or refinement_protocol == "hardening":
         manifest["selection_sha256"] = {
             name: sha256(files("evalium.generation").joinpath(name).read_bytes()).hexdigest()
             for name in ("behavioral_selection.py", "training_edits.py", "edit_bindings.py", "edit_identity.py", "hardening.py",

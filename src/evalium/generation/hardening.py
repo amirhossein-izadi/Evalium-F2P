@@ -5,6 +5,7 @@ import json
 from ..artifacts import write_json
 from ..case import sha
 from ..discrimination.outcomes import outcome
+from .edit_identity import tree_id
 from .prompts.rendering import hardening_guidance
 from .review_probes import observe_twice, public_rivals, variant_worker
 from .runtime import run_turn
@@ -111,7 +112,9 @@ class Hardening:
             if not completed:
                 break
         write_json(self.directory / 'hardening.json', {
-            'protocol': 'public-rivals-no-loss-v1', 'offered_edits': [r.describe() for r in self.rivals.values()],
+            'protocol': 'public-rivals-no-loss-v1', 'offered_edits': [
+                {**r.describe(), "tree_id": tree_id(r.path, r.content)} for r in self.rivals.values()
+            ],
             'controls': self.controls, 'attempts': self.rows, 'selected': incumbent['artifact'],
             'selected_sha256': incumbent['sha256'],
         })

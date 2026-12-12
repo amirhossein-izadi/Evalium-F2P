@@ -20,6 +20,22 @@ def replace_expression(content, expression, replacement):
                      lines[end][expression.end_col_offset:], *lines[end + 1:]])
 
 
+def _omissions(node, line):
+    """A missing step in a chained transformation or a missing boolean alternative."""
+    def part(expr):
+        return line[expr.col_offset:expr.end_col_offset]
+
+    if isinstance(node, ast.BoolOp) and len(node.values) == 2:
+        for keep in node.values:
+            yield b"(" + part(keep) + b")", "omit_boolean_operand"
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+        receiver = node.func.value
+        if isinstance(receiver, ast.Call) and isinstance(receiver.func, ast.Attribute):
+            if receiver.func.attr == node.func.attr:
+                yield part(receiver), "omit_last_chain_step"
+                yield part(receiver.func.value) + line[receiver.end_col_offset:node.end_col_offset], "omit_inner_chain_step"
+
+
 def procedural_variants(sandbox):
     """Use guard mutations as partial-fix hypotheses and AST identity as a control."""
     head = sandbox.case.head.resolve()
@@ -31,10 +47,17 @@ def procedural_variants(sandbox):
         if tree is None:
             continue
         before = (head / name).read_bytes()
+        try:
+            before.decode("utf-8")
+        except UnicodeDecodeError:
+            continue
         changed = set(changed)
         original_ast = ast.dump(tree)
         lines = before.splitlines(keepends=True)
         for node in ast.walk(tree):
+            if isinstance(node, (ast.BoolOp, ast.Call)) and node.lineno == node.end_lineno and node.lineno in changed:
+                for replacement, recipe in _omissions(node, lines[node.lineno - 1]):
+                    yield name, before, replace_expression(before, node, replacement), "partial_fix", recipe
             if not isinstance(node, (ast.If, ast.IfExp, ast.Return, ast.Assign, ast.AnnAssign, ast.Compare)):
                 continue
             if isinstance(node, (ast.If, ast.IfExp)):
@@ -56,6 +79,10 @@ def procedural_variants(sandbox):
             if equivalent:
                 yield name, before, after, 'accepted_control', 'ast_equivalent_parentheses'
             if isinstance(node, (ast.If, ast.IfExp)):
+                # Truth is observed only at a condition. Never apply this to
+                # a returned value, where converting to bool changes the API.
+                control = replace_expression(before, expression, b"(not not (" + fragment + b"))")
+                yield name, before, control, "accepted_control", "equivalent_truth_test"
                 after = replace_expression(before, expression, b'False')
                 yield name, before, after, 'partial_fix', 'disable_changed_guard'
             if (isinstance(node, ast.Compare) and len(node.ops) == 1 and isinstance(node.ops[0], ast.IsNot)
@@ -91,7 +118,7 @@ def build_panel(sandbox, directory, witness, *, partial_limit=4, control_limit=2
     (directory / 'witness.py').write_bytes(witness)
     panel = {'instance': task.instance_id, 'base_commit': task.base_commit,
              'patch_sha256': sha(sandbox.case.patch.encode()), 'witness': 'witness.py',
-             'witness_sha256': sha(witness), 'generator': 'public-patch-recipes-v6',
+             'witness_sha256': sha(witness), 'generator': 'public-patch-recipes-v8',
              'ranking': 'witness_body_hits_first' if hits else 'patch_order',
              'witness_body_hits': hits,
              'excluded_training_edits': [], 'excluded_binding_risks': [], 'variants': []}

@@ -11,7 +11,8 @@ from .proposals import build_panel
 def plan_for_frozen(sandbox, directory, witness, frozen, entries):
     edits = set()
     for entry in entries:
-        edits.update(feedback_edit_keys(json.loads((frozen / entry['report']).read_bytes())))
+        report = json.loads((frozen / entry['report']).read_bytes())
+        edits.update(feedback_edit_keys(report, sandbox))
     observation = sandbox.observe("head", witness)
     return build_panel(sandbox, directory, witness, training_edits=edits, witness_observation=observation)
 

@@ -120,8 +120,11 @@ class Provider:
     effort: str | None = None
     writer_thinking: str = "default"
     request_timeout_seconds: int = DEFAULT_REQUEST_TIMEOUT_SECONDS
+    single_tool_choice: str | None = None
 
     def __post_init__(self):
+        if self.single_tool_choice not in {None, "auto"}:
+            raise ValueError("single_tool_choice may only override a named tool with auto")
         if type(self.request_timeout_seconds) is not int or self.request_timeout_seconds < 1:
             raise ValueError("request_timeout_seconds must be a positive integer")
         if self.writer_thinking not in {"default", "disabled"}:
@@ -141,6 +144,7 @@ class Provider:
     def runtime_settings(self):
         return {"input_cap": self.input_cap, "output_cap": self.output_cap, "reasoning_effort": self.effort,
                 "writer_thinking": self.writer_thinking, "transport_policy": 2,
+                **({"single_tool_choice": self.single_tool_choice} if self.single_tool_choice else {}),
                 **({"request_timeout_seconds": self.request_timeout_seconds}
                    if self.request_timeout_seconds != DEFAULT_REQUEST_TIMEOUT_SECONDS else {})}
 
@@ -222,7 +226,7 @@ class Provider:
         else:
             keys = set(writer_settings)
             if not {"input_cap", "output_cap"} <= keys <= {
-                    "input_cap", "output_cap", "writer_thinking", "effort", "request_timeout_seconds"}:
+                    "input_cap", "output_cap", "writer_thinking", "effort", "request_timeout_seconds", "single_tool_choice"}:
                 raise ValueError("Pinned writer settings require input_cap and output_cap")
 
             def pinned_cap(name, catalog_cap):
@@ -246,6 +250,8 @@ class Provider:
                                    thinking_off_translation=model == "opencode-go/deepseek-v4.1-flash")
         options = dict(input_cap=input_cap, output_cap=output_cap, catalog_input=catalog_input,
                        catalog_output=catalog_output, effort=effort, writer_thinking=thinking)
+        if writer_settings and "single_tool_choice" in writer_settings:
+            options["single_tool_choice"] = writer_settings["single_tool_choice"]
         if writer_settings and "request_timeout_seconds" in writer_settings:
             options["request_timeout_seconds"] = writer_settings["request_timeout_seconds"]
         if route == GO_ROUTE:
