@@ -9,7 +9,8 @@ from ..case import sha
 from ..coverage import stable_coverage
 from ..evaluation import screening_verdict
 from .access_context import MAX_ENTRIES, MAX_FILES, definitions, read_module
-from .prompts.rendering import draft_route_guidance
+from .failure_repair import repair_evidence
+from .prompts.rendering import draft_route_guidance, failure_repair_guidance
 from .runtime import run_turn
 from .tools.base_examples import corpus_for
 from .tools.submission import SubmitTest
@@ -141,7 +142,7 @@ def route_evidence(sandbox, draft):
     return {**result, "targets": targets}
 
 
-def _route_retry(conversation, reviewer, evidence):
+def _retry_once(conversation, reviewer, prompt):
     llm = conversation.agent.llm
     limit, submit = llm._call_limit, llm._submit_only
     reviewer.limit = len(reviewer.attempts) + 1
@@ -149,14 +150,13 @@ def _route_retry(conversation, reviewer, evidence):
     try:
         llm._submit_only = True
         llm._call_limit = min(limit, len(llm._dispatches) + 1)
-        guidance = draft_route_guidance(contracts=bool(evidence.get("base_api_contracts")))
-        conversation.send_message(guidance + "\n" + json.dumps(evidence))
+        conversation.send_message(prompt)
         run_turn(conversation)
     finally:
         llm._submit_only, llm._call_limit = submit, limit
 
 
-def improve_draft(conversation, reviewer, *, api_contracts=False):
+def improve_draft(conversation, reviewer, *, api_contracts=False, failure_repair=False):
     llm = conversation.agent.llm
     start = len(llm._dispatches)
     attempts = reviewer.attempts
@@ -164,6 +164,7 @@ def improve_draft(conversation, reviewer, *, api_contracts=False):
     source = (reviewer.output / anchor["artifact"]).read_bytes().decode()
     route = route_evidence(reviewer.sandbox, anchor)
     action = "keep"
+    repair = None
     fixed = missing_unittest(source, anchor["observations"])
     case = reviewer.sandbox.case
     if fixed and not any((root / name).exists() for root in (case.base, case.head)
@@ -182,12 +183,27 @@ def improve_draft(conversation, reviewer, *, api_contracts=False):
 
                 if records := collect(case.base, case.instance.issue, route["targets"]):
                     route["base_api_contracts"] = records
-            _route_retry(conversation, reviewer, route)
+            guidance = draft_route_guidance(contracts=bool(route.get("base_api_contracts")))
+            _retry_once(conversation, reviewer, guidance + "\n" + json.dumps(route))
             if attempts[-1]["behavioral_candidate"]:
                 anchor = attempts[-1]
+    if failure_repair and action in {"keep", "import_unittest"}:
+        # The mechanical edit has no SDK action. Show the writer what actually ran.
+        mechanical = action == "import_unittest"
+        repair = repair_evidence(attempts[-1])
+        if repair and start < llm._call_limit:
+            action = "retry_after_import" if mechanical else "retry_failure"
+            prompt = failure_repair_guidance(repair, mechanical=mechanical)
+            _retry_once(conversation, reviewer, prompt)
+            if attempts[-1]["behavioral_candidate"]:
+                anchor = attempts[-1]
+        elif repair and not mechanical:
+            action = "budget_exhausted"
     ledger = {"action": action, "route": route, "anchor_sha256": anchor["sha256"],
               "draft_dispatches": start, "extra_dispatches": len(llm._dispatches) - start,
               "attempts": [row["sha256"] for row in attempts]}
+    if repair:
+        ledger["failure_repair"] = repair
     path = reviewer.output / "draft-quality.json"
     write_json(path, ledger)
     return anchor, sha(path.read_bytes())

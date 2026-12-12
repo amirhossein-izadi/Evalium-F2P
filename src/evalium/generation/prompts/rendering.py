@@ -51,6 +51,15 @@ def draft_route_guidance(*, contracts=False) -> str:
     return text
 
 
+def failure_repair_guidance(evidence, *, mechanical=False):
+    guide = tomllib.loads(_assets("failure_repair.toml").decode())
+    hint = guide[evidence["kind"]]
+    if evidence.get("missing"):
+        hint = f"Unresolved dependency {evidence['missing']!r}. {hint}"
+    prefix = "The harness added import unittest before screening again.\n" if mechanical else ""
+    return f"{prefix}{shared_repair_guidance()}\n{hint}"
+
+
 def shared_repair_guidance() -> str:
     return _assets("shared_repair.md").decode().strip()
 
@@ -137,6 +146,8 @@ def prompt_manifest(profile: PromptProfile, refinement_protocol="legacy", judge=
         names.append("deduplicate_submissions.md")
     if "draft_quality" in writer_interventions:
         names.append("draft_route.md")
+    if "failure_repair" in writer_interventions:
+        names.append("failure_repair.toml")
     for policy in ("single_submission", "public_surface"):
         if policy in writer_interventions:
             names.append(policy + ".md")
@@ -150,7 +161,7 @@ def prompt_manifest(profile: PromptProfile, refinement_protocol="legacy", judge=
         names.append("survival_forecast.md")
     if semantic_judge:
         names.extend(["semantic_judge.md", "scenario_checklist.md"])
-    if refinement_protocol == "repair_probe":
+    if refinement_protocol == "repair_probe" or "failure_repair" in writer_interventions:
         names.append("shared_repair.md")
     if refinement_protocol != "legacy":
         names.append("judge_protocol.toml")
@@ -173,6 +184,11 @@ def prompt_manifest(profile: PromptProfile, refinement_protocol="legacy", judge=
             name: sha256(files("evalium").joinpath(name).read_bytes()).hexdigest()
             for name in ("semantic_judge.py", "review.py", "review_checkpoint.py",
                          "review_calibration.py", "experiment/semantic.py")
+        }
+    if "failure_repair" in writer_interventions:
+        manifest["failure_repair_sha256"] = {
+            name: sha256(files("evalium.generation").joinpath(name).read_bytes()).hexdigest()
+            for name in ("failure_repair.py", "prompts/rendering.py")
         }
     if "public_surface" in writer_interventions:
         module = files("evalium.generation").joinpath("public_surface.py")

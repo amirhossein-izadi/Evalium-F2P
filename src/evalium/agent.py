@@ -138,6 +138,8 @@ def generate_pair(
     if "single_submission" in writer_interventions and "recover_submissions" not in writer_interventions:
         raise ValueError("single_submission requires recover_submissions")
     quality = "draft_quality" in writer_interventions
+    if "failure_repair" in writer_interventions and "draft_quality" not in writer_interventions:
+        raise ValueError("failure_repair requires draft_quality")
     if "api_contracts" in writer_interventions and not quality:
         raise ValueError("api_contracts requires draft_quality")
     if quality and (shared_repair or not direct_draft or calibration_draft is not None):
@@ -211,7 +213,10 @@ def generate_pair(
                     source.agent.llm._submit_only = False
             if quality and initial.attempts:
                 from .generation.draft_quality import improve_draft
-                draft, quality_digest = improve_draft(source, initial, api_contracts="api_contracts" in writer_interventions)
+                draft, quality_digest = improve_draft(
+                    source, initial, api_contracts="api_contracts" in writer_interventions,
+                    failure_repair="failure_repair" in writer_interventions,
+                )
             if shared_repair:
                 from .generation.shared_repair import repair_before_fork
                 source.agent.llm._call_limit = draft_dispatch_limit

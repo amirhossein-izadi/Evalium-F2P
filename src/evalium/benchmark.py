@@ -21,6 +21,8 @@ def generation_arms(*, contrast=False, judge=False, refinement_protocol="legacy"
         raise ValueError("native_single_call requires single_submission")
     if "single_submission" in writer_interventions and "recover_submissions" not in writer_interventions:
         raise ValueError("single_submission requires recover_submissions")
+    if "failure_repair" in writer_interventions and "draft_quality" not in writer_interventions:
+        raise ValueError("failure_repair requires draft_quality")
     if "api_contracts" in writer_interventions and "draft_quality" not in writer_interventions:
         raise ValueError("api_contracts requires draft_quality")
     if "draft_quality" in writer_interventions and refinement_protocol in {"legacy", "repair_probe"}:

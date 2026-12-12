@@ -229,7 +229,10 @@ def _inventory(root):
             if "paired_focus" in interventions and len(stages) > 1:
                 _verify_paired_focus(case)
             if "draft_quality" in interventions and len(stages) > 1:
-                problems.extend(_draft_quality_errors(case, stages[1:], cohort["review_protocol"]["draft_call_limit"]))
+                problems.extend(_draft_quality_errors(
+                    case, stages[1:], cohort["review_protocol"]["draft_call_limit"],
+                    failure_repair="failure_repair" in interventions,
+                ))
             if manifest.get("refinement_protocol") == "repair_probe":
                 problems.extend(_shared_repair_errors(case, stages[1:], cohort["review_protocol"]["draft_call_limit"]))
             if manifest.get("refinement_protocol") == "hardening" and "judge" in stages:
@@ -463,7 +466,34 @@ def _study_inventory(root, scan_roots, panels):
     return problems
 
 
-def _draft_quality_errors(case, arms, limit):
+def _matches_failure_repair(stage, usage, evidence, mechanical, revision):
+    """Bind the diagnosed retry to the actual final SDK turn and submission."""
+    from ..generation.prompts.rendering import failure_repair_guidance
+
+    turns = usage["sdk_turns"]
+    if len(turns) < 2:
+        return False
+    last = turns[-1]
+    events = _verify_trace(stage, usage)[last["conversation_id"]]
+    start = last["start_event_index"]
+    if start < 1 or turns[-2]["conversation_id"] != last["conversation_id"]:
+        return False
+    prompt = events[start - 1].get("llm_message", {})
+    expected = failure_repair_guidance(evidence, mechanical=mechanical)
+    if (prompt.get("role") != "user" or
+            [part.get("text") for part in prompt["content"]] != [expected]):
+        return False
+    if revision is None:
+        return True
+    return any(
+        event["kind"] == "ActionEvent" and event.get("tool_name") == "submit_test"
+        and sha256(event["action"]["source"].encode()).hexdigest() == revision["sha256"]
+        and event["action"]["behavior"] == revision["behavior"]
+        for event in events[start:start + last["event_count"]]
+    )
+
+
+def _draft_quality_errors(case, arms, limit, *, failure_repair=False):
     """Reconcile both mechanical and model-produced repairs with each fork."""
     from ..evaluation import screening_verdict
     from ..generation.draft_quality import body_reach, missing_unittest
@@ -475,14 +505,16 @@ def _draft_quality_errors(case, arms, limit):
     rows = _json(stage / "screening.json")
     action = record["action"]
     before, extra = record["draft_dispatches"], record["extra_dispatches"]
-    retry = action == "retry_route"
-    if (action not in {"keep", "budget_exhausted", "import_unittest", "retry_route"}
+    mechanical = action in {"import_unittest", "retry_after_import"}
+    retry = action in {"retry_route", "retry_failure", "retry_after_import"}
+    screened = 1 + int(mechanical)
+    if (not retry and action not in {"keep", "budget_exhausted", "import_unittest"}
             or not 1 <= before <= limit or extra not in (0, 1)
-            or (extra and not retry) or before + extra != usage["dispatch_count"]
+            or (extra and not retry) or (retry and before >= limit) or before + extra != usage["dispatch_count"]
             or before + extra > limit or limit != usage["dispatch_limit"]
             or (action == "budget_exhausted" and before != limit)):
         return [f"{case.name}: invalid draft recovery accounting"]
-    if (not 1 <= len(rows) <= 2 or record["attempts"] != [row["sha256"] for row in rows]
+    if (not screened <= len(rows) <= screened + extra or record["attempts"] != [row["sha256"] for row in rows]
             or any(row["artifact"] != f"candidate-{i}.py" or
                    sha256((stage / row["artifact"]).read_bytes()).hexdigest() != row["sha256"]
                    for i, row in enumerate(rows, 1))):
@@ -491,20 +523,36 @@ def _draft_quality_errors(case, arms, limit):
     reach = body_reach(anchor)
     if any(record["route"].get(key) != value for key, value in reach.items()):
         return [f"{case.name}: inconsistent draft coverage evidence"]
-    if action == "import_unittest":
+    if mechanical:
         fixed = missing_unittest((stage / "candidate-1.py").read_bytes().decode(), anchor["observations"])
-        if (len(rows) != 2 or not fixed or fixed.encode() != (stage / "candidate-2.py").read_bytes()
+        if (not fixed or fixed.encode() != (stage / "candidate-2.py").read_bytes()
                 or rows[1]["behavior"] != anchor["behavior"]):
             return [f"{case.name}: unexpected change during mechanical repair"]
         if screening_verdict(rows[1]) not in {"invalid_candidate", "infrastructure_failure", "inconsistent_replays"}:
             anchor = rows[1]
-    elif len(rows) == 2:
-        if not retry or not extra or rows[0]["sha256"] == rows[1]["sha256"]:
+    from ..generation.failure_repair import repair_evidence
+
+    route = not mechanical and reach["status"] == "miss" and screening_verdict(rows[0]) == "passes_on_both"
+    evidence = repair_evidence(rows[screened - 1]) if failure_repair and not route else None
+    if record.get("failure_repair") != evidence:
+        return [f"{case.name}: inconsistent failure repair evidence"]
+    expected = "import_unittest" if mechanical else "keep"
+    if route:
+        expected = "retry_route" if before < limit else "budget_exhausted"
+    elif evidence and before < limit:
+        expected = "retry_after_import" if mechanical else "retry_failure"
+    elif evidence and not mechanical:
+        expected = "budget_exhausted"
+    if action != expected:
+        return [f"{case.name}: unsupported draft recovery action"]
+    if len(rows) > screened:
+        if rows[-1]["sha256"] in {row["sha256"] for row in rows[:-1]}:
             return [f"{case.name}: unexpected draft resubmission"]
-        if rows[1]["behavioral_candidate"]:
-            anchor = rows[1]
-    if retry and (screening_verdict(rows[0]) != "passes_on_both" or record["route"]["status"] != "miss"):
-        return [f"{case.name}: unsupported route retry"]
+        if rows[-1]["behavioral_candidate"]:
+            anchor = rows[-1]
+    if retry and evidence and not _matches_failure_repair(
+            stage, usage, evidence, mechanical, rows[-1] if len(rows) > screened else None):
+        return [f"{case.name}: failure repair does not match SDK turn"]
     if anchor["sha256"] != record["anchor_sha256"]:
         return [f"{case.name}: wrong recovered draft"]
     for arm in arms:
