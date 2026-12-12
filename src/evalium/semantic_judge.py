@@ -13,7 +13,7 @@ from typing import Literal
 
 from openhands.sdk import Action, ToolDefinition
 from openhands.sdk.llm import Message
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from .generation.runtime import create_model
 from .generation.tools.feedback import Feedback
@@ -54,6 +54,18 @@ class RatingAction(Action):
     rationale: str = Field(min_length=10, max_length=1500)
     confidence: float = Field(ge=0.0, le=1.0)
     readability: Literal["clear", "requires_inference", "uncertain"] = "uncertain"
+
+
+class ForecastAction(RatingAction):
+    survival_probability: float = Field(ge=0, le=1, strict=True)
+    forecast_reason: str = Field(min_length=4, max_length=500)
+
+
+class RecordForecastTool(ToolDefinition[ForecastAction, Feedback]):
+    @classmethod
+    def create(cls, conv_state=None):
+        return [cls(description="Record an independent gap forecast and semantic rating.",
+                    action_type=ForecastAction, observation_type=Feedback)]
 
 
 class RecordRatingTool(ToolDefinition[RatingAction, Feedback]):
@@ -134,6 +146,19 @@ def parse_rating(arguments):
     return rating
 
 
+def parse_forecast(arguments):
+    """Treat provider-injected fields like the semantic parser. Never guess a probability."""
+    try:
+        data = {k: v for k, v in arguments.items() if k in ForecastAction.model_fields}
+        result = ForecastAction.model_validate(data)
+        if not result.forecast_reason.strip():
+            return {"forecast": None, "forecast_error": "empty_reason"}
+    except ValidationError as exc:
+        fields = sorted({str(e["loc"][0]) for e in exc.errors() if e["loc"]})
+        return {"forecast": None, "forecast_error": "invalid_fields:" + ",".join(fields)}
+    return {"forecast": {"probability": result.survival_probability, "reason": result.forecast_reason}}
+
+
 def blind_payload(problem, item, checklist):
     """Allowlist common evidence. One call per distinct item, independent of its owners."""
     tree = ast.parse(dedent(item["source"]))
@@ -152,27 +177,33 @@ def blind_payload(problem, item, checklist):
 
 
 def judge_experiment(experiment_dir, provider: Provider, reviewer="deepseek-judge", *,
-                     output_dir=None, budget_usd=None, resume=True, tool_choice="forced"):
+                     output_dir=None, budget_usd=None, resume=True, tool_choice="forced", forecast=False):
     experiment_dir = Path(experiment_dir)
     if tool_choice not in {"auto", "forced"} or not reviewer.strip():
         raise ValueError("Invalid semantic reviewer or tool choice")
     packet, key = validated_packet(experiment_dir)
     output = Path(output_dir) if output_dir is not None else experiment_dir / "review"
     instructions = _instructions("semantic_judge.md")
+    if forecast:
+        task, submit = instructions.rsplit("Submit exactly one", 1)
+        instructions = (task + _instructions("survival_forecast.md") + "\nSubmit exactly one"
+                        + submit.replace("record_rating", "record_forecast"))
     settings = provider.runtime_settings()
     identity = {"packet": key["packet_id"], "freeze": key.get("freeze_digest"),
                 "model": provider.model, "reviewer": reviewer, "tool_choice": tool_choice,
                 "settings": settings if isinstance(settings, dict) else {},
                 "pricing": provider.pricing if isinstance(provider.pricing, dict) else {},
                 "instructions": instructions, "checklist": _instructions("scenario_checklist.md"),
-                "schema": [RatingAction.model_json_schema(), ChecklistAction.model_json_schema()]}
+                "schema": [(ForecastAction if forecast else RatingAction).model_json_schema(), ChecklistAction.model_json_schema()]}
+    if forecast:
+        identity["forecast_protocol"] = "blind-forecast-v2"
     required = reservation(provider, len(packet["problems"]) + len(packet["items"]), budget_usd)
     with review_lock(output):
         journal = ReviewJournal(output, identity, resume)
-        return _judge(packet, key, provider, reviewer, output, instructions, journal, required, tool_choice)
+        return _judge(packet, key, provider, reviewer, output, instructions, journal, required, tool_choice, forecast)
 
 
-def _judge(packet, key, provider, reviewer, output, instructions, journal, required, tool_choice):
+def _judge(packet, key, provider, reviewer, output, instructions, journal, required, tool_choice, forecast):
     llm = create_model(provider)
     options = {"auto": True} if tool_choice == "auto" else {}
     checklists = {}
@@ -181,7 +212,7 @@ def _judge(packet, key, provider, reviewer, output, instructions, journal, requi
             llm, "issue:" + instance, lambda: build_checklist(llm, problem["issue"], **options)
         )
 
-    (tool,) = RecordRatingTool.create()
+    (tool,) = (RecordForecastTool if forecast else RecordRatingTool).create()
     ratings, details = {}, {}
     for code, item in sorted(packet["items"].items()):
         problem = packet["problems"][item["instance"]]
@@ -200,7 +231,8 @@ def _judge(packet, key, provider, reviewer, output, instructions, journal, requi
                     with span("judge.rating", instance=item["instance"]):
                         arguments, response = _call(llm, instructions, payload, tool, **options)
                     parsed = parse_rating(arguments or {})
-                    return {"rating": parsed.model_dump() if parsed else None,
+                    extra = parse_forecast(arguments) if forecast and parsed else {}
+                    return {"rating": parsed.model_dump() if parsed else None, **extra,
                             "response_id": getattr(response, "id", None)}
 
                 record = journal.execute(llm, "rating:" + code + ":" + fingerprint(payload), request)
@@ -226,6 +258,7 @@ def _judge(packet, key, provider, reviewer, output, instructions, journal, requi
                 "rationale": rating.rationale,
             }
             details[code] = {"status": "rated", "confidence": rating.confidence,
+                             **({k: v for k, v in record.items() if k in {"forecast", "forecast_error"}} if forecast else {}),
                              "readability": rating.readability,
                              "scenario_ids": rating.scenario_ids,
                              "response_id": response_id}
@@ -246,7 +279,8 @@ def _judge(packet, key, provider, reviewer, output, instructions, journal, requi
         estimate += usage["dispatches"] * (provider.token_rate("request") or 0)
     summary = {
         "reviewer": reviewer,
-        "evidence_protocol": "blind-method-v4", "tool_choice": tool_choice,
+        "ballot_sha256": sha256((output / "judge-ballot.json").read_bytes()).hexdigest(),
+        "evidence_protocol": "blind-forecast-v2" if forecast else "blind-method-v4", "tool_choice": tool_choice,
         "packet_id": key["packet_id"], "reserved_cost_usd": required,
         "model": provider.model,
         "items": len(ratings),
@@ -257,6 +291,8 @@ def _judge(packet, key, provider, reviewer, output, instructions, journal, requi
         "estimated_cost_usd_without_cache_discount": estimate,
         "details": details,
     }
+    if forecast:
+        summary["missing_forecasts"] = sum(not r.get("forecast") for r in details.values())
     summary["accepted"] = sum(1 for row in ratings.values()
                                if row["relation"] == "direct"
                                and row["expectation_basis"] in {"issue", "documented_api", "preexisting_behavior"}

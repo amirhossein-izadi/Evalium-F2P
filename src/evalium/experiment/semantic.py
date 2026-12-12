@@ -25,7 +25,8 @@ def review_frozen(plan, output, secrets_file):
     for judge in plan.semantic_judges:
         destination = directory / judge.label
         result = judge_experiment(output, providers[judge.label], reviewer=judge.reviewer.strip(),
-                                  output_dir=destination, budget_usd=judge.budget_usd, tool_choice=judge.tool_choice)
+                                  output_dir=destination, budget_usd=judge.budget_usd, tool_choice=judge.tool_choice,
+                                  forecast=bool(judge.forecast))
         if result["packet_id"] != key["packet_id"]:
             raise ValueError("Semantic packet changed during review")
         summaries[judge.label] = {k: v for k, v in result.items() if k != "details"}

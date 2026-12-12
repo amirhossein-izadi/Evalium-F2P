@@ -71,6 +71,7 @@ class SemanticJudge(BaseModel):
     model: str = Field(min_length=1)
     budget_usd: float = Field(gt=0)
     settings: WriterSettings | None = None
+    forecast: bool | None = None
     tool_choice: Literal["forced", "auto"] = "forced"
 
 
@@ -142,7 +143,7 @@ def load_experiment(path):
     manifest["prompts"] = prompt_manifest(
         plan.prompt_profile, plan.refinement_protocol, plan.judge,
         draft_access_context=plan.draft_access_context, writer_interventions=plan.writer_interventions,
-        semantic_judge=bool(plan.semantic_judges),
+        semantic_judge=bool(plan.semantic_judges), forecast=any(j.forecast for j in plan.semantic_judges),
     )
     for name in plan.panels:
         panel = (path.parent / name).resolve()

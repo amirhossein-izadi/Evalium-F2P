@@ -234,6 +234,7 @@ def _inventory(root):
 def _hardening_errors(stage):
     from ..case import sha
     from ..generation.hardening import promotion, verify_measurement
+    from ..generation.assertion_repair import verify_repair
 
     try:
         ledger = _json(stage / "hardening.json")
@@ -249,10 +250,19 @@ def _hardening_errors(stage):
                 or any(control["revision"] != "head" for control in ledger["controls"].values())):
             raise ValueError("inconsistent hardening control inventory")
         incumbent = rows[0]
+        repairs = 0
+        isolated = "isolated_assertions" in report["generation"].get("protocol", {}).get("writer_interventions", [])
+        if isolated != ("automatic_repairs" in ledger):
+            raise ValueError("Mismatched repair policy")
         for index, (row, screen) in enumerate(zip(rows, screened, strict=True)):
             path = stage / row["artifact"]
             if path.parent != stage or path.is_symlink() or sha(path.read_bytes()) != row["sha256"]:
                 raise ValueError("hardening candidate mismatch")
+            if "assertion_repair" in screen:
+                repairs += 1
+                verify_repair(stage, incumbent, screened[index-1] if index else None, screen, repairs)
+            elif row["artifact"].startswith("repair-"):
+                raise ValueError("Missing repair evidence")
             verify_measurement(row, screen, ledger["controls"])
             if index:
                 decision = promotion(incumbent, row)
@@ -260,6 +270,8 @@ def _hardening_errors(stage):
                     raise ValueError("hardening promotion mismatch")
                 if decision["promoted"]:
                     incumbent = row
+        if repairs != ledger.get("automatic_repairs", 0):
+            raise ValueError("Invalid repair count")
         if (ledger["selected"] != incumbent["artifact"] or ledger["selected_sha256"] != incumbent["sha256"]
                 or report["candidate_sha256"] != incumbent["sha256"]
                 or report["generation"]["selected"] != incumbent["artifact"]

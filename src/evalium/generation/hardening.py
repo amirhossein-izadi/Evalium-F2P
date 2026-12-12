@@ -5,8 +5,9 @@ import json
 from ..artifacts import write_json
 from ..case import sha
 from ..discrimination.outcomes import outcome
+from .assertion_repair import MAX_REPAIRS, propose
 from .edit_identity import tree_id
-from .prompts.rendering import hardening_guidance
+from .prompts.rendering import hardening_guidance, isolated_guidance
 from .review_probes import observe_twice, public_rivals, variant_worker
 from .runtime import run_turn
 
@@ -51,7 +52,9 @@ def verify_measurement(row, candidate, controls):
 
 
 class Hardening:
-    def __init__(self, sandbox, directory, *, rivals=None):
+    def __init__(self, sandbox, directory, *, rivals=None, isolated=False):
+        self.isolated = isolated
+        self.repairs = 0
         self.sandbox = sandbox
         self.directory = directory
         self.rivals = public_rivals(sandbox) if rivals is None else rivals
@@ -84,11 +87,38 @@ class Hardening:
             row['observations'][key] = result['runs']
         return row
 
+    def consider(self, reviewer, incumbent):
+        """Re-screen each derived candidate, charging sandbox work but no writer turn."""
+        while True:
+            attempt = reviewer.attempts[-1]
+            trial = self.measure(attempt)
+            trial['promotion'] = promotion(incumbent, trial)
+            self.rows.append(trial)
+            if trial['promotion']['promoted']:
+                return trial
+            if (not self.isolated or self.repairs >= MAX_REPAIRS or trial["reference_eligible"]
+                    or not incumbent["reference_eligible"] or "accepted" not in incumbent["outcomes"].values()):
+                return incumbent
+            repair = propose((self.directory / incumbent["artifact"]).read_bytes(),
+                             (self.directory / attempt["artifact"]).read_bytes(), attempt["observations"])
+            if not repair or any(a["sha256"] == sha(repair.source) for a in reviewer.attempts):
+                return incumbent
+            self.repairs += 1
+            artifact = f"repair-{self.repairs}.py"
+            (self.directory / artifact).write_bytes(repair.source)
+            reviewer.attempts.append({
+                "artifact": artifact, "sha256": sha(repair.source), "behavior": attempt["behavior"],
+                "assertion_repair": repair.evidence, **self.sandbox.verify(repair.source, repeats=2),
+            })
+            reviewer.limit += 1  # Synthetic rows are not model submissions.
+            reviewer.save_screening()
+
     def run(self, branch, reviewer, first_prompt):
         incumbent = self.measure(reviewer.attempts[0])
         self.rows.append(incumbent)
         writer = branch.agent.llm
         reviewer.limit = writer._call_limit + 1
+        guidance = isolated_guidance() if self.isolated else hardening_guidance()
         prompt = first_prompt
         while len(writer._dispatches) < writer._call_limit:
             source = (self.directory / incumbent['artifact']).read_text()
@@ -97,21 +127,21 @@ class Hardening:
                 break
             feedback = [{'rival': self.rivals[key].describe(), 'incumbent': result}
                         for key, result in incumbent['outcomes'].items()]
-            branch.send_message(hardening_guidance() + '\n' + prompt + '\nIncumbent:\n' + source
+            branch.send_message(guidance + '\n' + prompt + '\nIncumbent:\n' + source
                                 + '\nTraining observations:\n' + json.dumps(feedback))
             prompt = ''
             previous = len(reviewer.attempts)
             completed = run_turn(branch)
             if len(reviewer.attempts) == previous:
                 break
-            trial = self.measure(reviewer.attempts[-1])
-            trial['promotion'] = promotion(incumbent, trial)
-            self.rows.append(trial)
-            if trial['promotion']['promoted']:
-                incumbent = trial
+            incumbent = self.consider(reviewer, incumbent)
+            if self.isolated:
+                prompt = json.dumps({"last_decision": self.rows[-1]["promotion"],
+                                     "automatic_repairs_used": self.repairs})
             if not completed:
                 break
         write_json(self.directory / 'hardening.json', {
+            **({"automatic_repairs": self.repairs} if self.isolated else {}),
             'protocol': 'public-rivals-no-loss-v1', 'offered_edits': [
                 {**r.describe(), "tree_id": tree_id(r.path, r.content)} for r in self.rivals.values()
             ],

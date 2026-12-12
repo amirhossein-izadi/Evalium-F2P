@@ -182,5 +182,15 @@ def build_report(root, output):
 
 def publish_report(root, output):
     report = build_report(root, output)
+    plan, _, _ = load_assignment(root)
+    if any(j.forecast for j in plan.semantic_judges) and not report["missing_ballots"]:
+        from .judge_calibration import calibrate_judges
+
+        dirs = [root / "review/judges" / j.label for j in plan.semantic_judges if j.forecast]
+        forecasts = calibrate_judges(root, output, dirs, panel_report=report)
+        for judge, audit in zip((j for j in plan.semantic_judges if j.forecast), forecasts["reviews"], strict=True):
+            if audit["model"] != judge.model or audit["protocol"] != "blind-forecast-v2":
+                raise ValueError("Forecast reviewer differs from study assignment")
+            report["review_diagnostics"][judge.label]["calibration"] = audit["summary"]
     write_json(output / "panel-summary.json", report)
     return {k: v for k, v in report.items() if k != "instances"}

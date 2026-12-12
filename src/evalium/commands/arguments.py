@@ -74,8 +74,13 @@ def build_parser():
     review.add_argument("ratings", nargs="*", type=Path, help="Omit to inspect pending reviews")
     review.add_argument("--promptfoo-tests", type=Path,
                         help="Export consensus-labelled generated examples as local Promptfoo test cases")
+    calibration = sub.add_parser("judge-calibration", help="Compare blind ballots with independent frozen panel outcomes")
+    calibration.add_argument("experiment_dir", type=Path)
+    calibration.add_argument("assessment", type=Path)
+    calibration.add_argument("judge_dirs", nargs="+", type=Path)
     judge = sub.add_parser("judge", help="Judge a frozen review packet with an isolated LLM")
     judge.add_argument("experiment_dir", type=Path)
+    judge.add_argument("--forecast", action="store_true", help="Also forecast survival of an incomplete fix")
     judge.add_argument("--model", default="opencode-go/deepseek-v4.1-flash")
     judge.add_argument("--secrets-file", type=Path)
     judge.add_argument("--reviewer", default="deepseek-judge")

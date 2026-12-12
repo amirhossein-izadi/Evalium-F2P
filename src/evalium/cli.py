@@ -73,13 +73,24 @@ def run_command(args, parser):
         else:
             print(json.dumps(result, indent=2))
         return 0
+    if args.command == "judge-calibration":
+        from .experiment.judge_calibration import calibrate_judges
+
+        result = calibrate_judges(args.experiment_dir, args.assessment, args.judge_dirs)
+        if args.output:
+            with args.output.open("x") as stream:
+                json.dump(result, stream, indent=2)
+                stream.write("\n")
+        else:
+            print(json.dumps(result, indent=2))
+        return 0
     if args.command == "judge":
         from .provider import Provider as JudgeProvider
         from .semantic_judge import judge_experiment
 
         provider = JudgeProvider.load(args.model, args.secrets_file)
         summary = judge_experiment(args.experiment_dir, provider, args.reviewer, output_dir=args.output,
-                                   budget_usd=args.budget_usd, tool_choice=args.tool_choice)
+                                   budget_usd=args.budget_usd, tool_choice=args.tool_choice, forecast=args.forecast)
         print(json.dumps(summary, indent=2))
         return 0
     if args.command == "leakage-audit":

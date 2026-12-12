@@ -171,7 +171,10 @@ def refine_arm(source, sandbox, provider, output, arm, draft, settings):
 
                     from .training_edits import training_rivals
 
-                    Hardening(sandbox, output, rivals=training_rivals(sandbox)).run(branch, reviewer, prompt)
+                    isolated = "isolated_assertions" in draft.provenance.get("writer_interventions", ())
+                    Hardening(sandbox, output, rivals=training_rivals(sandbox), isolated=isolated).run(
+                        branch, reviewer, prompt
+                    )
                 else:
                     branch.send_message(prompt)
                     run_turn(branch)

@@ -42,6 +42,10 @@ def shared_repair_guidance() -> str:
     return _assets("shared_repair.md").decode().strip()
 
 
+def isolated_guidance() -> str:
+    return _assets("isolated_assertions.md").decode().strip()
+
+
 def hardening_guidance() -> str:
     return _assets("hardening.md").decode().strip()
 
@@ -86,7 +90,7 @@ def writer_tool_digest() -> str:
 
 
 def prompt_manifest(profile: PromptProfile, refinement_protocol="legacy", judge=False, *,
-                    draft_access_context=False, writer_interventions=(), semantic_judge=False) -> dict:
+                    draft_access_context=False, writer_interventions=(), semantic_judge=False, forecast=False) -> dict:
     if profile not in {"core", "testing"}:
         raise ValueError(f"Unknown prompt profile: {profile}")
     names = ["messages.toml", "testing.md"] if profile == "testing" else ["messages.toml"]
@@ -98,10 +102,14 @@ def prompt_manifest(profile: PromptProfile, refinement_protocol="legacy", judge=
         names.extend(["writer_secondary_scenario.md", "writer_triage.toml"])
     if {"paired_focus", "focused_refinement"}.intersection(writer_interventions):
         names.append("focused_refinement.md")
+    if "isolated_assertions" in writer_interventions:
+        names.append("isolated_assertions.md")
     if "check_test" in writer_interventions:
         names.append("check_test.md")
     if "coverage_context" in writer_interventions:
         names.append("coverage_context.md")
+    if forecast:
+        names.append("survival_forecast.md")
     if semantic_judge:
         names.extend(["semantic_judge.md", "scenario_checklist.md"])
     if refinement_protocol == "repair_probe":
@@ -137,6 +145,9 @@ def prompt_manifest(profile: PromptProfile, refinement_protocol="legacy", judge=
             for name in ("behavioral_selection.py", "training_edits.py", "edit_bindings.py", "edit_identity.py", "hardening.py",
                          "review_probes.py", "selection.py", "final_selection.py")
         }
+    if "isolated_assertions" in writer_interventions:
+        code = files("evalium.generation").joinpath("assertion_repair.py").read_bytes()
+        manifest["selection_sha256"]["assertion_repair.py"] = sha256(code).hexdigest()
     return manifest
 
 
