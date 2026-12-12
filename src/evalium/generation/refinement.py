@@ -152,6 +152,7 @@ def refine_arm(source, sandbox, provider, output, arm, draft, settings):
         branch = source.fork()
 
     with closing(branch):
+        branch.agent.llm.evalium_recover_submissions = "recover_submissions" in interventions
         branch.agent.llm._no_provider_reasoning = settings.no_provider_reasoning
         branch.agent.llm._call_limit = settings.dispatch_limit
         branch.agent._candidate_reviewer = reviewer

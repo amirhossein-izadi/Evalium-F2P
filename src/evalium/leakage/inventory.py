@@ -4,6 +4,7 @@ import json
 import re
 from hashlib import sha256
 
+from .recoveries import verify_recoveries
 from .selection import verify_selection_replays
 
 
@@ -236,6 +237,7 @@ def _inventory(root):
             problems.extend(_stage_errors(
                 root, case, stages, all(v == "no_shared_draft" for v in statuses.values()),
                 refinement_protocol=refinement, expected_preference=prefer_revision,
+                recover_submissions="recover_submissions" in interventions,
             ))
     return problems
 
@@ -357,7 +359,8 @@ def _shared_repair_errors(case, arms, dispatch_limit):
     return []
 
 
-def _stage_errors(root, case, stages, no_draft, *, instance=None, refinement_protocol=None, expected_preference=None):
+def _stage_errors(root, case, stages, no_draft, *, instance=None, refinement_protocol=None,
+                  expected_preference=None, recover_submissions=False):
     problems = []
     draft_previews = frozenset()
     for name in stages:
@@ -373,6 +376,10 @@ def _stage_errors(root, case, stages, no_draft, *, instance=None, refinement_pro
                 verify_skipped_stage(stage, protocol, usage)
                 continue
             traces = _verify_trace(stage, usage)
+            if recover_submissions:
+                verify_recoveries(usage, traces)
+            elif "submission_recoveries" in usage:
+                raise ValueError("unexpected submission recovery ledger")
             inherited = frozenset()
             if name == "draft":
                 draft_previews = _preview_event_ids(traces)
@@ -422,7 +429,8 @@ def _study_inventory(root, scan_roots, panels):
         scan_roots.extend(case / stage for stage in stages)
         instance = Instance.load(case.name) if case.name in configured_cases else None
         problems.extend(_stage_errors(root, case, stages, no_draft=False, instance=instance,
-                                      refinement_protocol=design.get("refinement_protocol")))
+                                      refinement_protocol=design.get("refinement_protocol"),
+                                      recover_submissions="recover_submissions" in design.get("writer_interventions", [])))
         panel_path = case / "panel-results.json"
         panels.append(panel_path)
         panel = _json(panel_path)

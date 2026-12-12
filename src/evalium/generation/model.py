@@ -49,6 +49,7 @@ def model_call(model, catalog_id):
 class BudgetedLLM(LLM):
     """Meter the final chat request, including tool schemas, on the pinned SDK."""
 
+    evalium_recover_submissions: bool = False
     evalium_catalog_id: str | None = None
     evalium_input_cap: int | None = None
     evalium_output_cap: int | None = None
@@ -68,6 +69,26 @@ class BudgetedLLM(LLM):
     _chat_dispatches: list[dict] = PrivateAttr(default_factory=list)
     _dispatch_lock: Lock = PrivateAttr(default_factory=Lock)
     _blocked_reason: str | None = PrivateAttr(default=None)
+
+    _submission_recoveries: list[dict] = PrivateAttr(default_factory=list)
+
+    def _writer_response(self, result, tools):
+        if self.evalium_recover_submissions and any(t.name == "submit_test" for t in tools or ()):
+            from .submission_recovery import recover_submission
+
+            message, record = recover_submission(result.message)
+            if record is not None:
+                self._submission_recoveries.append({"dispatch": len(self._dispatches), **record})
+                return result.model_copy(update={"message": message})
+        return result
+
+    def generate(self, messages, tools=None, *args, **kwargs):
+        result = super().generate(messages, tools, *args, **kwargs)
+        return self._writer_response(result, tools)
+
+    async def agenerate(self, messages, tools=None, *args, **kwargs):
+        result = await super().agenerate(messages, tools, *args, **kwargs)
+        return self._writer_response(result, tools)
 
     def _transport_call(self, **kwargs):
         with model_call(self.model, self.evalium_catalog_id) as fields:

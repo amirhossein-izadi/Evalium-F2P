@@ -134,6 +134,8 @@ def generate_pair(
         draft_dispatch_limit = TURNS * ITERATIONS_PER_TURN
     shared_repair = refinement_protocol == "repair_probe"
     quality = "draft_quality" in writer_interventions
+    if "api_contracts" in writer_interventions and not quality:
+        raise ValueError("api_contracts requires draft_quality")
     if quality and (shared_repair or not direct_draft or calibration_draft is not None):
         raise ValueError("draft_quality requires a fresh direct draft without a second repair policy")
     if shared_repair and draft_dispatch_limit < 2:
@@ -169,6 +171,7 @@ def generate_pair(
             iterations_per_turn=max(ITERATIONS_PER_TURN, dispatch_limit, draft_dispatch_limit if direct_draft else 0),
         )
     ) as source:
+        source.agent.llm.evalium_recover_submissions = "recover_submissions" in writer_interventions
         source.agent.llm._no_provider_reasoning = no_provider_reasoning
         source.agent.llm._call_limit = draft_dispatch_limit - int(shared_repair)
         quality_digest = None
@@ -201,7 +204,7 @@ def generate_pair(
                     source.agent.llm._submit_only = False
             if quality and initial.attempts:
                 from .generation.draft_quality import improve_draft
-                draft, quality_digest = improve_draft(source, initial)
+                draft, quality_digest = improve_draft(source, initial, api_contracts="api_contracts" in writer_interventions)
             if shared_repair:
                 from .generation.shared_repair import repair_before_fork
                 source.agent.llm._call_limit = draft_dispatch_limit

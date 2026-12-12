@@ -149,13 +149,14 @@ def _route_retry(conversation, reviewer, evidence):
     try:
         llm._submit_only = True
         llm._call_limit = min(limit, len(llm._dispatches) + 1)
-        conversation.send_message(draft_route_guidance() + "\n" + json.dumps(evidence))
+        guidance = draft_route_guidance(contracts=bool(evidence.get("base_api_contracts")))
+        conversation.send_message(guidance + "\n" + json.dumps(evidence))
         run_turn(conversation)
     finally:
         llm._submit_only, llm._call_limit = submit, limit
 
 
-def improve_draft(conversation, reviewer):
+def improve_draft(conversation, reviewer, *, api_contracts=False):
     llm = conversation.agent.llm
     start = len(llm._dispatches)
     attempts = reviewer.attempts
@@ -176,6 +177,11 @@ def improve_draft(conversation, reviewer):
         action = "budget_exhausted"
         if start < llm._call_limit:
             action = "retry_route"
+            if api_contracts:
+                from .api_contracts import api_contracts as collect
+
+                if records := collect(case.base, case.instance.issue, route["targets"]):
+                    route["base_api_contracts"] = records
             _route_retry(conversation, reviewer, route)
             if attempts[-1]["behavioral_candidate"]:
                 anchor = attempts[-1]

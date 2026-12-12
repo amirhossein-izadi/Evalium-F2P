@@ -38,8 +38,11 @@ def testing_guidance() -> str:
     return _assets("testing.md").decode().strip()
 
 
-def draft_route_guidance() -> str:
-    return _assets("draft_route.md").decode().strip()
+def draft_route_guidance(*, contracts=False) -> str:
+    text = _assets("draft_route.md").decode().strip()
+    if contracts:
+        text += "\n" + _assets("api_contracts.md").decode().strip()
+    return text
 
 
 def shared_repair_guidance() -> str:
@@ -128,6 +131,8 @@ def prompt_manifest(profile: PromptProfile, refinement_protocol="legacy", judge=
         names.append("deduplicate_submissions.md")
     if "draft_quality" in writer_interventions:
         names.append("draft_route.md")
+    if "api_contracts" in writer_interventions:
+        names.append("api_contracts.md")
     if "check_test" in writer_interventions:
         names.append("check_test.md")
     if "coverage_context" in writer_interventions:
@@ -159,6 +164,13 @@ def prompt_manifest(profile: PromptProfile, refinement_protocol="legacy", judge=
             name: sha256(files("evalium").joinpath(name).read_bytes()).hexdigest()
             for name in ("semantic_judge.py", "review.py", "review_checkpoint.py",
                          "review_calibration.py", "experiment/semantic.py")
+        }
+    if "api_contracts" in writer_interventions:
+        manifest["api_contracts_sha256"] = sha256(files("evalium.generation").joinpath("api_contracts.py").read_bytes()).hexdigest()
+    if "recover_submissions" in writer_interventions:
+        manifest["submission_recovery_sha256"] = {
+            name: sha256(files("evalium.generation").joinpath(name).read_bytes()).hexdigest()
+            for name in ("model.py", "submission_recovery.py", "usage.py")
         }
     if "draft_quality" in writer_interventions:
         manifest["draft_quality_sha256"] = {
