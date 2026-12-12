@@ -26,7 +26,8 @@ def calibrate(outcomes, owners, reviewers):
     counts = Counter()
     for code, result in cases.items():
         decision = result["decision"]
-        if decision in {"accepted", "rejected"} and len(result["ratings"]) >= 2:
+        if (decision in {"accepted", "rejected"} and len(result["ratings"]) == len(reviewers) >= 2
+                and all(vote["decision"] == decision for vote in result["ratings"].values())):
             references[code] = decision
             counts[decision] += 1
         else:

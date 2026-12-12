@@ -46,6 +46,27 @@ def _page(text):
     return rows, metadata
 
 
+def test_wide_request_pages_without_losing_lines_or_inventing_continuations(reader):
+    file, read = reader
+    file.write_text("ok\n" * 302)
+    assert len(_page(read())[0]) == 100
+    first, footer = _page(read(start=3, lines=300))
+    assert len(first) == 200 and footer["next_start"] == 203
+    last, footer = _page(read(start=203, lines=300))
+    assert not footer
+    assert first + last == [f"{n}: ok" for n in range(3, 303)]
+    with pytest.raises(ValueError):
+        read(lines=0)
+
+
+def test_wide_issue_and_path_listing_respect_page_size():
+    issue = IssueReader("report\n" * 201)(ReadIssue(lines=10**9)).payload
+    paths = SourceReader(None, [str(i) for i in range(202)])(ReadSource(path="", lines=10**9)).payload
+    for page in [issue, paths]:
+        assert len(page.splitlines()) == 202
+        assert json.loads(page.splitlines()[-1]) == {"next_start": 201}
+
+
 def test_whole_lines_page_without_losing_code(reader):
     file, read = reader
     source = [f"label_{n} = " + repr("λ" * 170) + "  " for n in range(78)]

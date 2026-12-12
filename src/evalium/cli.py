@@ -78,7 +78,9 @@ def run_command(args, parser):
         from .semantic_judge import judge_experiment
 
         provider = JudgeProvider.load(args.model, args.secrets_file)
-        print(json.dumps(judge_experiment(args.experiment_dir, provider, args.reviewer), indent=2))
+        summary = judge_experiment(args.experiment_dir, provider, args.reviewer, output_dir=args.output,
+                                   budget_usd=args.budget_usd, tool_choice=args.tool_choice)
+        print(json.dumps(summary, indent=2))
         return 0
     if args.command == "leakage-audit":
         from .artifacts import write_json
@@ -96,15 +98,16 @@ def run_command(args, parser):
             parser.error("evaluate requires --output")
         return evaluate_submission(args)
     if args.command == "experiment":
-        from .experiment import load_experiment, run_experiment
+        from .experiment.runner import prepare_experiment, run_experiment
+        options = dict(seed_pins=args.image_pins, jobs=args.jobs, selection=args.selection)
         if not args.execute:
             if args.resume:
                 parser.error("--resume requires --execute")
-            print(json.dumps(load_experiment(args.manifest)[2], indent=2))
+            print(json.dumps(prepare_experiment(args.manifest, args.cache, **options)[2], indent=2))
             return 0
         if not args.output:
             parser.error("--execute requires --output")
-        return run_experiment(args.manifest, args.output, args.cache, args.secrets_file, args.resume)
+        return run_experiment(args.manifest, args.output, args.cache, args.secrets_file, args.resume, **options)
     if args.command in {"pair", "verified"} and args.contrast_mode != "condition" and not args.contrast:
         parser.error("--contrast-mode disagreement requires --contrast")
     if args.command == "summarize":

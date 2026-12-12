@@ -12,7 +12,8 @@ def plan_for_frozen(sandbox, directory, witness, frozen, entries):
     edits = set()
     for entry in entries:
         edits.update(feedback_edit_keys(json.loads((frozen / entry['report']).read_bytes())))
-    return build_panel(sandbox, directory, witness, training_edits=edits)
+    observation = sandbox.observe("head", witness)
+    return build_panel(sandbox, directory, witness, training_edits=edits, witness_observation=observation)
 
 
 def validate_automatic_panel(args):

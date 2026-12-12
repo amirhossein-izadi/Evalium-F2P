@@ -1,6 +1,7 @@
 """Record response telemetry and persist per-stage model usage."""
 
 from ..artifacts import write_json
+from ..observability.journal import update_active
 
 
 def record_response_usage(fields, response, input_rate=None, output_rate=None, request_fee=0):
@@ -36,6 +37,11 @@ def record_response_usage(fields, response, input_rate=None, output_rate=None, r
         fields["estimated_input_usd"] = fields["input_tokens"] * input_rate
         fields["estimated_output_usd"] = fields["output_tokens"] * output_rate
         fields["estimated_cost_usd"] = fields["estimated_input_usd"] + fields["estimated_output_usd"] + request_fee
+
+    # Checkpoint the same span, never a second billable row. A hard exit may
+    # prevent both the context manager and the stage ledger from closing.
+    if fields.get("dispatched"):
+        update_active(**fields)
 
 
 def save_usage(conversation, provider, output):

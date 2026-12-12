@@ -3,13 +3,16 @@ import json
 import shutil
 import subprocess
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+from contextvars import copy_context
 from dataclasses import replace
 from pathlib import Path
 
 from .case import Instance, available_cases, prepare, sha
 from .coverage import stable_coverage
 from .images import reported_image_pin
+from .observability import span
 from .sandbox import Sandbox, reference_verdict
 
 VERIFIED_PARQUET_SHA256 = "a45b1fe4e2f0c8390b2b2938ac83e92ed5979000856808f3679c07812e9e6dcd"
@@ -182,7 +185,7 @@ def compare_instance(frozen, rows, original, sandbox, native):
             ], case.instance) for name, sides in per_selector.items()
         }
         relevant = sorted(name for name, score in reference.items() if score["behavioral_candidate"])
-        p2p = {"passed": False}
+        p2p = {"passed": None, "status": "not_run_no_eligible_selector"}
         if relevant:
             relevant_selection = developer_panel(native, relevant, changed_files=paths, root=head)
             clean = [sandbox.observe(revision, b"", "panel") for revision in ("base", "head")]
@@ -191,6 +194,7 @@ def compare_instance(frozen, rows, original, sandbox, native):
             p2p = {"baseline": clean, "with_candidate": joint,
                    "passed": all(r["status"] == "passed" for r in clean)
                    and joint["status"] == "passed" and joint.get("panel", {}).get("status") == "passed"}
+            p2p["status"] = "passed" if p2p["passed"] else "failed"
             if not p2p["passed"]:
                 relevant = []
         comparable = []
@@ -246,32 +250,68 @@ def compare_instance(frozen, rows, original, sandbox, native):
             "relevant_subset_head": comparable, "generated": generated}
 
 
-def compare_developer(frozen: Path, dataset: Path, output: Path, cache: Path, image: str, official=False):
-    rows = read_frozen(frozen)
-    if sha(dataset.read_bytes()) != VERIFIED_PARQUET_SHA256:
-        raise ValueError("Dataset checksum does not match the pinned SWE-bench Verified revision")
-    import pyarrow.parquet as parquet
-
-    ids = sorted({r["instance"] for r in rows})
-    originals = parquet.read_table(dataset, columns=["instance_id", "test_patch", "FAIL_TO_PASS"],
-                                   filters=[("instance_id", "in", ids)]).to_pylist()
-    if {r["instance_id"] for r in originals} != set(ids):
-        raise ValueError("Frozen cohort is missing from pinned dataset")
-    output.mkdir(parents=True, exist_ok=False)
-    comparisons = []
-    for original in originals:
-        instance_id = original["instance_id"]
-        groups = {}
-        for row in rows:
-            if row["instance"] == instance_id:
-                record = json.loads((frozen / row["report"]).read_bytes())
-                identity = (record.get("image_id") or record["image"], record.get("image_source", "published"))
-                groups.setdefault(identity, []).append((row, record))
+def _compare_original(frozen, rows, original, cache, image, official):
+    """Keep all arms for one PR together and honor separate image identities."""
+    instance_id = original["instance_id"]
+    groups = {}
+    for row in rows:
+        record = json.loads((frozen / row["report"]).read_bytes())
+        identity = (record.get("image_id") or record["image"], record.get("image_source", "published"))
+        groups.setdefault(identity, []).append((row, record))
+    results = []
+    with span("postfreeze.developer", instance=instance_id):
         for (_, source), matches in groups.items():
             matched, reports = zip(*matches, strict=True)
             pinned = reported_image_pin(reports) if official else None
             with comparison_sandbox(instance_id, cache, image, official, pinned=pinned, source=source) as (sandbox, native):
-                comparisons.append(compare_instance(frozen, matched, original, sandbox, native))
+                results.append(compare_instance(frozen, matched, original, sandbox, native))
+    return results
+
+
+def _ordered_comparisons(work, originals, jobs):
+    """Docker isolates execution. Only the parent publishes, in dataset order."""
+    if jobs == 1 or len(originals) < 2:
+        yield from map(work, originals)
+        return
+    with ThreadPoolExecutor(max_workers=min(jobs, len(originals))) as pool:
+        pending = [pool.submit(copy_context().run, work, original) for original in originals]
+        try:
+            for future in pending:
+                yield future.result()
+        finally:
+            for future in pending:
+                future.cancel()
+
+
+def developer_rows(dataset: Path, ids):
+    if sha(dataset.read_bytes()) != VERIFIED_PARQUET_SHA256:
+        raise ValueError("Dataset checksum does not match the pinned SWE-bench Verified revision")
+    import pyarrow.parquet as parquet
+
+    originals = parquet.read_table(dataset, columns=["instance_id", "test_patch", "FAIL_TO_PASS"],
+                                   filters=[("instance_id", "in", ids)]).to_pylist()
+    if sorted(r["instance_id"] for r in originals) != ids:
+        raise ValueError("Frozen cohort is missing from pinned dataset")
+    return originals
+
+
+def compare_developer(frozen: Path, dataset: Path, output: Path, cache: Path, image: str, official=False, *, jobs=1):
+    if jobs < 1:
+        raise ValueError("jobs must be positive")
+    rows = read_frozen(frozen)
+    ids = sorted({r["instance"] for r in rows})
+    originals = developer_rows(dataset, ids)
+    output.mkdir(parents=True, exist_ok=False)
+    by_instance = {instance: [] for instance in ids}
+    for row in rows:
+        by_instance[row["instance"]].append(row)
+
+    def work(original):
+        return _compare_original(frozen, by_instance[original["instance_id"]], original, cache, image, official)
+
+    comparisons = []
+    for group in _ordered_comparisons(work, originals, jobs):
+        comparisons.extend(group)
         pending = output / "comparison.pending"
         pending.write_text(json.dumps(comparisons, indent=2) + "\n")
         pending.replace(output / "comparison.json")

@@ -1,5 +1,15 @@
 """Comparable coverage across independent replays."""
 
+import hashlib
+import json
+
+
+def denominator_digest(files):
+    """Hash coordinates, including file identity, independently of observed hits."""
+    points = {name: sorted(row["eligible"]) for name, row in files.items()}
+    return hashlib.sha256(json.dumps(points, sort_keys=True).encode()).hexdigest()
+
+
 
 def stable_coverage(observations, metric="changed_lines", *, status="passed"):
     """Intersect observed hits on a fixed denominator for the requested scope."""

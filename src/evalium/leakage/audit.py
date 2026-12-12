@@ -4,6 +4,7 @@ import json
 from collections import defaultdict
 from pathlib import Path
 
+from .derivations import review_hints
 from .inventory import _inventory, _study_inventory
 from .markers import _marker_matches, _scan_files, _tokens, _visible_strings
 from .public_evidence import _displayed_source, corroborated_lines
@@ -75,6 +76,10 @@ def audit_experiment(experiment_dir, cache=None):
                 public_hits.append({**hit, "sources": [proofs[case][line] for line in sorted(full_lines)]})
                 continue
         findings.append(hit)
+    kinds = {kind for names in tokens.values() for kind in names}
     return {"status": "findings" if findings else "insufficient_evidence" if errors else "clean",
+            "marker_scope": sorted(kinds),
+            "developer_markers_checked": any(kind.startswith("developer_") for kind in kinds),
             "scanned_files": scanned, "forbidden_tokens": len(tokens), "evidence_gaps": errors,
-            "hits": findings, "public_source_matches": public_hits}
+            "hits": findings, "public_source_matches": public_hits,
+            "review_hints": review_hints(root, cache, findings)}

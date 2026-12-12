@@ -127,6 +127,39 @@ def _verify_previews(stage, turns, traces=None, inherited=frozenset(), *, instan
         raise ValueError("unmatched preview execution records")
 
 
+def _writer_prompts(manifest):
+    """Compare the writer surface without injecting post-freeze judge assets into it."""
+    prompts = manifest.get("prompts")
+    if not manifest.get("semantic_judges"):
+        return prompts
+    writer = dict(prompts)
+    if not writer.pop("review_protocol_sha256", None):
+        raise ValueError("missing semantic review fingerprints")
+    assets = dict(writer["asset_sha256"])
+    for name in ("semantic_judge.md", "scenario_checklist.md"):
+        if not assets.pop(name, None):
+            raise ValueError("missing semantic review asset")
+    return {**writer, "asset_sha256": assets}
+
+
+def _verify_paired_focus(case):
+    full, focused = (case / name for name in ("guided", "guided_focused"))
+    a, b = (_json(path / "protocol.json") for path in (full, focused))
+    anchor = _json(case / "draft" / "screening.json")[-1]
+    if (not a.get("revision_prompt") or not b["revision_prompt"].endswith("\n" + a["revision_prompt"])
+            or a.get("revision_context") is not None or b.get("revision_context") != "focused"
+            or a["revision_conversation"] == b["revision_conversation"]
+            or any(a[key] != b[key] for key in ("draft_conversation", "draft_sha256", "common_coverage_targets",
+                                               "uncovered_changed_lines_shown", "uncovered_changed_branches_shown"))
+            or a["draft_sha256"] != anchor["sha256"]
+            or _json(full / "usage.json")["dispatch_limit"] != _json(focused / "usage.json")["dispatch_limit"]):
+        raise ValueError("Mismatched paired refinement evidence")
+    for path in (full, focused):
+        trial = _json(path / "screening.json")[0]
+        if trial != anchor or sha256((path / trial["artifact"]).read_bytes()).hexdigest() != anchor["sha256"]:
+            raise ValueError("Mismatched paired refinement anchor")
+
+
 def _inventory(root):
     manifest = _json(root / "experiment.json")
     problems = []
@@ -152,9 +185,9 @@ def _inventory(root):
         arms = generation_arms(contrast=manifest["contrast"] != "off", judge=manifest.get("judge", False),
                                refinement_protocol=refinement, writer_interventions=manifest.get("writer_interventions", ()))
         if (cohort["model"] != model["model"] or cohort["instances"] != instances
-                or set(cohort["arms"]) != set(arms)
+                or cohort["arms"] != arms
                 or cohort.get("evidence_schema") != manifest.get("evidence_schema")
-                or cohort.get("prompts") != manifest.get("prompts")
+                or cohort.get("prompts") != _writer_prompts(manifest)
                 or cohort.get("draft_access_context") != manifest.get("draft_access_context")
                 or cohort.get("feedback_policy") != manifest.get("feedback_policy")
                 or cohort.get("writer_interventions", []) != manifest.get("writer_interventions", [])):
@@ -168,7 +201,7 @@ def _inventory(root):
                 problems.append(f"{instance}: stopped in {result.get('phase', 'unknown phase')} "
                                 f"before recording arms ({result.get('error_type', 'unknown error')})")
                 continue
-            if result["instance"] != instance or not cohort["arms"] or set(statuses) != set(cohort["arms"]):
+            if result["instance"] != instance or not cohort["arms"] or len(statuses) != len(result["runs"]) or set(statuses) != set(cohort["arms"]):
                 problems.append(f"{instance}: incomplete arm ledger")
             stages = ["draft", *(arm for arm in cohort["arms"] if statuses.get(arm) != "no_shared_draft")]
             if (manifest.get("draft_access_context") or (
@@ -180,10 +213,13 @@ def _inventory(root):
             for arm in stages[1:]:
                 protocol = _json(case / arm / "protocol.json")
                 if (protocol.get("writer_interventions", []) != interventions
-                        or (protocol.get("revision_context") == "focused") != ("focused_refinement" in interventions)):
+                        or (protocol.get("revision_context") == "focused") != (
+                            "focused_refinement" in interventions or arm == "guided_focused")):
                     problems.append(f"{case.name}/{arm}: inconsistent writer interventions")
                 if manifest.get("feedback_policy") and protocol.get("feedback_policy") != manifest["feedback_policy"]:
                     problems.append(f"{case.name}/{arm}: inconsistent feedback policy")
+            if "paired_focus" in interventions and len(stages) > 1:
+                _verify_paired_focus(case)
             if manifest.get("refinement_protocol") == "repair_probe":
                 problems.extend(_shared_repair_errors(case, stages[1:], cohort["review_protocol"]["draft_call_limit"]))
             if manifest.get("refinement_protocol") == "hardening" and "judge" in stages:
@@ -197,8 +233,7 @@ def _inventory(root):
 
 def _hardening_errors(stage):
     from ..case import sha
-    from ..discrimination.outcomes import outcome
-    from ..generation.hardening import promotion
+    from ..generation.hardening import promotion, verify_measurement
 
     try:
         ledger = _json(stage / "hardening.json")
@@ -207,19 +242,18 @@ def _hardening_errors(stage):
         rows = ledger["attempts"]
         if not rows or len(rows) != len(screened) or report["hardening"] != ledger:
             raise ValueError("incomplete hardening history")
+        offered = {edit["id"] for edit in ledger["offered_edits"]}
+        expected = offered if any(row["reference_eligible"] for row in rows) else set()
+        if (ledger["protocol"] != "public-rivals-no-loss-v1" or len(offered) != len(ledger["offered_edits"])
+                or set(ledger["controls"]) != expected
+                or any(control["revision"] != "head" for control in ledger["controls"].values())):
+            raise ValueError("inconsistent hardening control inventory")
         incumbent = rows[0]
         for index, (row, screen) in enumerate(zip(rows, screened, strict=True)):
-            if (row["artifact"] != screen["artifact"] or row["sha256"] != screen["sha256"]
-                    or sha((stage / row["artifact"]).read_bytes()) != row["sha256"]):
+            path = stage / row["artifact"]
+            if path.parent != stage or path.is_symlink() or sha(path.read_bytes()) != row["sha256"]:
                 raise ValueError("hardening candidate mismatch")
-            test = screen["observations"][0].get("test")
-            measured = {key: outcome(runs, test) for key, runs in row["observations"].items()
-                        if ledger["controls"][key]["status"] == "passed" and len(runs) == 2}
-            head = row["head_joint"] or {}
-            eligible = bool(screen["behavioral_candidate"] and head.get("status") == "passed"
-                            and head.get("panel", {}).get("status") == "passed")
-            if row["outcomes"] != measured or row["reference_eligible"] != eligible:
-                raise ValueError("hardening evidence mismatch")
+            verify_measurement(row, screen, ledger["controls"])
             if index:
                 decision = promotion(incumbent, row)
                 if row["promotion"] != decision:
@@ -227,6 +261,8 @@ def _hardening_errors(stage):
                 if decision["promoted"]:
                     incumbent = row
         if (ledger["selected"] != incumbent["artifact"] or ledger["selected_sha256"] != incumbent["sha256"]
+                or report["candidate_sha256"] != incumbent["sha256"]
+                or report["generation"]["selected"] != incumbent["artifact"]
                 or sha((stage / "selected.py").read_bytes()) != incumbent["sha256"]):
             raise ValueError("hardening selection mismatch")
     except (OSError, KeyError, TypeError, ValueError, IndexError, AttributeError) as exc:
@@ -297,8 +333,15 @@ def _stage_errors(root, case, stages, no_draft, *, instance=None, refinement_pro
         stage = case / name
         try:
             usage = _json(stage / "usage.json")
-            traces = _verify_trace(stage, usage)
             protocol = _json(stage / "protocol.json") if name != "draft" else {}
+            if "skip_reason" in protocol:
+                from .saturation import verify_skipped_stage
+
+                if expected_preference is not False or refinement_protocol != "legacy":
+                    raise ValueError("Unexpected skipped refinement")
+                verify_skipped_stage(stage, protocol, usage)
+                continue
+            traces = _verify_trace(stage, usage)
             inherited = frozenset()
             if name == "draft":
                 draft_previews = _preview_event_ids(traces)
@@ -319,10 +362,11 @@ def _stage_errors(root, case, stages, no_draft, *, instance=None, refinement_pro
                 for row in entries:
                     (stage / row["artifact"]).stat()
                 if name != "draft":
-                    enabled = ("qualified_fallback" in protocol.get("writer_interventions", [])
+                    behavioral = "behavioral_selection" in protocol.get("writer_interventions", [])
+                    enabled = (behavioral or "qualified_fallback" in protocol.get("writer_interventions", [])
                                and (name != "judge" or refinement_protocol != "hardening"))
                     try:
-                        verify_selection_replays(stage, entries, enabled=enabled,
+                        verify_selection_replays(stage, entries, enabled=enabled, behavioral=behavioral,
                                                  expected_preference=expected_preference, instance=instance)
                     except ValueError as exc:
                         problems.append(f"{stage.relative_to(root)}: {exc}")

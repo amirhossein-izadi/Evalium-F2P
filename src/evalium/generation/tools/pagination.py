@@ -5,6 +5,9 @@ from itertools import islice
 import json
 
 SOURCE_PAGE_CHARS = 9000
+DEFAULT_PAGE_LINES = 100
+SOURCE_PAGE_LINES = 200
+LINE_REQUEST = f"Requested lines. Each page returns up to {SOURCE_PAGE_LINES} lines. Continue at next_start when present."
 EXCERPT_CHARS = 2400
 
 
@@ -66,6 +69,8 @@ def read_selected_lines(stream, numbers, *, max_chars):
 
 def read_source_page(stream, *, start, count, column=1, header=""):
     """Read a page from a file without retaining oversized lines or their prefixes."""
+    paged = count > SOURCE_PAGE_LINES
+    count = min(count, SOURCE_PAGE_LINES)
     rows = []
     remaining = SOURCE_PAGE_CHARS - len(header)
     for _ in range(start - 1):
@@ -84,7 +89,7 @@ def read_source_page(stream, *, start, count, column=1, header=""):
     if len(rows) == requested and rows[-1].chars is not None and stream.read(1):
         rows.append(_SourceLine("", None))
     return _render_page(rows, start=start, count=count, column=column, header=header,
-                        budget=SOURCE_PAGE_CHARS, show_next=False)
+                        budget=SOURCE_PAGE_CHARS, show_next=paged)
 
 
 def source_page(rows, *, start, count, column=1, header="", budget=SOURCE_PAGE_CHARS, show_next=False):

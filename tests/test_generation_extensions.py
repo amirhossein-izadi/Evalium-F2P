@@ -106,3 +106,55 @@ def test_auto_panel_freezes_applicable_edits_and_keeps_absence_of_evidence_unkno
         'manual': True, 'automatic': None, 'agrees': None,
     }
     assert evidence['detects_partial']['unmeasured'] == 1
+
+
+def test_non_executable_edits_do_not_consume_the_partial_budget(tmp_path):
+    from evalium.generation.review_probes import public_rivals
+
+    base, head = tmp_path / "base", tmp_path / "head"
+    base.mkdir()
+    head.mkdir()
+    prefix = "".join(f"v{i} = {i}\n" for i in range(12))
+    noisy = "".join(f"# note {i}\nv{i} = {i}\n" for i in range(12))
+    (base / "code.py").write_text(prefix + "x = 1\nsep = 2\ny = 1\n")
+    (head / "code.py").write_text(noisy + "x = 3\nsep = 2\ny = 4\n")
+    box = SimpleNamespace(case=SimpleNamespace(base=base, head=head), changed={"code.py": [25, 27]})
+    proposals = public_rivals(box, limit=2, filter_equivalent=True)
+    assert len(proposals) == 2
+    assert {p.line for p in proposals.values()} == {25, 27}
+    (base / "code.py").write_text(prefix + "x = 1\nsep = 2\ny = 4\n")
+    assert not public_rivals(box, filter_equivalent=True)
+
+
+def test_ranking_prioritizes_body_hits_only_after_success(tmp_path):
+    from evalium.discrimination.automatic.runner import plan_for_frozen
+
+    base, head = tmp_path / "base", tmp_path / "head"
+    base.mkdir()
+    head.mkdir()
+    source = "".join(f"def f{i}():\n    return {i}\n\n" for i in range(6))
+    (base / "ops.py").write_text(source)
+    (head / "ops.py").write_text(source.replace("return ", "return 10 + "))
+    task = SimpleNamespace(instance_id="demo", base_commit="base")
+    obs = {"status": "passed", "test_body_coverage_measured": True,
+           "test_body_changed_lines": {"ops.py": {"eligible": [2, 5, 8, 11, 14, 17], "hit": [17]}}}
+    calls = []
+
+    def observe(revision, source):
+        calls.append((revision, source))
+        return obs
+
+    sandbox = SimpleNamespace(case=SimpleNamespace(base=base, head=head, patch="patch", instance=task),
+                              changed={"ops.py": [2, 5, 8, 11, 14, 17]}, observe=observe)
+    for name, status, measured, expected in [
+        ("hit", "passed", True, 5),
+        ("unmeasured", "passed", False, 0),
+        ("failed", "error", True, 0),
+    ]:
+        obs.update(status=status, test_body_coverage_measured=measured)
+        path, _ = plan_for_frozen(sandbox, tmp_path / name, b"witness", None, [])
+        plan = json.loads(path.read_bytes())
+        assert plan["witness_body_hits"] == ({"ops.py": [17]} if name == "hit" else {})
+        patch = (path.parent / plan["variants"][0]["patch"]).read_text()
+        assert f"+    return {expected}\n" in patch
+    assert calls == [("head", b"witness")] * 3

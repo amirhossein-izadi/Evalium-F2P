@@ -19,6 +19,9 @@ _MATCHED_SETTINGS = (
     ("refinement_protocol", "Model comparison requires matching refinement protocols"),
     ("review_protocol", "Model comparison requires matching reviewer budgets and draft settings"),
     ("model_settings", "Model comparison requires matching model settings"),
+    ("writer_settings", "Model comparison requires matching writer settings"),
+    ("sandbox", "Model comparison requires matching sandbox settings"),
+    ("image_source", "Model comparison requires matching image sources"),
     ("dataset_revision", "Model comparison requires matching dataset revisions"),
 )
 
@@ -29,6 +32,37 @@ def _check_matching_cohorts(first, second):
             raise ValueError(message)
     if first["instances"] != second["instances"] or first["arms"] != second["arms"]:
         raise ValueError("Model comparison requires identical cohorts and interventions")
+
+
+def _index(study):
+    expected = study["cohort"]["instances"]
+    arms = study["cohort"]["arms"]
+    rows = {r["instance"]: r for r in study["instances"]}
+    if (len(rows) != len(study["instances"]) or len(set(expected)) != len(expected)
+            or set(expected) != rows.keys() or len(set(arms)) != len(arms)
+            or any(set(row["arms"]) != set(arms) for row in rows.values())):
+        raise ValueError("Comparison requires exactly one row per assigned PR and arm")
+    return rows
+
+
+def _same_lines(a, b):
+    return (a.get("covered_fraction") is not None and b.get("covered_fraction") is not None
+            and a.get("eligible") and a["eligible"] == b.get("eligible")
+            and a.get("denominator_sha256") and a["denominator_sha256"] == b.get("denominator_sha256"))
+
+
+def _delivery_pairs(rows):
+    # The operational estimand is delivery on all assignments, even when
+    # one arm failed to produce a candidate. Keep observed-only results too.
+    cells = Counter()
+    keys = {(True, True): "both", (False, False): "neither",
+            (True, False): "left_only", (False, True): "right_only"}
+    for left, right in rows:
+        delivered = tuple(r["status"] == "evaluated" and r["candidate_passed"] is True for r in (left, right))
+        cells[keys[delivered]] += 1
+    n = sum(cells.values())
+    return {"assigned": n, "counts": dict(cells),
+            "right_minus_left_delivery_rate": (cells["right_only"] - cells["left_only"]) / n if n else None}
 
 
 def compare_arms(by_instance, arms):
@@ -49,10 +83,11 @@ def compare_arms(by_instance, arms):
                    (True, False): "left_only", (False, True): "right_only"}
             cells[key[a["candidate_passed"], b["candidate_passed"]]] += 1
             pairs.append((a, b))
-            if (a["covered_fraction"] is not None and b["covered_fraction"] is not None
-                    and a["eligible"] == b["eligible"]):
+            if _same_lines(a, b):
                 deltas.append(b["covered_fraction"] - a["covered_fraction"])
-        comparisons.append({"left": left, "right": right, "pair_counts": dict(cells), **paired_flip_statistics(cells),
+        delivery = _delivery_pairs((r["arms"][left], r["arms"][right]) for r in by_instance)
+        comparisons.append({"left": left, "right": right, "all_assigned_delivery": delivery,
+                            "pair_counts": dict(cells), **paired_flip_statistics(cells),
                             "paired_coverage_scopes": paired_scopes(pairs),
                             "measurable_marginal_pairs": len(marginal_deltas),
                             "mean_paired_marginal_delta": mean(marginal_deltas) if marginal_deltas else None,
@@ -66,7 +101,7 @@ def compare_models(models):
     comparisons = []
     for (left, first), (right, second) in combinations(models.items(), 2):
         _check_matching_cohorts(first["cohort"], second["cohort"])
-        right_rows = {r["instance"]: r for r in second["instances"]}
+        left_rows, right_rows = _index(first), _index(second)
         for arm in first["cohort"]["arms"]:
             cells = Counter()
             deltas = []
@@ -77,7 +112,8 @@ def compare_models(models):
                 if a["status"] != "evaluated" or b["status"] != "evaluated":
                     cells["missing_or_unevaluated"] += 1
                     continue
-                if not row.get("image_id") or row["image_id"] != partner.get("image_id"):
+                if not row.get("image_id") or any(row.get(k) != partner.get(k) for k in (
+                        "image_id", "base_commit", "patch_sha256", "panel")):
                     cells["incomparable_environment"] += 1
                     continue
                 pairs.append((a, b))
@@ -85,10 +121,12 @@ def compare_models(models):
                     cells["both" if a["candidate_passed"] else "neither"] += 1
                 else:
                     cells["left_only" if a["candidate_passed"] else "right_only"] += 1
-                if (a["covered_fraction"] is not None and b["covered_fraction"] is not None
-                        and a["eligible"] == b["eligible"]):
+                if _same_lines(a, b):
                     deltas.append(b["covered_fraction"] - a["covered_fraction"])
+            delivery = _delivery_pairs((row["arms"][arm], right_rows[key]["arms"][arm])
+                                       for key, row in left_rows.items())
             comparisons.append({"left": left, "right": right, "arm": arm, "assigned": len(first["instances"]),
+                                "all_assigned_delivery": delivery,
                                 "counts": dict(cells), **paired_flip_statistics(cells), "paired_coverage_scopes": paired_scopes(pairs),
                                 "comparable_coverage_pairs": len(deltas),
                                 "mean_paired_coverage_delta": mean(deltas) if deltas else None})

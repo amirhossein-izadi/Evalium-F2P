@@ -3,5 +3,6 @@
 from typing import Literal
 
 WriterIntervention = Literal[
-    "check_test", "focused_refinement", "qualified_fallback", "api_change_diagnostics", "coverage_context",
+    "check_test", "focused_refinement", "qualified_fallback", "api_change_diagnostics", "coverage_context", "skip_saturated",
+    "behavioral_selection", "paired_focus",
 ]

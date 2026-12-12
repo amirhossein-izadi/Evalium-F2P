@@ -75,6 +75,19 @@ class SharedScoringTests(unittest.TestCase):
             self.assertFalse(reference_verdict([malformed, head] * 2, None)["behavioral_candidate"])
             self.assertEqual(outcome([malformed] * 2, self.test_id), "inconclusive")
 
+    def test_same_assertion_site_with_different_messages_is_explained_but_still_unstable(self):
+        base = {"revision": "base", "test": self.test_id, "exception": "AssertionError",
+                "status": "assertion_failure", "in_test_body": True, "test_line": 42,
+                "failure_fingerprint": "a" * 64}
+        head = {"revision": "head", "test": self.test_id, "status": "passed"}
+        events = [base, head, {**base, "failure_fingerprint": "b" * 64}, head, base, head]
+        verdict = reference_verdict(events, None)
+        self.assertTrue(verdict["raw_flip"])
+        self.assertFalse(verdict["stable_flip"])
+        self.assertFalse(verdict["behavioral_candidate"])
+        self.assertEqual(verdict["instability_reason"], "failure_message_identity_changed")
+        self.assertNotIn("instability_reason", reference_verdict([base, head] * 3, None))
+
     def test_developer_comparison_separates_skips_from_missing_and_failed(self):
         from evalium.case import Case
         from evalium.study import compare_instance
@@ -109,6 +122,8 @@ class SharedScoringTests(unittest.TestCase):
                         comparison = compare_instance(root, [], original, sandbox, native)
                     self.assertEqual(comparison["status"],
                                      "incomplete_developer_observations" if gaps else "evaluated")
+                    self.assertIsNone(comparison["p2p"]["passed"])
+                    self.assertEqual(comparison["p2p"]["status"], "not_run_no_eligible_selector")
                     self.assertEqual(comparison["developer_observation_gaps"], {"base": gaps, "head": gaps})
                     expected_skips = {"whole_test": sorted([skipped] if gaps else [skipped, missing]),
                                       "subtest": [partial]}

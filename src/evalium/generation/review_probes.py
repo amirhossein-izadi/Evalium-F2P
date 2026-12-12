@@ -70,7 +70,7 @@ def edits(path, before, after, changed):
         )
 
 
-def public_rivals(sandbox, limit=8):
+def public_rivals(sandbox, limit=8, *, filter_equivalent=False):
     result = {}
     for path, changed in sorted(sandbox.changed.items()):
         base, head = (root / path for root in (sandbox.case.base, sandbox.case.head))
@@ -90,11 +90,18 @@ def public_rivals(sandbox, limit=8):
             except UnicodeDecodeError:
                 continue
         try:
+            if filter_equivalent:
+                head_ast = ast.dump(ast.parse(after))
+                base_ast = ast.dump(ast.parse(before))
             for rival in edits(path, before, after, set(changed)):
                 if rival.content in (before, after):
                     continue
                 try:
                     compile(rival.content, path, "exec", dont_inherit=True)
+                    # Filter before the proposal budget. A blank line or a comment
+                    # must not displace a real edit in a held-out panel.
+                    if filter_equivalent and ast.dump(ast.parse(rival.content)) in (base_ast, head_ast):
+                        continue
                 except (SyntaxError, ValueError):
                     continue
                 result[rival.describe()["id"]] = rival

@@ -11,11 +11,13 @@ from ..generation.selection import select_candidate
 from ..sandbox import reference_verdict
 
 
-def verify_selection_replays(stage, attempts, *, enabled, expected_preference=None, instance=None):
+def verify_selection_replays(stage, attempts, *, enabled, behavioral=False, expected_preference=None, instance=None):
     path = stage / "report.json"
     if not enabled and not path.is_file():
         return
     report = json.loads(path.read_bytes())
+    if behavioral != ("behavioral_selection" in report):
+        raise ValueError("missing or unexpected behavioral selection ledger")
     if not enabled:
         if "selection_replays" in report:
             raise ValueError("unexpected fallback replay ledger")
@@ -27,7 +29,17 @@ def verify_selection_replays(stage, attempts, *, enabled, expected_preference=No
         raise ValueError("missing fallback selection policy")
     if expected_preference is not None and prefer_revision != expected_preference:
         raise ValueError("fallback selection policy disagrees with experiment")
-    selected, reason = select_candidate(attempts, prefer_revision_on_tie=prefer_revision)
+    if behavioral:
+        from ..generation.behavioral_selection import replay_selection
+
+        if prefer_revision or generation["protocol"] != json.loads((stage / "protocol.json").read_bytes()):
+            raise ValueError("behavioral selection policy mismatch")
+        attempts, reason = replay_selection(stage, attempts, report["behavioral_selection"], instance)
+        selected = attempts[-1]
+        # Only promoted incumbents may be restored, newest first.
+        prefer_revision = True
+    else:
+        selected, reason = select_candidate(attempts, prefer_revision_on_tie=prefer_revision)
     score = report["score"]
     if "selection_replays" in report:
         selected, reason = _replay_choice(stage, attempts, selected, reason, report["selection_replays"], score,

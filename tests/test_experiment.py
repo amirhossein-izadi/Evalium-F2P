@@ -80,7 +80,8 @@ class ExperimentTests(unittest.TestCase):
                                    "sha256": sha(SOURCE)}]
             return histories
 
-        def original_tests(frozen, dataset, dest, cache, image, official):
+        def original_tests(frozen, dataset, dest, cache, image, official, *, jobs):
+            self.assertEqual(jobs, 1)
             entries = read_frozen(frozen)
             expected = {"fake-one"} if frozen.parent.parent.name == "partial" else {"fake-one", "fake-two"}
             self.assertEqual({e["model"] for e in entries}, expected)

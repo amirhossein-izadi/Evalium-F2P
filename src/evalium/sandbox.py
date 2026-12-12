@@ -138,23 +138,41 @@ def failure_signature(observation):
     return (*prefix, legacy_detail or None)
 
 
+def _instability_reason(before, after):
+    """Report the first unmet repeatability requirement for a raw flip."""
+    if any(r["status"] != "passed" for r in after):
+        return "head_not_repeatable"
+    if any(r["status"] != before[0]["status"] for r in before):
+        return "base_status_changed"
+    signatures = {failure_signature(r) for r in before}
+    test = before[0].get("test")
+    if len({s[0] for s in signatures}) > 1 or (test and any(r.get("test") != test for r in after)):
+        return "test_identity_changed"
+    if any(s[-1] is None for s in signatures):
+        return "failure_identity_missing"
+    if len({s[1:3] for s in signatures}) > 1:
+        return "failure_location_or_type_changed"
+    if len({s[3] for s in signatures}) > 1:
+        return "subtest_evidence_changed"
+    if len(signatures) > 1:
+        return "failure_message_identity_changed"
+    return None
+
+
 def reference_verdict(observations, instance):
     """Apply the same repeated F2P attribution rule to either test origin."""
     before = [r for r in observations if r["revision"] == "base"]
     after = [r for r in observations if r["revision"] == "head"]
-    signatures = {failure_signature(r) for r in before}
     raw = after[0]["status"] == "passed" and before[0]["status"] in {
         "assertion_failure", "error", "load_error"
     }
-    stable = raw and all(r["status"] == "passed" for r in after)
-    stable = stable and len(signatures) == 1 and all(sig[-1] is not None for sig in signatures) and all(
-        r["status"] == before[0]["status"] for r in before
-    )
-    stable = stable and (not before[0].get("test") or all(r.get("test") == before[0]["test"] for r in after))
+    reason = _instability_reason(before, after) if raw else None
+    stable = raw and reason is None
     failure_kind = classify_base_failure(before[0], instance) if stable else None
     behavioral = stable and failure_kind in {"assertion_in_test", "product_exception", "configured_exception"}
     behavioral = behavioral and all(classify_base_failure(r, instance) == failure_kind for r in before)
     return {
+        **({"instability_reason": reason} if reason else {}),
         "raw_flip": raw, "stable_flip": stable, "behavioral_candidate": behavioral,
         "failure_kind": failure_kind, "repeated_assertion_flip": behavioral and before[0]["status"] == "assertion_failure",
         "observations": observations,

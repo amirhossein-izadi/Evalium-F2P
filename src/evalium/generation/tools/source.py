@@ -9,13 +9,13 @@ from pydantic import Field, model_validator
 from ...observability import span
 from .base_examples import corpus_for
 from .feedback import Feedback
-from .pagination import read_source_page, source_page
+from .pagination import DEFAULT_PAGE_LINES, LINE_REQUEST, SOURCE_PAGE_LINES, read_source_page, source_page
 
 
 class ReadSource(Action):
     path: str
     start: int = Field(default=1, ge=1)
-    lines: int = Field(default=100, ge=1, le=100, description="Number of lines to read")
+    lines: int = Field(default=DEFAULT_PAGE_LINES, ge=1, description=LINE_REQUEST)
     column: int = Field(default=1, ge=1, description="First character column when continuing a long line")
 
 
@@ -41,8 +41,9 @@ class SourceReader(ToolExecutor):
 
     def _paths(self, action):
         start = action.start - 1
-        paths = self.allowed[start:start + action.lines + 1]
-        return Feedback(payload=source_page(paths, start=action.start, count=action.lines, header="Available files:\n", show_next=True))
+        count = min(action.lines, SOURCE_PAGE_LINES)
+        paths = self.allowed[start:start + count + 1]
+        return Feedback(payload=source_page(paths, start=action.start, count=count, header="Available files:\n", show_next=True))
 
     @span("tool.read_source")
     def __call__(self, action: ReadSource, conversation=None) -> Feedback:
@@ -108,7 +109,7 @@ class ReadSourceTool(ToolDefinition[ReadSource, Feedback]):
         continuation = (" For a paged result, use next_start and next_column (if present) with the same "
                         "path and revision. An empty path lists the allowed paths.")
         if base is not None:
-            description = ("Inspect a production symbol or numbered lines. Read cited old tests and "
+            description = ("Inspect a Python symbol or numbered lines. Look up old test helpers and read "
                            "docs by path on base. Head reads are limited to allowlisted production. A symbol "
                            "lookup yields signatures, source locations and bounded excerpts. Continue a symbol excerpt by path.")
             if class_summaries:

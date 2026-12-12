@@ -7,7 +7,9 @@ from pathlib import Path
 from ...artifacts import write_json
 from ...case import sha
 from ...generation.access_context import read_module
+from ...generation.edit_identity import tree_id
 from ...generation.review_probes import public_rivals
+from ...generation.edit_bindings import EditChecks
 
 
 def replace_expression(content, expression, replacement):
@@ -70,18 +72,35 @@ def delta(path, before, after):
     return b''.join(line if line.endswith(b'\n') else line + b'\n\\ No newline at end of file\n' for line in lines)
 
 
-def build_panel(sandbox, directory, witness, *, partial_limit=4, control_limit=2, training_edits=frozenset()):
+def _witness_hits(observation):
+    """One unscored head observation ranks proposals. Calibration always reruns."""
+    if not observation or observation.get("status") != "passed":
+        return {}
+    if observation.get("test_body_coverage_measured") is not True:
+        return {}
+    return {path: sorted(set(row["hit"]) & set(row["eligible"]))
+            for path, row in observation.get("test_body_changed_lines", {}).items() if row["hit"]}
+
+
+def build_panel(sandbox, directory, witness, *, partial_limit=4, control_limit=2,
+                training_edits=frozenset(), witness_observation=None):
     """Freeze deterministic recipes and checksums without looking at candidate or manual outcomes."""
+    hits = _witness_hits(witness_observation)
     task = sandbox.case.instance
     directory.mkdir()
     (directory / 'witness.py').write_bytes(witness)
     panel = {'instance': task.instance_id, 'base_commit': task.base_commit,
              'patch_sha256': sha(sandbox.case.patch.encode()), 'witness': 'witness.py',
-             'witness_sha256': sha(witness), 'generator': 'public-patch-recipes-v1',
-             'excluded_training_edits': [], 'variants': []}
+             'witness_sha256': sha(witness), 'generator': 'public-patch-recipes-v6',
+             'ranking': 'witness_body_hits_first' if hits else 'patch_order',
+             'witness_body_hits': hits,
+             'excluded_training_edits': [], 'excluded_binding_risks': [], 'variants': []}
     counts = {'partial_fix': 0, 'accepted_control': 0}
     limits = {'partial_fix': partial_limit, 'accepted_control': control_limit}
     seen = set()
+    partial_trees = set()
+    originals = {}
+    checks = EditChecks(sandbox)
 
     def add(path, before, after, role, recipe):
         if counts[role] >= limits[role] or before == after or any(c in path for c in '\n\r\t'):
@@ -97,7 +116,28 @@ def build_panel(sandbox, directory, witness, *, partial_limit=4, control_limit=2
             return
         try:
             compile(after, path, 'exec', dont_inherit=True)
-        except (ValueError, SyntaxError):
+            if (path, tree_id(path, after)) in training_edits:
+                panel['excluded_training_edits'].append({'path': path, 'id': edit_key[1], 'recipe': recipe,
+                                                         'reason': 'same_ast'})
+                return
+            if role == 'partial_fix':
+                if path not in originals:
+                    originals[path] = {sha(ast.dump(ast.parse(before)).encode())}
+                    base = sandbox.case.base / path
+                    if (base.resolve().is_relative_to(sandbox.case.base.resolve())
+                            and base.is_file() and base.stat().st_size <= 128_000):
+                        originals[path].add(sha(ast.dump(ast.parse(base.read_bytes())).encode()))
+                proposed = ast.parse(after)
+                tree_key = (path, sha(ast.dump(proposed).encode()))
+                if tree_key[1] in originals[path] or tree_key in partial_trees:
+                    return
+                partial_trees.add(tree_key)
+                if recipe == 'restore_patch_edit':
+                    risks = list(checks.risks(path, proposed))
+                    if risks:
+                        panel['excluded_binding_risks'].append({'path': path, 'sha256': digest, 'risks': risks})
+                        return
+        except (ValueError, SyntaxError, RecursionError):
             return
         counts[role] += 1
         name = f'auto-{recipe}-{digest[:12]}'
@@ -105,7 +145,8 @@ def build_panel(sandbox, directory, witness, *, partial_limit=4, control_limit=2
         (directory / filename).write_bytes(patch)
         panel['variants'].append({'id': name, 'role': role, 'recipe': recipe, 'patch': filename, 'sha256': digest})
 
-    rivals = list(public_rivals(sandbox).values())
+    rivals = list(public_rivals(sandbox, filter_equivalent=True).values())
+    rivals.sort(key=lambda r: r.line not in hits.get(r.path, ()))
     for rival in rivals:
         before = (sandbox.case.head / rival.path).read_bytes()
         add(rival.path, before, rival.content, 'partial_fix', 'restore_patch_edit')

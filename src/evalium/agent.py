@@ -16,6 +16,7 @@ from .generation.prompts import (
 )
 from .generation.refinement import RefinementSettings, SharedDraft, refine_arm
 from .generation.runtime import create_conversation, run_turn, source_context
+from .generation.saturation import INTERVENTION, record_skip, saturated
 from .generation.selection import (
     branch_feedback,
     coverage_feedback,
@@ -244,6 +245,10 @@ def generate_pair(
             focused_context="focused_refinement" in writer_interventions,
             prompt_profile=prompt_profile,
         )
+        # Only legacy baseline/guided require a strict gain. Preserve all other policies.
+        if (list(writer_interventions) == [INTERVENTION] and refinement_protocol == "legacy"
+                and list(arms) == ["baseline", "guided"] and saturated(draft)):
+            return {arm: record_skip(output / arm, shared, provider.model) for arm in arms}
         for arm in arms:
             histories[arm] = refine_arm(source, sandbox, provider, output / arm, arm, shared, settings)
     return histories

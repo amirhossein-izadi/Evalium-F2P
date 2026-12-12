@@ -60,6 +60,19 @@ class ModelRun(BaseModel):
     writer_settings: WriterSettings | None = None
 
 
+class SemanticJudge(BaseModel):
+    """A post-freeze blind semantic judge, configured before generation so the
+    runner can score frozen candidates without operator intervention."""
+
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+    label: str = Field(pattern=r"^[a-z0-9][a-z0-9_-]*$")
+    reviewer: str = Field(min_length=1, max_length=120)
+    model: str = Field(min_length=1)
+    budget_usd: float = Field(gt=0)
+    settings: WriterSettings | None = None
+    tool_choice: Literal["forced", "auto"] = "forced"
+
+
 class Experiment(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     version: Literal[1]
@@ -79,9 +92,16 @@ class Experiment(BaseModel):
     writer_interventions: list[WriterIntervention] = Field(default_factory=list)
     prompt_profile: PromptProfile = "testing"
     panels: list[str] = Field(default_factory=list)
+    semantic_judges: list[SemanticJudge] = Field(default_factory=list)
+    semantic_aggregation: Literal["unanimous", "majority"] = "unanimous"
 
     @model_validator(mode="after")
     def check_inputs(self):
+        if self.writer_interventions:
+            from ..benchmark import generation_arms
+
+            generation_arms(contrast=self.contrast != "off", judge=self.judge,
+                            refinement_protocol=self.refinement_protocol, writer_interventions=self.writer_interventions)
         if self.calls_per_stage is not None and self.refinement_protocol == "legacy" and not self.judge:
             raise ValueError("calls_per_stage applies to matched runs with a reviewer or refinement protocol")
         if self.refinement_protocol in {"probe", "repair_probe", "contract", "historical", "hardening"} and not self.judge:
@@ -92,9 +112,14 @@ class Experiment(BaseModel):
             raise ValueError("Evidence routing requires base examples")
         if len(set(self.writer_interventions)) != len(self.writer_interventions):
             raise ValueError("Writer interventions must be unique")
-        for values in (self.instances, self.panels, [m.label for m in self.models], [m.model for m in self.models]):
+        for values in (self.instances, self.panels, [m.label for m in self.models], [m.model for m in self.models],
+                       [j.label for j in self.semantic_judges], [j.reviewer.strip() for j in self.semantic_judges]):
             if len(set(values)) != len(values):
-                raise ValueError("Instances, model IDs, labels and panel paths must be unique")
+                raise ValueError("Instances, model IDs, labels, reviewers and panel paths must be unique")
+        if len(self.semantic_judges) > 5:
+            raise ValueError("At most five semantic judges may be configured")
+        if any(not j.reviewer.strip() for j in self.semantic_judges):
+            raise ValueError("Semantic judge reviewer must be non-empty")
         if any(not v or v in {".", ".."} or Path(v).name != v for v in self.instances):
             raise ValueError("Invalid instance ID")
         return self
@@ -110,9 +135,13 @@ def load_experiment(path):
         manifest.pop("draft_access_context")
     if not plan.writer_interventions:
         manifest.pop("writer_interventions")
+    if not plan.semantic_judges:
+        manifest.pop("semantic_judges")
+        manifest.pop("semantic_aggregation", None)
     manifest["prompts"] = prompt_manifest(
         plan.prompt_profile, plan.refinement_protocol, plan.judge,
         draft_access_context=plan.draft_access_context, writer_interventions=plan.writer_interventions,
+        semantic_judge=bool(plan.semantic_judges),
     )
     for name in plan.panels:
         panel = (path.parent / name).resolve()
@@ -127,6 +156,7 @@ def load_experiment(path):
         evidence_schema=EVIDENCE_SCHEMA,
         dataset_revision=DATASET_REVISION,
         panel_hashes={instance: value[1] for instance, value in panels.items()},
-        maximum_estimated_budget_usd=sum(model.budget_usd for model in plan.models),
+        maximum_estimated_budget_usd=sum(model.budget_usd for model in plan.models)
+        + sum(judge.budget_usd for judge in plan.semantic_judges),
     )
     return plan, panels, manifest

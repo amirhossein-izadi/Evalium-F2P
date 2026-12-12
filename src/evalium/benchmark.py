@@ -7,6 +7,7 @@ import sys
 
 from .observability import span
 from .case import Instance, prepare, sha
+from .coverage import denominator_digest
 from .evaluation import reproduction_evidence
 from .sandbox import Sandbox
 from .artifacts import write_json
@@ -16,6 +17,19 @@ MATCHED_CALLS = 6
 
 
 def generation_arms(*, contrast=False, judge=False, refinement_protocol="legacy", writer_interventions=()):
+    if "skip_saturated" in writer_interventions and (
+        len(writer_interventions) != 1 or judge or contrast or refinement_protocol != "legacy"
+    ):
+        raise ValueError("skip_saturated requires standalone strict baseline/guided selection")
+    if "behavioral_selection" in writer_interventions and (
+        judge or contrast or refinement_protocol != "legacy"
+    ):
+        raise ValueError("behavioral_selection requires legacy baseline/guided with contrast off")
+    if "paired_focus" in writer_interventions and (
+        {"focused_refinement", "coverage_context"} & set(writer_interventions)
+        or judge or contrast or refinement_protocol not in {"legacy", "matched"}
+    ):
+        raise ValueError("paired_focus requires a full-history guided control and contrast off")
     arms = list(ARMS)
     if refinement_protocol == "historical":
         arms.extend(("repair", "review"))
@@ -25,6 +39,8 @@ def generation_arms(*, contrast=False, judge=False, refinement_protocol="legacy"
         arms.append("judge")
     if "coverage_context" in writer_interventions:
         arms.append("guided_context")
+    if "paired_focus" in writer_interventions:
+        arms.append("guided_focused")
     return arms
 
 
@@ -47,9 +63,10 @@ def run_paired(sandbox, provider, output, provenance, *, contrast=False, contras
     if writer_interventions:
         study["writer_interventions"] = writer_interventions
     order = arms.copy()
-    if reverse_guided and "guided_context" in order:
-        standard, annotated = order.index("guided"), order.index("guided_context")
-        order[standard], order[annotated] = order[annotated], order[standard]
+    paired_arm = next((name for name in ("guided_context", "guided_focused") if name in arms), None)
+    if reverse_guided and paired_arm:
+        standard, treatment = order.index("guided"), order.index(paired_arm)
+        order[standard], order[treatment] = order[treatment], order[standard]
     histories = generate_pair(sandbox, provider, output, order, contrast_mode, preflight_head=preflight_head,
                               base_examples=base_examples, prompt_profile=prompt_profile, evidence_router=evidence_router,
                               draft_access_context=draft_access_context, **study)
@@ -60,7 +77,15 @@ def run_paired(sandbox, provider, output, provenance, *, contrast=False, contras
             rows.append({"arm": arm, "status": "no_shared_draft"})
             continue
         hardening = None
-        if arm == "judge" and refinement_protocol == "hardening":
+        selection = None
+        fallback_pool = histories[arm]
+        if "behavioral_selection" in writer_interventions:
+            from .generation.behavioral_selection import select_with_evidence
+
+            with span("candidate.behavioral_selection", arm=arm):
+                fallback_pool, reason, selection = select_with_evidence(sandbox, run, histories[arm])
+            selected = fallback_pool[-1]
+        elif arm == "judge" and refinement_protocol == "hardening":
             hardening = json.loads((run / "hardening.json").read_bytes())
             selected, = [row for row in histories[arm]
                          if (row["artifact"], row["sha256"]) == (hardening["selected"], hardening["selected_sha256"])]
@@ -71,9 +96,11 @@ def run_paired(sandbox, provider, output, provenance, *, contrast=False, contras
         selection_replays = None
         with span("candidate.score", arm=arm) as fields:
             candidate, score = score_screened(sandbox, run, selected)
-            if "qualified_fallback" in writer_interventions and hardening is None and not qualified(score):
+            fallback = selection is not None or "qualified_fallback" in writer_interventions
+            if fallback and hardening is None and not qualified(score):
                 restored, selection_replays = relaunch_incumbent(
-                    sandbox, run, histories[arm], selected, score, prefer_revision_on_tie=contrast or matched
+                    sandbox, run, fallback_pool, selected, score,
+                    prefer_revision_on_tie=selection is not None or contrast or matched
                 )
                 if restored is not None:
                     selected, candidate, score = restored
@@ -95,6 +122,8 @@ def run_paired(sandbox, provider, output, provenance, *, contrast=False, contras
         if arm == "judge" and refinement_protocol in {"probe", "repair_probe"}:
             from .generation.review_probes import conversion
             report["review_conversion"] = conversion(sandbox, run, histories[arm], selected)
+        if selection is not None:
+            report["behavioral_selection"] = selection
         if selection_replays is not None:
             report["selection_replays"] = selection_replays
         if hardening is not None:
@@ -108,7 +137,7 @@ def run_paired(sandbox, provider, output, provenance, *, contrast=False, contras
         "estimated_cost_usd": draft_usage["estimated_cost_usd_without_cache_discount"],
         "calls": len(draft_usage["calls"]),
     }, "runs": rows}
-    if "guided_context" in arms:
+    if paired_arm:
         summary["refinement_order"] = order
     if refinement_protocol == "repair_probe":
         summary["shared_repair"] = json.loads((output / "draft" / "shared-repair.json").read_bytes())
@@ -118,7 +147,8 @@ def run_paired(sandbox, provider, output, provenance, *, contrast=False, contras
         baseline, guided = rows[:2]
         if (baseline["behavioral_candidate"] and baseline["p2p"]
                 and guided["behavioral_candidate"] and guided["p2p"]
-                and baseline["changed_lines"] and baseline["changed_lines"] == guided["changed_lines"]):
+                and baseline["changed_lines"] and baseline["changed_lines"] == guided["changed_lines"]
+                and baseline["denominator_sha256"] == guided["denominator_sha256"]):
             summary["verified_changed_line_delta"] = guided["hit"] - baseline["hit"]
     write_json(output / "pair.json", summary)
     return rows
@@ -145,6 +175,15 @@ def report_row(run: Path, instance: str, arm: str) -> dict:
         )
     if "api_failure_evidence" in score:
         row["api_failure_evidence"] = score["api_failure_evidence"]
+    if selection := report.get("behavioral_selection"):
+        row["behavioral_selection"] = {
+            "training_edits": len(selection["offered_edits"]),
+            "excluded_binding_risks": len(selection.get("excluded_binding_risks", [])),
+            "decision_reasons": [d["reason"] for d in selection["decisions"]],
+            "trials": len(selection["decisions"]),
+            "promotions": sum(d["promoted"] for d in selection["decisions"]),
+            "final_reason": report["generation"]["selection_reason"],
+        }
     if hardening := report.get("hardening"):
         row["hardening"] = {"trials": len(hardening["attempts"]) - 1,
                             "promotions": sum(bool(a.get("promotion", {}).get("promoted")) for a in hardening["attempts"]),
@@ -152,8 +191,7 @@ def report_row(run: Path, instance: str, arm: str) -> dict:
     row["coverage_scopes"] = {
         metric: {"hit": sum(len(x["hit"]) for x in files.values()),
                  "eligible": sum(len(x["eligible"]) for x in files.values()),
-                 "denominator_sha256": sha(json.dumps({path: sorted(x["eligible"]) for path, x in files.items()},
-                                                      sort_keys=True).encode())} if files is not None else None
+                 "denominator_sha256": denominator_digest(files)} if files is not None else None
         for metric, files in score.get("coverage_scopes", {}).items()
     }
     marginal = [counts.get("marginal_hit") for counts in coverage.values()]
@@ -163,7 +201,8 @@ def report_row(run: Path, instance: str, arm: str) -> dict:
         assertion_audit=score.get("assertion_audit", {}).get("status"), raw_flip=score["raw_flip"], stable_flip=score["stable_flip"],
         **reproduction_evidence(score),
         behavioral_candidate=score["behavioral_candidate"], p2p=score["p2p"]["passed"],
-        changed_lines=denominator, hit=numerator,
+        changed_lines=denominator, hit=numerator, denominator_sha256=denominator_digest(coverage),
+        candidate_sha256=report.get("candidate_sha256"),
         raw_changed_coverage=numerator / denominator if denominator else None,
     )
     return row

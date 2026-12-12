@@ -12,7 +12,7 @@ from copy import copy
 from .artifacts import write_json
 from .cache import digest, file_lock
 from .case import sha
-from .cohort import EVIDENCE_SCHEMA, protocol_revision, track_generation
+from .cohort import EVIDENCE_SCHEMA, delivered, protocol_revision, track_generation
 from .environments.swebench import require_swebench
 from .environments.verified import (
     DATASET_REVISION,
@@ -127,10 +127,10 @@ def evaluate_instance(args, row, case_dir, provider, control):
                         feedback_policy=getattr(args, "feedback_policy", None),
                         writer_interventions=getattr(args, "writer_interventions", ()),
                         **({"reverse_guided": args.instances.index(row["instance_id"]) % 2 == 1}
-                           if "coverage_context" in getattr(args, "writer_interventions", ()) else {}),
+                           if {"paired_focus", "coverage_context"}.intersection(getattr(args, "writer_interventions", ())) else {}),
                     )
                 record["solved_by_arm"] = {
-                    arm["arm"]: bool(arm.get("behavioral_candidate") and arm.get("p2p"))
+                    arm["arm"]: delivered(arm)
                     for arm in record["runs"]
                 }
             if record["status"] == "ready":
@@ -138,6 +138,12 @@ def evaluate_instance(args, row, case_dir, provider, control):
     except Exception as exc:  # noqa: BLE001 - persist failures and continue the cohort
         record["status"] = "error"
         record["error_type"] = type(exc).__name__
+        if record["phase"] == "paired_generation":
+            from openhands.sdk.conversation.exceptions import ConversationRunError
+
+            if isinstance(exc, ConversationRunError):
+                # The exception text may contain provider payloads. Preserve only the typed cause.
+                record["conversation_cause"] = type(exc.original_exception).__name__
         if isinstance(exc, ValueError):
             record["detail"] = str(exc)
         elif isinstance(exc, subprocess.CalledProcessError):

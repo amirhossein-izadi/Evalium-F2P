@@ -86,7 +86,7 @@ def writer_tool_digest() -> str:
 
 
 def prompt_manifest(profile: PromptProfile, refinement_protocol="legacy", judge=False, *,
-                    draft_access_context=False, writer_interventions=()) -> dict:
+                    draft_access_context=False, writer_interventions=(), semantic_judge=False) -> dict:
     if profile not in {"core", "testing"}:
         raise ValueError(f"Unknown prompt profile: {profile}")
     names = ["messages.toml", "testing.md"] if profile == "testing" else ["messages.toml"]
@@ -96,12 +96,14 @@ def prompt_manifest(profile: PromptProfile, refinement_protocol="legacy", judge=
         names.append("draft_usage.md")
     if draft_access_context == "grounded_v3":
         names.extend(["writer_secondary_scenario.md", "writer_triage.toml"])
-    if "focused_refinement" in writer_interventions:
+    if {"paired_focus", "focused_refinement"}.intersection(writer_interventions):
         names.append("focused_refinement.md")
     if "check_test" in writer_interventions:
         names.append("check_test.md")
     if "coverage_context" in writer_interventions:
         names.append("coverage_context.md")
+    if semantic_judge:
+        names.extend(["semantic_judge.md", "scenario_checklist.md"])
     if refinement_protocol == "repair_probe":
         names.append("shared_repair.md")
     if refinement_protocol != "legacy":
@@ -120,9 +122,21 @@ def prompt_manifest(profile: PromptProfile, refinement_protocol="legacy", judge=
         "asset_sha256": {name: sha256(_assets(name)).hexdigest() for name in names},
         "writer_tool_sha256": writer_tool_digest(),
     }
+    if semantic_judge:
+        manifest["review_protocol_sha256"] = {
+            name: sha256(files("evalium").joinpath(name).read_bytes()).hexdigest()
+            for name in ("semantic_judge.py", "review.py", "review_checkpoint.py",
+                         "review_calibration.py", "experiment/semantic.py")
+        }
     if "coverage_context" in writer_interventions:
         source = files("evalium.generation").joinpath("coverage_context.py").read_bytes()
         manifest["coverage_context_sha256"] = sha256(source).hexdigest()
+    if "behavioral_selection" in writer_interventions:
+        manifest["selection_sha256"] = {
+            name: sha256(files("evalium.generation").joinpath(name).read_bytes()).hexdigest()
+            for name in ("behavioral_selection.py", "training_edits.py", "edit_bindings.py", "edit_identity.py", "hardening.py",
+                         "review_probes.py", "selection.py", "final_selection.py")
+        }
     return manifest
 
 

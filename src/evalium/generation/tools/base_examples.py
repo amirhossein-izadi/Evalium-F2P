@@ -15,18 +15,23 @@ from ...observability import span
 from .feedback import Feedback
 from .pagination import block_lines
 
+CONTEXT_RADIUS = 10
+
 
 class FindBaseExamples(Action):
     query: Annotated[str, StringConstraints(strip_whitespace=True, min_length=2, max_length=120)] = Field(
         description="Literal API name, assertion fragment or phrase to find, ignoring case")
     corpus: Literal["tests", "docs"]
     path: str | None = Field(default=None, max_length=500, description="Optionally restrict to one exact repository path")
-    context_lines: int = Field(default=2, ge=0, le=10, description="Lines of context on either side")
+    context_lines: int = Field(default=2, ge=0, description=(
+        f"Text search context per side. Up to {CONTEXT_RADIUS} lines are shown. "
+        "Use read_source on permitted files for more."
+    ))
 
 
 class FindGroundedExamples(FindBaseExamples):
     mode: Literal["text", "call"] = Field(default="call",
-                                          description="Find actual Python calls or search literal text")
+                                          description="Call mode returns invocation and setup. Text mode uses context_lines.")
     query: Annotated[str, StringConstraints(strip_whitespace=True, min_length=2, max_length=120)] = Field(
         description="Python symbol for call mode or literal text for text mode")
 
@@ -167,6 +172,7 @@ class BaseExamples(ToolExecutor):
         scanned = skipped = 0
         status = "exhausted"
         needle = action.query.lower()
+        radius = min(action.context_lines, CONTEXT_RADIUS)
         for relative in paths:
             path = self.base / relative
             try:
@@ -191,8 +197,8 @@ class BaseExamples(ToolExecutor):
                 pos = line.lower().find(needle)
                 if pos < 0 or number <= previous_end:
                     continue
-                start = max(1, number - action.context_lines)
-                previous_end = min(len(lines), number + action.context_lines)
+                start = max(1, number - radius)
+                previous_end = min(len(lines), number + radius)
                 matches.append({"path": relative, "line": number,
                                 **_match_excerpt(lines, start, previous_end, number, pos)})
                 if len(matches) == self.MAX_RESULTS:
@@ -200,8 +206,12 @@ class BaseExamples(ToolExecutor):
                     break
             if status == "result_limit":
                 break
-        return Feedback(payload=json.dumps({"revision": "base", "corpus": action.corpus, "status": status,
-                                            "skipped_files": skipped, "matches": matches}, ensure_ascii=False))
+        result = {"revision": "base", "corpus": action.corpus, "status": status,
+                  "skipped_files": skipped, "matches": matches}
+        if matches and radius < action.context_lines:
+            result.update(context_limit_per_side=radius, requested_context_lines=action.context_lines,
+                          continuation="For permitted paths use read_source on base around the match line.")
+        return Feedback(payload=json.dumps(result, ensure_ascii=False))
 
 
 class GroundedExamples(BaseExamples):

@@ -156,13 +156,18 @@ class BaseExampleTests(unittest.TestCase):
         self.assertNotIn("secret_head_name", json.dumps(found))
         self.assertNotIn("possible_routes", found["entries"][0])
 
-    def test_context_lines_up_to_ten_validate(self):
-        # Writers legitimately request wider context; the schema must accept
-        # what the prompt encourages instead of rejecting the whole call.
-        action = FindBaseExamples(query="PUBLIC", corpus="tests", context_lines=10)
-        self.assertEqual(action.context_lines, 10)
-        with self.assertRaises(Exception):
-            FindBaseExamples(query="PUBLIC", corpus="tests", context_lines=11)
+    def test_overwide_search_preserves_matches_and_discloses_the_context_window(self):
+        (self.docs / "usage.rst").write_text("before\n" * 35 + "public\n" + "after\n" * 35)
+        prior = self.search(corpus="docs", context_lines=10)
+        response = self.search(corpus="docs", context_lines=30)
+        self.assertEqual(response["matches"], prior["matches"])
+        self.assertEqual(len(response["matches"][0]["lines"]), 21)
+        self.assertEqual(response["context_limit_per_side"], 10)
+        self.assertEqual(response["requested_context_lines"], 30)
+        self.assertIn("read_source", response["continuation"])
+        self.assertNotIn("continuation", prior)
+        with self.assertRaises(ValueError):
+            FindBaseExamples(query="PUBLIC", corpus="tests", context_lines=-1)
 
     def test_result_and_byte_limits_are_visible(self):
         (self.docs / "extra.md").write_text("public\n" * 8)

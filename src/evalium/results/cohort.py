@@ -6,6 +6,9 @@ from collections import Counter
 from pathlib import Path
 from statistics import mean
 
+from ..case import sha
+from ..cohort import delivered
+from ..coverage import denominator_digest
 from ..evaluation import reproduction_evidence
 from .comparison import compare_arms
 from .metrics import (
@@ -14,6 +17,7 @@ from .metrics import (
     reproduction_funnel,
     scope_value,
 )
+from .population import population, stage_totals, token_buckets
 
 REPRODUCTION_EVIDENCE = ("base_failure_kind", "observed_executable", "reverse_behavioral_flip")
 
@@ -33,6 +37,32 @@ def historical_reproduction(case, arm, result):
             or score.get("p2p", {}).get("passed") != result.get("p2p")):
         return evidence
     return reproduction_evidence(score)
+
+
+def _with_coordinates(case, arm, result, record, model):
+    """Recover legacy coordinates only from the same scored candidate and environment."""
+    if result.get("denominator_sha256") or not result.get("changed_lines"):
+        return result
+    path = case / arm / "report.json"
+    if not path.is_file():
+        return result
+    report = json.loads(path.read_bytes())
+    generation = report.get("generation", {})
+    if (generation.get("arm") != arm or generation.get("model") != model
+            or any(not record.get(k) or record[k] != report.get(k)
+                   for k in ("instance", "image_id", "base_commit", "patch_sha256", "dataset_revision"))):
+        return result
+    selected = case / arm / "selected.py"
+    if not selected.is_file() or sha(selected.read_bytes()) != report.get("candidate_sha256"):
+        return result
+    score = report["score"]
+    coverage = score.get("changed_coverage", {})
+    if (any(result.get(k) != score.get(k) for k in ("raw_flip", "stable_flip", "behavioral_candidate"))
+            or result.get("p2p") != score.get("p2p", {}).get("passed")
+            or sum(len(c["eligible"]) for c in coverage.values()) != result["changed_lines"]
+            or sum(len(c["hit"]) for c in coverage.values()) != result.get("hit")):
+        return result
+    return {**result, "denominator_sha256": denominator_digest(coverage)}
 
 
 def action_census(instances, arms):
@@ -75,6 +105,8 @@ def summarize(root: Path):
         if record and (record["instance"] != instance or record["dataset_revision"] != cohort["dataset_revision"]):
             raise ValueError(f"Result provenance differs for {instance}")
         runs = {run["arm"]: run for run in record.get("runs", [])}
+        if any(run.get("instance", instance) != instance for run in runs.values()):
+            raise ValueError(f"Arm belongs to a different instance for {instance}")
         if len(runs) != len(record.get("runs", [])) or runs.keys() - set(arms):
             raise ValueError(f"Unexpected or duplicate arm for {instance}")
         status = record.get("status", "not_started")
@@ -83,8 +115,12 @@ def summarize(root: Path):
             status = "in_progress"
         statuses[status] += 1
         row = {"instance": instance, "issue_has_python_test_definition": record.get("issue_has_python_test_definition"),
+               "base_commit": record.get("base_commit"), "patch_sha256": record.get("patch_sha256"),
+               "panel": record.get("panel"),
                "infrastructure_status": status, "phase": phase, "image_id": record.get("image_id"),
                "error_type": record.get("error_type"), "seconds": record.get("seconds"), "arms": {}}
+        if "conversation_cause" in record:
+            row["conversation_cause"] = record["conversation_cause"]
         row["stage_usage"] = {}
         if phase == "paired_generation" or runs:
             for stage in ["draft", *arms]:
@@ -116,26 +152,38 @@ def summarize(root: Path):
                     unknown_adjusted.append([instance, stage])
                 known_usd += subtotal or 0
                 known_adjusted += adjusted or 0
-                row["stage_usage"][stage] = {"tokens": counts, "dispatch_count": usage.get("dispatch_count"),
+                row["stage_usage"][stage] = {"tokens": counts, "token_buckets": token_buckets(usage),
+                    "dispatch_count": usage.get("dispatch_count"),
                     "sdk_turns": usage.get("sdk_turns"),
                     "recorded_responses": len(usage.get("calls", [])), "usage_complete": usage.get("usage_complete"),
                     "blocked_reason": usage.get("blocked_reason"), "undiscounted_estimate_usd": cost,
                     "cache_adjusted_estimate_usd": adjusted}
+                if "skip_reason" in usage:
+                    row["stage_usage"][stage]["skip_reason"] = usage["skip_reason"]
+                if usage.get("usage_complete") is False and isinstance(usage.get("dispatch_count"), int):
+                    row["stage_usage"][stage]["dispatches_without_usage"] = max(
+                        0, usage["dispatch_count"] - len(usage.get("calls", []))
+                    )
         for arm in arms:
-            result = runs.get(arm, {})
-            valid = bool(result.get("behavioral_candidate") and result.get("p2p"))
+            result = _with_coordinates(case, arm, runs.get(arm, {}), record, cohort["model"])
+            valid = delivered(result)
             solved[arm] += valid
             coverage = result.get("raw_changed_coverage") if valid else None
             if coverage is not None:
+                if (type(coverage) not in (int, float) or not 0 <= coverage <= 1
+                        or type(result.get("changed_lines")) is not int or result["changed_lines"] <= 0
+                        or ("hit" in result and result["hit"] / result["changed_lines"] != coverage)):
+                    raise ValueError(f"Inconsistent changed-line coverage for {instance}/{arm}")
                 measurements[arm].append(coverage)
             marginal, reason = marginal_credit(record, result, valid)
             row["arms"][arm] = {"status": result.get("status", "unobserved"), "candidate_passed": valid,
                                 "verdict": result.get("verdict"), "assertion_audit": result.get("assertion_audit"),
                                 **{field: result.get(field) for field in (
-                                    "raw_flip", "stable_flip", "behavioral_candidate",
+                                    "raw_flip", "stable_flip", "behavioral_candidate", "p2p", "denominator_sha256",
                                 )},
                                 **historical_reproduction(case, arm, result),
-                                **{field: result[field] for field in ("incumbent_restored", "api_failure_evidence")
+                                **{field: result[field] for field in ("incumbent_restored", "api_failure_evidence",
+                                                                   "behavioral_selection", "hardening")
                                    if field in result},
                                 "coverage_scopes": result.get("coverage_scopes", {}), "marginal_fraction": marginal,
                                 "draft_target_recovery": result.get("draft_target_recovery"),
@@ -156,6 +204,8 @@ def summarize(root: Path):
                          "status_counts": dict(Counter(r["marginal_status"] for r in results))}
     return {"cohort": cohort, "provisional_marginal_coverage": marginal, "coverage_scopes": scoped,
             "reproduction_funnel": {arm: reproduction_funnel([r["arms"][arm] for r in by_instance]) for arm in arms},
+            "delivery_by_pr": {arm: population(by_instance, arm) for arm in arms},
+            "stage_token_accounting": stage_totals(by_instance, ["draft", *arms]),
             "sdk_action_census": action_census(by_instance, arms),
             "intended_instances": len(ids), "infrastructure_counts": dict(statuses),
             "arms": {arm: {"candidate_and_p2p": solved[arm], "intended": len(ids),

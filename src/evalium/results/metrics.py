@@ -4,6 +4,8 @@ import math
 from collections import Counter
 from statistics import mean
 
+from ..coverage import denominator_digest
+
 SCOPES = ("changed_branches", "test_body_changed_lines", "test_body_changed_branches")
 
 
@@ -25,7 +27,8 @@ def paired_scopes(pairs):
             if left is None or right is None:
                 continue
             x, y = a["coverage_scopes"][metric], b["coverage_scopes"][metric]
-            if x.get("denominator_sha256") and x["denominator_sha256"] == y.get("denominator_sha256"):
+            if (x.get("denominator_sha256") and x["denominator_sha256"] == y.get("denominator_sha256")
+                    and x["eligible"] == y["eligible"]):
                 differences.append(right - left)
         summary[metric] = {"comparable_valid_pairs": len(differences),
                            "mean_paired_delta": mean(differences) if differences else None}
@@ -43,6 +46,8 @@ def marginal_credit(record, result, valid):
         return None, "no_executable_changed_lines"
     if not valid:
         return 0.0, "evaluated_without_valid_candidate"
+    if result.get("denominator_sha256") and result["denominator_sha256"] != denominator_digest(panel["changed_lines"]):
+        return None, "candidate_panel_coordinates_differ"
     hits = result.get("marginal_hit")
     if result.get("changed_lines") != denominator or hits is None or not 0 <= hits <= denominator:
         return None, "candidate_coverage_unavailable"

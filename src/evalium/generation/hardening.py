@@ -4,6 +4,7 @@ import json
 
 from ..artifacts import write_json
 from ..case import sha
+from ..discrimination.outcomes import outcome
 from .prompts.rendering import hardening_guidance
 from .review_probes import observe_twice, public_rivals, variant_worker
 from .runtime import run_turn
@@ -29,11 +30,30 @@ def promotion(incumbent, trial):
             'promoted': reason in {'reference_recovered', 'new_detection_without_loss'}}
 
 
+def verify_measurement(row, candidate, controls):
+    head = row["head_joint"]
+    if candidate["behavioral_candidate"] is not (head is not None) or (head and head["revision"] != "head"):
+        raise ValueError("Missing or unexpected joint P2P")
+    eligible = bool(head and head["status"] == "passed" and head.get("panel", {}).get("status") == "passed")
+    if (row["reference_eligible"] is not eligible
+            or row["artifact"] != candidate["artifact"] or row["sha256"] != candidate["sha256"]):
+        raise ValueError("Training measurement disagrees with screening or joint P2P")
+    expected = {key for key, check in controls.items() if check["status"] == "passed"} if eligible else set()
+    observations = row["observations"]
+    if set(observations) != expected or any(
+        len(runs) != 2 or any(ob["revision"] != "head" for ob in runs) for runs in observations.values()
+    ):
+        raise ValueError("Incomplete training replay")
+    test = candidate["observations"][0].get("test")
+    if row["outcomes"] != {k: outcome(v, test) for k, v in observations.items()}:
+        raise ValueError("Training outcome disagrees with observations")
+
+
 class Hardening:
-    def __init__(self, sandbox, directory):
+    def __init__(self, sandbox, directory, *, rivals=None):
         self.sandbox = sandbox
         self.directory = directory
-        self.rivals = public_rivals(sandbox)
+        self.rivals = public_rivals(sandbox) if rivals is None else rivals
         self.controls = {}
         self.rows = []
 

@@ -77,6 +77,74 @@ class SemanticReviewTests(unittest.TestCase):
         write_json(a, self.form)
         self.assertEqual(score_reviews(self.root, [a])["summaries"][0]["counts"]["pending"], 1)
 
+    def test_unrated_is_pending_and_does_not_count_against_inter_reviewer_agreement(self):
+        a, b = self.ballot("a", "direct"), self.ballot("b", "direct")
+        record = json.loads(a.read_bytes())
+        for vote in record["ratings"].values():
+            vote.update(unrated="invalid_checklist", relation="uncertain", expectation_basis="unknown",
+                        failure_cause="uncertain")
+        write_json(a, record)
+        result = score_reviews(self.root, [a, b])
+        self.assertTrue(all(r["decision"] == "pending" for r in result["items"].values()))
+        agreement, = result["generated_screen_calibration"]["agreement_before_consensus"]
+        self.assertEqual(agreement["co_rated"], 0)
+        self.assertIsNone(agreement["agreement_fraction"])
+
+    def test_manifest_judges_run_after_freeze_and_resume_from_checkpoints(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock, patch
+
+        from evalium.experiment import evaluate_frozen, load_experiment
+
+        root = self.root
+        config = root / "plan.toml"
+        config.write_text("""
+version = 1
+instances = ["toy"]
+contrast = "off"
+compare_originals = false
+writer_interventions = ["behavioral_selection"]
+[[models]]
+label = "m"
+model = "secret-label"
+budget_usd = 1
+[[semantic_judges]]
+label = "j"
+model = "reviewer"
+reviewer = "model-one"
+tool_choice = "auto"
+budget_usd = 1
+""")
+        plan, panels, manifest = load_experiment(config)
+        assert manifest["maximum_estimated_budget_usd"] == 2
+        assert manifest["prompts"]["review_protocol_sha256"]
+        assert manifest["prompts"]["selection_sha256"]
+        provider = Mock(model="reviewer", token_rate=lambda _: 0, pricing={},
+                        reserved_dispatch_cost_usd=lambda n: 0)
+        packet = dict(status="ok", scenarios=[], blind_expected="seven")
+        vote = dict(relation="direct", expectation_basis="issue", failure_cause="intended_behavior",
+                    confidence=0.9, behaviors=["seven"], rationale="The issue asks for seven.")
+        clean = dict(status="clean", hits=[], scanned_files=1, public_source_matches=[])
+        with patch("evalium.leakage.audit_experiment", return_value=clean), \
+                patch("evalium.experiment.semantic.Provider.load", return_value=provider), \
+                patch("evalium.semantic_judge.create_model", return_value=SimpleNamespace(_dispatches=[])), \
+                patch("evalium.semantic_judge.build_checklist", return_value=packet) as build, \
+                patch("evalium.semantic_judge._call", return_value=(vote, None)) as call:
+            for reused in (0, 3):
+                report = evaluate_frozen(plan, panels, root, root, {"models": {"m": self.summary}}, True)
+                assert report["semantic_review"]["status"] == "scored"
+                assert report["semantic_review"]["judges"]["j"]["reused_checkpoints"] == reused
+                assert report["stage"] == "complete"
+            assert call.call_count == 2 and build.call_count == 1
+
+    def test_majority_is_not_unanimous_calibration(self):
+        ballots = [self.ballot("one", "direct"), self.ballot("two", "direct"), self.ballot("three", "adjacent")]
+        result = score_reviews(self.root, ballots, aggregation="majority")
+        self.assertEqual(result["summaries"][0]["counts"]["accepted"], 1)
+        self.assertEqual(result["generated_screen_calibration"]["consensus_accepted"], 0)
+        self.assertEqual(score_reviews(self.root, ballots)["summaries"][0]["counts"]["disputed"], 1)
+        self.assertFalse(result["behavior_overlap_for_reviewed_offline_subset"])
+
     def test_only_double_reviewed_generated_references_reach_promptfoo(self):
         target = self.root / "cases.json"
         alice = self.ballot("alice", "direct")

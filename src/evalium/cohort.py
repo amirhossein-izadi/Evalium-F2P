@@ -12,6 +12,13 @@ EVIDENCE_SCHEMA = 4
 _generation_boundary = ContextVar("evalium_generation_boundary", default=None)
 
 
+def delivered(run):
+    """Only an evaluated behavioral flip with a passing regression panel qualifies."""
+    return (run.get("status") == "evaluated" and run.get("behavioral_candidate") is True
+            and run.get("p2p") is True and run.get("stable_flip", True) is True
+            and run.get("raw_flip", True) is True)
+
+
 def protocol_revision(refinement, has_writer_settings):
     # Older plans retain their recorded revision and remain resumable.
     if refinement == "hardening":
@@ -110,8 +117,15 @@ def recovery_record(case_dir, arms):
             runs = result["runs"]
             if [r.get("arm") for r in runs] != arms:
                 raise ValueError("Pair report has different arms than the cohort")
+            if any(r.get("instance", case_dir.name) != case_dir.name for r in runs):
+                raise ValueError("Recovered arm belongs to another PR")
+            # Pre-Verified local pairs stored only the two boolean outcomes.
+            if "dataset_revision" not in record:
+                runs = [dict(status="evaluated", **r) if "status" not in r
+                        and type(r.get("p2p")) is bool and type(r.get("behavioral_candidate")) is bool
+                        else r for r in runs]
             record.update(phase="complete", status="ready", runs=runs,
-                          solved_by_arm={r["arm"]: bool(r.get("behavioral_candidate") and r.get("p2p")) for r in runs})
+                          solved_by_arm={r["arm"]: delivered(r) for r in runs})
         elif _never_dispatched(record):
             history = _restart_checkpoint(case_dir, record)
             history.mkdir()

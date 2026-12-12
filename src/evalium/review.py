@@ -145,6 +145,12 @@ def read_ballot(path, packet_id, items):
     for code, rating in data["ratings"].items():
         if code not in items:
             raise ValueError(f"Unknown review item {code}")
+        if "unrated" in rating:
+            if (rating["unrated"] not in {"unreviewable_source", "invalid_checklist", "invalid_response"}
+                    or rating.get("relation") != "uncertain" or rating.get("expectation_basis") != "unknown"
+                    or rating.get("failure_cause") != "uncertain"):
+                raise ValueError(f"Inconsistent unrated review for {code}")
+            continue
         if all(rating.get(k) is None for k in RUBRIC) and not rating.get("rationale") and not rating.get("behaviors"):
             continue
         if any(rating.get(k) not in choices for k, choices in RUBRIC.items()):
@@ -193,7 +199,9 @@ def validated_packet(experiment):
     return packet, key
 
 
-def score_reviews(experiment, ballots, *, promptfoo_tests=None):
+def score_reviews(experiment, ballots, *, promptfoo_tests=None, aggregation="unanimous"):
+    if aggregation not in {"unanimous", "majority"}:
+        raise ValueError("Unknown semantic aggregation")
     packet, key = validated_packet(experiment)
     voters = {}
     for path in ballots:
@@ -207,7 +215,11 @@ def score_reviews(experiment, ballots, *, promptfoo_tests=None):
     for code, owners in key["owners"].items():
         votes = {name: ballot[code] for name, ballot in voters.items() if code in ballot}
         decisions = {v["decision"] for v in votes.values()}
-        if len(decisions) > 1:
+        majority = next((label for label in ("accepted", "rejected")
+                         if sum(v["decision"] == label for v in votes.values()) * 2 > len(voters)), None)
+        if aggregation == "majority" and majority is not None:
+            decision = majority
+        elif len(decisions) > 1:
             decision = "disputed"
         elif len(votes) < len(voters) or not votes:
             decision = "pending"
@@ -220,9 +232,9 @@ def score_reviews(experiment, ballots, *, promptfoo_tests=None):
                 generated[group] = decision
             if decision == "accepted":
                 # Only behavior labels on which the submitted reviewers agree.
-                sets = [set(v["behaviors"]) for v in votes.values()]
+                sets = [set(v["behaviors"]) for v in votes.values() if v["decision"] == "accepted"]
                 labels[group].update(set.intersection(*sets))
-                if any(s != sets[0] for s in sets):
+                if len(sets) != len(voters) or any(s != sets[0] for s in sets):
                     unknown.add(group)
             elif decision != "rejected":
                 unknown.add(group)
@@ -264,6 +276,6 @@ def score_reviews(experiment, ballots, *, promptfoo_tests=None):
     calibration, references = calibrate(outcomes, key["owners"], voters)
     if promptfoo_tests is not None:
         export_promptfoo_tests(promptfoo_tests, packet, references)
-    return {"packet_id": key["packet_id"], "reviewers": list(voters), "items": outcomes,
+    return {"packet_id": key["packet_id"], "aggregation": aggregation, "reviewers": list(voters), "items": outcomes,
             "generated_screen_calibration": calibration,
             "summaries": summaries, "behavior_overlap_for_reviewed_offline_subset": overlaps}

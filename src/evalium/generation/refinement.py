@@ -89,7 +89,7 @@ def refine_arm(source, sandbox, provider, output, arm, draft, settings):
     reviewer.attempts.append(anchor)
     reviewer.save_screening()
 
-    guided = arm in {"guided", "guided_context", "contrast", "judge", "repair", "review"}
+    guided = arm in {"guided", "guided_context", "guided_focused", "contrast", "judge", "repair", "review"}
     holes = draft.targets["lines"]["targets"] if guided else []
     missing_arcs = draft.targets["branches"]["targets"] if guided else []
     predicates = changed_predicates(sandbox.case.head, sandbox.changed) if arm == "contrast" else []
@@ -111,7 +111,8 @@ def refine_arm(source, sandbox, provider, output, arm, draft, settings):
     if draft.repair is not None and arm in {"repair", "review", "judge"}:
         prompt += "\nBase-revision usage and draft diagnosis:\n" + json.dumps(draft.repair, ensure_ascii=False)
 
-    if settings.focused_context:
+    focused = settings.focused_context or arm == "guided_focused"
+    if focused:
         usage = "Unavailable."
         if digest := draft.provenance.get("draft_base_usage_sha256"):
             base_usage = (output.parent / "draft" / "base-usage.json").read_bytes()
@@ -151,7 +152,7 @@ def refine_arm(source, sandbox, provider, output, arm, draft, settings):
                 "draft_sha256": draft.candidate["sha256"],
                 **draft.provenance,
                 "revision_conversation": branch.id.hex,
-                **({"revision_context": "focused"} if settings.focused_context else {}),
+                **({"revision_context": "focused"} if focused else {}),
                 "common_coverage_targets": draft.targets,
                 "uncovered_changed_lines_shown": holes or [],
                 "uncovered_changed_branches_shown": missing_arcs,

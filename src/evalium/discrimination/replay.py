@@ -10,6 +10,7 @@ from pathlib import Path
 
 from ..case import Instance, prepare, sha
 from ..developer_selectors import developer_panel, frozen_patch_paths
+from ..generation.edit_identity import tree_id
 from ..images import reported_image_pin
 from ..sandbox import Sandbox
 from ..study import VERIFIED_PARQUET_SHA256, compare_instance, read_frozen
@@ -49,14 +50,29 @@ def shared_feedback_edit(snapshot, edits):
         file = (snapshot / path).resolve()
         if not file.is_relative_to(snapshot.resolve()):
             raise ValueError("Invalid feedback edit path")
-        if file.is_file() and sha(path.encode() + b"\0" + file.read_bytes()) == digest:
+        if not file.is_file():
+            continue
+        content = file.read_bytes()
+        if digest.startswith("ast:"):
+            try:
+                if tree_id(path, content) == digest:
+                    return True
+            except (SyntaxError, ValueError, RecursionError):
+                # An unreadable variant cannot demonstrate independence.
+                return True
+        elif sha(path.encode() + b"\0" + content) == digest:
             return True
     return False
 
 
 def feedback_edit_keys(report):
-    return {(edit["path"], edit["id"]) for evidence in ("review_conversion", "hardening")
-            for edit in report.get(evidence, {}).get("offered_edits", [])}
+    edits = set()
+    for evidence in ("review_conversion", "hardening", "behavioral_selection"):
+        for edit in report.get(evidence, {}).get("offered_edits", []):
+            edits.add((edit["path"], edit["id"]))
+            if "tree_id" in edit:
+                edits.add((edit["path"], edit["tree_id"]))
+    return edits
 
 
 def measure(sandbox, panel_path, frozen, entries, developer=None):
@@ -69,8 +85,12 @@ def measure(sandbox, panel_path, frozen, entries, developer=None):
             panel["instance"], panel["base_commit"], panel["patch_sha256"]):
         raise ValueError("Panel targets a different production revision")
     witness = panel_file(panel_path.parent, panel["witness"], panel["witness_sha256"])
+    if any(row["candidate_sha256"] == sha(witness) for row in entries):
+        raise ValueError("Panel witness duplicates a frozen candidate")
     ids = [v["id"] for v in panel["variants"]]
     roles = {v["role"] for v in panel["variants"]}
+    if len({v["sha256"] for v in panel["variants"]}) != len(ids):
+        raise ValueError("Duplicate panel patches cannot count as independent variants")
     if len(set(ids)) != len(ids) or roles != {"accepted_control", "partial_fix"}:
         raise ValueError("Expected distinct variants with partial fixes and an accepted control")
     report = {"instance": task.instance_id, "base_commit": task.base_commit,
@@ -123,12 +143,24 @@ def measure(sandbox, panel_path, frozen, entries, developer=None):
             # Original head line coordinates do not describe a variant.
             replay.changed = {}
             panel_obs = replay.observe("head", b"", "panel")
+            if panel_obs["status"] != "passed":
+                result.update(status="calibration_failed", calibration_reason="preexisting_panel_failed",
+                              preexisting_panel=panel_obs, witness=[], witness_outcome="not_run")
+                continue
             witness_obs = [replay.observe("head", witness) for _ in range(PANEL_REPEATS)]
             result.update(preexisting_panel=panel_obs, witness=witness_obs)
             expected = "accepted" if variant["role"] == "accepted_control" else "rejected"
             witness_test = witness_reference["observations"][0].get("test")
-            if panel_obs["status"] != "passed" or outcome(witness_obs, witness_test) != expected:
+            observed = outcome(witness_obs, witness_test)
+            result["witness_outcome"] = observed
+            if observed != expected:
                 result["status"] = "calibration_failed"
+                if observed == "inconclusive":
+                    result["calibration_reason"] = "witness_inconclusive"
+                elif expected == "rejected":
+                    result["calibration_reason"] = "partial_survived_witness"
+                else:
+                    result["calibration_reason"] = "control_rejected_by_witness"
                 continue
             result["status"] = "calibrated"
             for source, row in candidates:

@@ -137,6 +137,9 @@ def status(root, *, timeline=False, instance=None):
             conn.row_factory = sqlite3.Row
             yield from conn.execute("SELECT * FROM spans ORDER BY start_ns")
     tokens = Counter()
+    provider_errors = Counter()
+    tool_errors = Counter()
+    cache_known = Counter()
     costs = Counter()
     auxiliary_calls = Counter()
     jobs = Counter()
@@ -164,6 +167,8 @@ def status(root, *, timeline=False, instance=None):
             open_spans.append({**item, "elapsed_s": round((time.time_ns() - row["start_ns"]) / 1e9, 3)})
         if row["state"] in {"interrupted", "error"} or attrs.get("outcome") in {"error", "timeout", "runner_error", "preflight_failed", "no_preexisting_test_found", "control_failed", "interrupted_generation"}:
             issues.append(item)
+        if row["name"].startswith("tool.") and row["state"] == "error":
+            tool_errors[(row["name"], attrs.get("error_type", "unknown"))] += 1
         if row["name"] == "sandbox.observe" and "outcome" in attrs:
             observations[attrs["outcome"]] += 1
         if row["name"] == "instance" and "outcome" in attrs:
@@ -178,10 +183,24 @@ def status(root, *, timeline=False, instance=None):
             if "estimated_cost_usd" in attrs:
                 costs["llm_estimated_usd"] += attrs["estimated_cost_usd"]
             calls["started"] += 1
+            if row["state"] == "error" and attrs.get("dispatched"):
+                provider_errors[attrs.get("error_type", "unknown")] += 1
             if attrs.get("dispatched"):
                 calls["dispatched"] += 1
                 if "input_tokens" not in attrs or "output_tokens" not in attrs:
                     calls["without_complete_usage"] += 1
+                else:
+                    # Missing cache metadata is unknown, never zero. Reasoning
+                    # belongs to output and must not be added a second time.
+                    read, write = attrs.get("cache_read_tokens"), attrs.get("cache_write_tokens")
+                    if read is None or write is None:
+                        cache_known["missing_cache_calls"] += 1
+                    elif min(read, write) < 0 or read + write > attrs["input_tokens"]:
+                        cache_known["inconsistent_cache_calls"] += 1
+                    else:
+                        cache_known.update(measured_calls=1, cache_read=read, cache_write=write,
+                                           uncached=attrs["input_tokens"] - read - write,
+                                           output=attrs["output_tokens"])
             if attrs.get("block_reason"):
                 calls["blocked"] += 1
             for key in ("input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens", "reasoning_tokens"):
@@ -201,5 +220,16 @@ def status(root, *, timeline=False, instance=None):
     return {**({"timeline": history} if timeline else {}), "attempts": len(attempts), "spans": sum(counts.values()),
             "worker_lock_held": owned, "operations": dict(counts), "disk_free_bytes": shutil.disk_usage(root).free,
             "open_spans": open_spans, "instance_outcomes": dict(jobs), "sandbox_outcomes": dict(observations),
+            "tool_errors": [{"operation": tool, "error_type": cause, "count": count}
+                            for (tool, cause), count in sorted(tool_errors.items())],
+            "llm_dispatch_errors": dict(provider_errors), "cache_breakdown": dict(cache_known),
             "llm_calls": dict(calls), "auxiliary_calls": dict(auxiliary_calls), "costs": dict(costs), "reported_tokens": dict(tokens), "last_issues": list(issues),
             "last_activity_ns": last}
+
+def execution_summary(root):
+    """Operational counts over all attempts, separate from frozen PR verdicts."""
+    snapshot = status(root)
+    return {key: snapshot[key] for key in (
+        "llm_calls", "llm_dispatch_errors", "tool_errors", "cache_breakdown",
+        "reported_tokens", "costs", "sandbox_outcomes", "instance_outcomes",
+    )}

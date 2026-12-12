@@ -8,12 +8,12 @@ from pydantic import Field
 
 from ...observability import span
 from .feedback import Feedback
-from .pagination import read_source_page
+from .pagination import DEFAULT_PAGE_LINES, LINE_REQUEST, read_source_page
 
 
 class ReadIssue(Action):
     start: int = Field(default=1, ge=1, description="First issue line to read")
-    lines: int = Field(default=100, ge=1, le=100, description="Number of lines to read")
+    lines: int = Field(default=DEFAULT_PAGE_LINES, ge=1, description=LINE_REQUEST)
     column: int = Field(default=1, ge=1, description="First character column for a long line")
 
 

@@ -169,3 +169,44 @@ class CohortTests(unittest.TestCase):
                 args.instances = ["b", "a"]
                 with self.assertRaisesRegex(ValueError, "original cohort"):
                     verified(args, output)
+
+
+def test_timeout_preserves_typed_cause_and_usage_gap_without_replaying(tmp_path):
+    from contextlib import nullcontext
+    from uuid import uuid4
+
+    from openhands.sdk.conversation.exceptions import ConversationRunError
+    from openhands.sdk.llm.exceptions.types import LLMTimeoutError
+
+    from evalium.results import summarize
+    from evalium.verified import evaluate_instance
+
+    root = tmp_path / "pr"
+    write_json(tmp_path / "cohort.json", {"instances": ["pr"], "arms": ["baseline", "guided"],
+                                          "model": "m", "dataset_revision": DATASET_REVISION})
+    sandbox = SimpleNamespace(provisioning={}, image="official",
+                              observe=lambda side, *_: {"status": "passed", "revision": side})
+    args = SimpleNamespace(cache=tmp_path, pull=False, image_source="published", image_policy="cached",
+                           control=None, contrast=False, contrast_mode=None, base_examples=True, prompt_profile="testing")
+
+    def timeout(*args, **kwargs):
+        mark_generation_dispatch()
+        (root / "draft").mkdir()
+        write_json(root / "draft/usage.json", {"model": "m", "usage_complete": False, "dispatch_count": 9,
+                   "calls": [{}] * 8, "reported_subtotal_usd_without_cache_discount": 0.02})
+        raise ConversationRunError(uuid4(), LLMTimeoutError("private-provider-payload"))
+
+    with (patch("evalium.verified.prepare_verified", return_value=nullcontext(("official", sandbox, [{}]))),
+          patch("evalium.benchmark.run_paired", side_effect=timeout) as paired):
+        record = evaluate_instance(args, {"instance_id": "pr", "base_commit": "base", "patch": "fix"},
+                                   root, object(), None)
+    paired.assert_called_once()
+    assert not retryable_before_generation(record)
+    assert "private-provider-payload" not in (root / "result.json").read_text()
+    summary = summarize(tmp_path)
+    row, = summary["instances"]
+    assert row["error_type"] == "ConversationRunError"
+    assert row["conversation_cause"] == "LLMTimeoutError"
+    assert row["stage_usage"]["draft"]["dispatches_without_usage"] == 1
+    assert ["pr", "draft"] in summary["missing_usage_records"]
+    assert summary["known_estimated_usd"] == 0.02

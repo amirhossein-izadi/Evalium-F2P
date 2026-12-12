@@ -13,7 +13,7 @@ from ..environments.mirror import is_sha256
 from ..environments.swebench import require_swebench
 from ..images import ImagePin
 from ..observability import recording, span
-from ..observability.journal import worker_digest
+from ..observability.journal import execution_summary, worker_digest
 from ..results import compare_models
 from ..study import compare_developer, freeze, read_frozen
 from ..verified import verified
@@ -53,9 +53,19 @@ def _validate_resume_pins(path, pins):
             raise ValueError(f"Experiment image pin for {instance} differs from the recorded identity")
 
 
-def run_experiment(path, output, cache, secrets_file, resume, *, schedule=None, seed_pins=None, jobs=None):
+def prepare_experiment(path, cache, *, seed_pins=None, jobs=None, selection=None):
+    """Use the same pre-dispatch validation for dry runs, execution and resume."""
     plan, panels, manifest = load_experiment(path)
+    if selection is not None:
+        from ..cohort_screen import prepare
+
+        assignment = prepare(selection, cache, panel_per_repo=0)
+        if assignment["instances"] != plan.instances:
+            raise ValueError("Manifest must match the preregistered instance IDs and their order")
+        manifest["selection_sha256"] = assignment["selection_sha256"]
     if jobs is not None:
+        if jobs < 1:
+            raise ValueError("jobs must be positive")
         manifest["jobs"] = jobs
     pins = None
     if seed_pins is not None:
@@ -67,6 +77,18 @@ def run_experiment(path, output, cache, secrets_file, resume, *, schedule=None, 
         for entry in pins.values():
             _pin_identity(entry)
         manifest["initial_image_pins_sha256"] = sha(raw)
+    return plan, panels, manifest, pins
+
+
+def run_experiment(path, output, cache, secrets_file, resume, *, schedule=None, seed_pins=None, jobs=None, selection=None):
+    plan, panels, manifest, pins = prepare_experiment(
+        path, cache, seed_pins=seed_pins, jobs=jobs, selection=selection,
+    )
+    if schedule is None and jobs is not None and jobs > 1:
+        from functools import partial
+        from .parallel import parallel_rows
+
+        schedule = partial(parallel_rows, jobs=jobs)
     require_swebench()
     output = output.resolve()
     with cohort_directory(output, resume, "experiment.json"):
@@ -82,12 +104,14 @@ def run_experiment(path, output, cache, secrets_file, resume, *, schedule=None, 
         if not resume:
             write_json(manifest_path, manifest)
         with recording(output, resumed=resume, assigned=len(plan.instances)) as trace:
-            result = execute_models(plan, panels, output, cache, secrets_file, schedule=schedule)
+            result = execute_models(plan, panels, output, cache, secrets_file, schedule=schedule, jobs=jobs or 1)
+            result["execution_all_attempts"] = execution_summary(output)
+            write_json(output / "results.json", result)
             trace["outcome"] = result["stage"]
             return 0 if result.get("machine_stage") == "complete" else 1
 
 
-def execute_models(plan, panels, output, cache, secrets_file, *, schedule=None):
+def execute_models(plan, panels, output, cache, secrets_file, *, schedule=None, jobs=1):
     report = {"models": {}, "panels": {}, "stage": "generation"}
     report_path = output / "results.json"
     write_json(report_path, report)
@@ -150,11 +174,11 @@ def execute_models(plan, panels, output, cache, secrets_file, *, schedule=None):
                       pre_generation_retries_pending=pending)
         write_json(report_path, report)
         if candidates:
-            report["partial_evaluation"] = evaluate_partial(candidates, plan, output, cache)
+            report["partial_evaluation"] = evaluate_partial(candidates, plan, output, cache, jobs=jobs)
             write_json(report_path, report)
         return report
     if sealed:
-        return evaluate_frozen(plan, panels, output, cache, report, complete)
+        return evaluate_frozen(plan, panels, output, cache, report, complete, jobs=jobs, secrets_file=secrets_file)
     if not candidates:
         report["stage"] = "no_candidates"
         if panels and plan.compare_originals:
@@ -162,10 +186,10 @@ def execute_models(plan, panels, output, cache, secrets_file, *, schedule=None):
         write_json(report_path, report)
         return report
     publish_stage(frozen, lambda stage: freeze(candidates, stage, cache))
-    return evaluate_frozen(plan, panels, output, cache, report, complete)
+    return evaluate_frozen(plan, panels, output, cache, report, complete, jobs=jobs, secrets_file=secrets_file)
 
 
-def evaluate_partial(candidates, plan, output, cache):
+def evaluate_partial(candidates, plan, output, cache, *, jobs=1):
     """Freeze terminal candidates without sealing slots that still need generation."""
     fingerprints = [
         [source.relative_to(output).as_posix(), sha((source / "report.json").read_bytes()),
@@ -190,12 +214,12 @@ def evaluate_partial(candidates, plan, output, cache):
     if plan.compare_originals:
         dest = root / "developer"
         dataset = cache / "verified.parquet"
-        publish_stage(dest, lambda stage: compare_developer(frozen, dataset, stage, cache, "", official=True))
+        publish_stage(dest, lambda stage: compare_developer(frozen, dataset, stage, cache, "", official=True, jobs=jobs))
         result["developer_comparison"] = (dest / "comparison.json").relative_to(output).as_posix()
     return result
 
 
-def evaluate_frozen(plan, panels, output, cache, report, complete):
+def evaluate_frozen(plan, panels, output, cache, report, complete, *, jobs=1, secrets_file=None):
     """Run post-generation measurements against already sealed candidates."""
     frozen = output / "frozen"
     report_path = output / "results.json"
@@ -206,7 +230,7 @@ def evaluate_frozen(plan, panels, output, cache, report, complete):
     comparisons = []
     if plan.compare_originals:
         dest = output / "developer"
-        publish_stage(dest, lambda stage: compare_developer(frozen, dataset, stage, cache, "", official=True))
+        publish_stage(dest, lambda stage: compare_developer(frozen, dataset, stage, cache, "", official=True, jobs=jobs))
         comparisons = json.loads((dest / "comparison.json").read_text())
         report["developer_status"] = {r["instance"]: r["status"] for r in comparisons}
         complete = complete and all(r["status"] == "evaluated" for r in comparisons)
@@ -245,13 +269,22 @@ def evaluate_frozen(plan, panels, output, cache, report, complete):
     leakage = audit_experiment(output, cache=cache)
     write_json(output / "leakage-audit.json", leakage)
     report["leakage_audit"] = {"status": leakage["status"], "hits": len(leakage["hits"]),
+                              "developer_markers_checked": leakage.get("developer_markers_checked"),
+                              "marker_scope": leakage.get("marker_scope"),
+                              "possible_public_derivations": len(leakage.get("review_hints", [])),
                               "scanned_files": leakage["scanned_files"],
                               "public_source_matches": len(leakage["public_source_matches"])}
     if leakage["status"] != "clean":
         complete = False
+    if getattr(plan, "semantic_judges", ()) and packet["items"]:
+        from .semantic import review_frozen
+
+        report["stage"] = "semantic_review"
+        write_json(report_path, report)
+        report["semantic_review"].update(review_frozen(plan, output, secrets_file))
     report["machine_stage"] = "complete" if complete else "complete_with_gaps"
     report["stage"] = (
-        "awaiting_review" if report.get("semantic_review", {}).get("status") == "awaiting_review"
+        "awaiting_review" if report["semantic_review"]["status"] in {"awaiting_review", "needs_adjudication"}
         else report["machine_stage"]
     )
     write_json(report_path, report)

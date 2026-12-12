@@ -259,3 +259,52 @@ def test_added_public_keyword_is_diagnostic_only(tmp_path, issue, import_path, e
     assert ("api_failure_evidence" in score) == expected
     if expected:
         assert score["api_failure_evidence"]["path"] == "pkg/api/_impl.py"
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_paired_focus_changes_only_guided_history(tmp_path, reverse):
+    from evalium.benchmark import generation_arms
+
+    for path in ("base", "head"):
+        root = tmp_path / path
+        root.mkdir()
+        (root / "feature.py").write_text("# ONLY_IN_DRAFT_TOOL_HISTORY\n")
+    case = SimpleNamespace(base=tmp_path / "base", head=tmp_path / "head", patch="Public patch.",
+                           instance=SimpleNamespace(context=["feature.py"], issue="Return the value."))
+    sandbox = Mock(case=case, changed={"feature.py": {2, 3}})
+    sandbox.verify.side_effect = lambda _source, repeats: reference_verdict(_observations(repeats), None)
+    provider = Provider("gpt-4o-mini", SecretStr("fixture"), {})
+    flags = ["check_test", "paired_focus"]
+    arms = generation_arms(writer_interventions=flags)
+    assert arms == ["baseline", "guided", "guided_focused"]
+    if reverse:
+        arms[1:] = arms[:0:-1]
+    requests = []
+    with patch("openhands.sdk.llm.llm.litellm_completion", side_effect=_request_response(requests)):
+        histories = generate_pair(sandbox, provider, tmp_path, arms=arms, writer_interventions=flags,
+                                  dispatch_limit=4, draft_dispatch_limit=4, feedback_policy="structured")
+    assert len(requests) == 6
+    assert histories["baseline"] == histories["guided"] == histories["guided_focused"]
+    protocols = {}
+    for arm, request in zip(arms, requests[3:], strict=True):
+        stage = tmp_path / arm
+        protocols[arm] = json.loads((stage / "protocol.json").read_text())
+        assert "focused_refinement.md" in protocols[arm]["prompts"]["asset_sha256"]
+        messages = str(request["messages"])
+        assert ("ONLY_IN_DRAFT_TOOL_HISTORY" in messages) == (arm != "guided_focused")
+        assert ('"line": 3' in messages) == (arm != "baseline")
+        assert "frozen draft bytes" in messages
+        assert json.loads((stage / "usage.json").read_text())["dispatch_limit"] == 4
+    a, b = protocols["guided"], protocols["guided_focused"]
+    assert b["revision_prompt"].endswith(a["revision_prompt"])
+    for key in ("draft_sha256", "draft_conversation", "common_coverage_targets"):
+        assert a[key] == b[key]
+    from evalium.leakage.inventory import _verify_paired_focus
+    _verify_paired_focus(tmp_path)
+    b["draft_sha256"] = "mismatched"
+    (tmp_path / "guided_focused/protocol.json").write_text(json.dumps(b))
+    with pytest.raises(ValueError, match="paired refinement"):
+        _verify_paired_focus(tmp_path)
+    for invalid in ("focused_refinement", "coverage_context", "skip_saturated"):
+        with pytest.raises(ValueError):
+            generation_arms(writer_interventions=[invalid, "paired_focus"])

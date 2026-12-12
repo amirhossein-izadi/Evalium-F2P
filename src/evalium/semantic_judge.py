@@ -20,7 +20,8 @@ from .generation.tools.feedback import Feedback
 from .observability import span
 from .provider import Provider
 from .artifacts import write_json
-from .review import RUBRIC, validated_packet
+from .review import RUBRIC, fingerprint, validated_packet
+from .review_checkpoint import ReviewJournal, reservation, review_lock
 
 
 class Scenario(BaseModel):
@@ -66,14 +67,14 @@ def _instructions(name):
     return files("evalium.generation.prompts").joinpath(name).read_text()
 
 
-def _call(llm, instructions, payload, tool):
+def _call(llm, instructions, payload, tool, *, auto=False):
     response = llm.generate(
         messages=[
             Message(role="system", content=instructions),
             Message(role="user", content=json.dumps(payload, ensure_ascii=False)),
         ],
         tools=[tool],
-        tool_choice={"type": "function", "function": {"name": tool.name}},
+        tool_choice="auto" if auto else {"type": "function", "function": {"name": tool.name}},
     )
     calls = response.message.tool_calls or []
     if len(calls) != 1 or calls[0].name != tool.name:
@@ -102,13 +103,13 @@ def parse_checklist(arguments, issue_lines):
     return {"status": "ok", "scenarios": valid, "blind_expected": blind}
 
 
-def build_checklist(llm, issue):
+def build_checklist(llm, issue, *, auto=False):
     instructions = _instructions("scenario_checklist.md")
     lines = issue.splitlines()
     with span("judge.checklist"):
         (tool,) = RecordChecklistTool.create()
         arguments, response = _call(llm, instructions,
-                                    {"issue_lines": dict(enumerate(lines, 1))}, tool)
+                                    {"issue_lines": dict(enumerate(lines, 1))}, tool, auto=auto)
     result = parse_checklist(arguments or {}, lines)
     return {**result, "prompt_sha256": sha256(instructions.encode()).hexdigest(),
             "response_id": getattr(response, "id", None)}
@@ -127,6 +128,8 @@ def parse_rating(arguments):
     if (rating.relation not in RUBRIC["relation"]
             or rating.expectation_basis not in RUBRIC["expectation_basis"]
             or rating.failure_cause not in RUBRIC["failure_cause"]):
+        return None
+    if any(not label.strip() for label in rating.behaviors) or not rating.rationale.strip():
         return None
     return rating
 
@@ -148,23 +151,42 @@ def blind_payload(problem, item, checklist):
             "test_source": ast.unparse(method), "base_exception": error}
 
 
-def judge_experiment(experiment_dir, provider: Provider, reviewer="deepseek-judge"):
+def judge_experiment(experiment_dir, provider: Provider, reviewer="deepseek-judge", *,
+                     output_dir=None, budget_usd=None, resume=True, tool_choice="forced"):
     experiment_dir = Path(experiment_dir)
+    if tool_choice not in {"auto", "forced"} or not reviewer.strip():
+        raise ValueError("Invalid semantic reviewer or tool choice")
     packet, key = validated_packet(experiment_dir)
-    llm = create_model(provider)
-    llm._call_limit = 3 * (len(packet["problems"]) + len(packet["items"])) + 10
+    output = Path(output_dir) if output_dir is not None else experiment_dir / "review"
     instructions = _instructions("semantic_judge.md")
+    settings = provider.runtime_settings()
+    identity = {"packet": key["packet_id"], "freeze": key.get("freeze_digest"),
+                "model": provider.model, "reviewer": reviewer, "tool_choice": tool_choice,
+                "settings": settings if isinstance(settings, dict) else {},
+                "pricing": provider.pricing if isinstance(provider.pricing, dict) else {},
+                "instructions": instructions, "checklist": _instructions("scenario_checklist.md"),
+                "schema": [RatingAction.model_json_schema(), ChecklistAction.model_json_schema()]}
+    required = reservation(provider, len(packet["problems"]) + len(packet["items"]), budget_usd)
+    with review_lock(output):
+        journal = ReviewJournal(output, identity, resume)
+        return _judge(packet, key, provider, reviewer, output, instructions, journal, required, tool_choice)
 
+
+def _judge(packet, key, provider, reviewer, output, instructions, journal, required, tool_choice):
+    llm = create_model(provider)
+    options = {"auto": True} if tool_choice == "auto" else {}
     checklists = {}
     for instance, problem in packet["problems"].items():
-        checklists[instance] = build_checklist(llm, problem["issue"])
+        checklists[instance] = journal.execute(
+            llm, "issue:" + instance, lambda: build_checklist(llm, problem["issue"], **options)
+        )
 
     (tool,) = RecordRatingTool.create()
     ratings, details = {}, {}
     for code, item in sorted(packet["items"].items()):
         problem = packet["problems"][item["instance"]]
         checklist = checklists[item["instance"]]
-        response = rating = None
+        response_id = rating = None
         status = "invalid_response"
         try:
             payload = blind_payload(problem, item, checklist)
@@ -174,20 +196,27 @@ def judge_experiment(experiment_dir, provider: Provider, reviewer="deepseek-judg
             if checklist["status"] != "ok":
                 status = "invalid_checklist"
             else:
-                with span("judge.rating", instance=item["instance"]):
-                    arguments, response = _call(llm, instructions, payload, tool)
-                rating = parse_rating(arguments or {})
+                def request():
+                    with span("judge.rating", instance=item["instance"]):
+                        arguments, response = _call(llm, instructions, payload, tool, **options)
+                    parsed = parse_rating(arguments or {})
+                    return {"rating": parsed.model_dump() if parsed else None,
+                            "response_id": getattr(response, "id", None)}
+
+                record = journal.execute(llm, "rating:" + code + ":" + fingerprint(payload), request)
+                response_id = record["response_id"]
+                rating = parse_rating(record["rating"] or {})
                 if rating and set(rating.scenario_ids) - {s["id"] for s in checklist["scenarios"]}:
                     rating = None
         if rating is None:
-            ratings[code] = {"relation": "uncertain", "expectation_basis": "unknown",
+            ratings[code] = {"unrated": status, "relation": "uncertain", "expectation_basis": "unknown",
                              "failure_cause": "uncertain", "behaviors": ["insufficient_evidence"],
                              "rationale": {
                                  "unreviewable_source": "Blind review requires one parseable test method.",
                                  "invalid_checklist": "The issue checklist could not be grounded in the issue.",
                                  "invalid_response": "The judge returned a missing or invalid rating.",
                              }[status]}
-            details[code] = {"status": status, "response_id": getattr(response, "id", None)}
+            details[code] = {"status": status, "response_id": response_id}
         else:
             ratings[code] = {
                 "relation": rating.relation,
@@ -199,32 +228,32 @@ def judge_experiment(experiment_dir, provider: Provider, reviewer="deepseek-judg
             details[code] = {"status": "rated", "confidence": rating.confidence,
                              "readability": rating.readability,
                              "scenario_ids": rating.scenario_ids,
-                             "response_id": getattr(response, "id", None)}
+                             "response_id": response_id}
 
     ballot = {"packet_id": key["packet_id"], "reviewer": reviewer, "ratings": ratings}
-    write_json(experiment_dir / "review" / "judge-ballot.json", ballot)
-    write_json(experiment_dir / "review" / "scenario-checklist.json", {
+    write_json(output / "judge-ballot.json", ballot)
+    write_json(output / "scenario-checklist.json", {
         "packet_id": key["packet_id"], "checklists": checklists,
         "prompt_sha256": sha256(instructions.encode()).hexdigest(),
     })
-    usage = getattr(getattr(llm, "metrics", None), "token_usages", []) or []
-    totals = {name: sum(getattr(row, name, 0) or 0 for row in usage) for name in
-              ("prompt_tokens", "completion_tokens", "cache_read_tokens", "cache_write_tokens", "reasoning_tokens")}
+    usage = journal.usage()
+    totals = usage["reported_token_totals"]
     prompt_rate = provider.token_rate("prompt")
     completion_rate = provider.token_rate("completion")
     estimate = None
-    if prompt_rate is not None and completion_rate is not None:
+    if usage["usage_complete"] and prompt_rate is not None and completion_rate is not None:
         estimate = totals["prompt_tokens"] * prompt_rate + totals["completion_tokens"] * completion_rate
+        estimate += usage["dispatches"] * (provider.token_rate("request") or 0)
     summary = {
         "reviewer": reviewer,
-        "evidence_protocol": "blind-method-v3",
+        "evidence_protocol": "blind-method-v4", "tool_choice": tool_choice,
+        "packet_id": key["packet_id"], "reserved_cost_usd": required,
         "model": provider.model,
         "items": len(ratings),
         "invalid_responses": sum(row["status"] == "invalid_response" for row in details.values()),
         "unrated_by_reason": {reason: sum(row["status"] == reason for row in details.values())
                               for reason in sorted({r["status"] for r in details.values()} - {"rated"})},
-        "dispatches": len(getattr(llm, "_dispatches", [])),
-        "reported_token_totals": totals,
+        **usage,
         "estimated_cost_usd_without_cache_discount": estimate,
         "details": details,
     }
@@ -232,15 +261,19 @@ def judge_experiment(experiment_dir, provider: Provider, reviewer="deepseek-judg
                                if row["relation"] == "direct"
                                and row["expectation_basis"] in {"issue", "documented_api", "preexisting_behavior"}
                                and row["failure_cause"] == "intended_behavior")
-    summary["uncertain"] = sum(1 for row in ratings.values()
-                                if row["relation"] == "uncertain" or row["failure_cause"] == "uncertain"
-                                or row["expectation_basis"] == "unknown")
-    summary["rejected"] = len(ratings) - summary["accepted"] - summary["uncertain"]
+    summary["unrated"] = sum(summary["unrated_by_reason"].values())
+    summary["uncertain"] = sum(
+        1 for row in ratings.values() if "unrated" not in row and (
+            row["relation"] == "uncertain" or row["failure_cause"] == "uncertain"
+            or row["expectation_basis"] == "unknown"
+        )
+    )
+    summary["rejected"] = len(ratings) - summary["accepted"] - summary["uncertain"] - summary["unrated"]
     for origin in ("generated", "developer"):
         codes = {code for code, owners in key.get("owners", {}).items() if any(o["origin"] == origin for o in owners)}
         summary.setdefault("readability_by_origin", {})[origin] = {
             label: sum(details[code].get("readability", "uncertain") == label for code in codes)
             for label in ("clear", "requires_inference", "uncertain")
         }
-    write_json(experiment_dir / "review" / "judge-report.json", summary)
+    write_json(output / "judge-report.json", summary)
     return summary

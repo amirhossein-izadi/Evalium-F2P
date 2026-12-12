@@ -140,6 +140,31 @@ class GroundedWriterTests(unittest.TestCase):
         self.assertIn("client.send(1)", reader(InspectSource(path=match["path"])).payload)
         self.assertIn("outside", reader(InspectSource(path="tests/test_added.py", revision="head")).payload)
 
+    def test_nested_package_lookup_uses_base_markers_and_preserves_scope(self):
+        path = "packages/component/code/feature/client.py"
+        self.write(self.base, "packages/component/code/feature/__init__.py", "")
+        self.write(self.base, path, "class Client:\n    def send(self): return 1\n")
+        self.write(self.head, path, "class Client:\n    def send(self): return 2\n")
+        self.write(self.head, "packages/component/code/feature/hidden.py", "def secret(): pass")
+        index = SymbolIndex(self.base, self.head, [path])
+        for options in ({}, {"path": path}, {"revision": "head"}):
+            result = index.lookup("feature.client.Client.send", **options)
+            self.assertEqual([item["path"] for item in result["matches"]], [path])
+        self.assertFalse(index.lookup("other.client.Client.send", path=path)["matches"])
+        self.assertFalse(index.lookup("feature.hidden.secret", revision="head")["matches"])
+        self.assertFalse(index.lookup("client.Client.send", path=path)["matches"])
+
+    def test_duplicate_import_roots_surface_ambiguity(self):
+        paths = []
+        for prefix in ("one", "two"):
+            self.write(self.base, prefix + "/unit/__init__.py", "")
+            paths.append(prefix + "/unit/tasks.py")
+            self.write(self.base, paths[-1], "def run(): pass")
+        index = SymbolIndex(self.base, self.head, paths)
+        result = index.lookup("unit.tasks.run")
+        self.assertEqual(result["status"], "ambiguous")
+        self.assertEqual([item["path"] for item in result["matches"]], paths)
+
     def test_lookup_recovers_cross_module_routes(self):
         tool = EntryPoints(self.base, self.changed)
         result = json.loads(tool(FindEntryPoints(path="pkg/api.py", symbol="Client.send")).payload)
@@ -185,3 +210,38 @@ class GroundedWriterTests(unittest.TestCase):
         self.assertIn("find_entry_points", schemas)
         self.assertIn("symbol", schemas["read_source"]["properties"])
         self.assertIn("Client.send(self, item)", str(requests[1]["messages"]))
+
+
+def test_explicit_old_test_helpers_never_grant_head_access(tmp_path):
+    base, head = tmp_path / "base", tmp_path / "head"
+    path = "package/testing/utils.py"
+    for root in base, head:
+        (root / path).parent.mkdir(parents=True)
+        (root / path).write_text(f"class Helper:\n    def setup(self): return '{root.name}'\n")
+    index = SymbolIndex(base, head, [path])
+    assert index.lookup("package.testing.utils.Helper.setup")["matches"][0]["line"] == 2
+    assert index.lookup("Helper", path=path)["status"] == "found"
+    assert index.lookup("Helper", path=path, revision="head")["status"] == "path_outside_source_scope"
+    assert not index.lookup("package.testing.utils.Helper", revision="head")["matches"]
+    assert not index.lookup("Helper", path="../head/" + path)["matches"]
+    (base / "package/testing/leak.py").symlink_to(head / path)
+    assert not index.lookup("package.testing.leak.Helper")["matches"]
+
+
+def test_import_and_inherited_hints_are_not_declarations(tmp_path):
+    (tmp_path / "api.py").write_text(
+        "from other import format as show\n"
+        "class Root:\n    def render(self): pass\n"
+        "class Parent(Root): pass\nclass Child(Parent): pass\n"
+        "class Ambiguous(Root, Other): pass\nclass Cycle(Cycle): pass\n"
+    )
+    index = SymbolIndex(tmp_path, tmp_path, ["api.py"])
+    alias = index.lookup("show", path="api.py")
+    assert alias["status"] == "not_found"
+    assert alias["definition_hints"][0]["try_symbol"] == "other.format"
+    result = index.lookup("api.Child.render")
+    assert not result["matches"]
+    assert result["definition_hints"] == [{"kind": "possible_inherited_method", "path": "api.py",
+                                           "line": 3, "try_symbol": "Root.render"}]
+    for name in ("Ambiguous.render", "Cycle.render", "Child.missing"):
+        assert "definition_hints" not in index.lookup(name, path="api.py")

@@ -25,11 +25,31 @@ def production_path(path):
     )
 
 
-def _module_paths(symbol):
+def _base_helper(path):
+    # Identical scope to base line reads. Never add these files to head or nearby discovery.
+    return (not path.is_absolute() and not any(part.startswith(".") for part in path.parts)
+            and corpus_for(path) == "tests")
+
+
+def _package_root(base, path):
+    """Infer an import root only from a continuous chain of base package markers."""
+    folder = path.parent
+    while folder.parts:
+        marker = base / folder / "__init__.py"
+        try:
+            if marker.resolve() != marker or not marker.is_file():
+                break
+        except (OSError, RuntimeError):
+            return None
+        folder = folder.parent
+    return folder if folder != path.parent else None
+
+
+def _module_paths(symbol, roots):
     parts = symbol.split(".")
     for end in range(len(parts) - 1, 0, -1):
         module = Path(*parts[:end])
-        for prefix in (Path(), Path("src")):
+        for prefix in roots:
             yield prefix / module.with_suffix(".py")
             yield prefix / module / "__init__.py"
 
@@ -42,11 +62,16 @@ class SymbolIndex:
         self.roots = {"base": Path(base).resolve(), "head": Path(head).resolve()}
         self.allowed = {Path(path) for path in allowed if production_path(Path(path))}
         self.preferred = {Path(path) for path in preferred if production_path(Path(path))}
+        anchors = sorted(self.preferred or self.allowed)[:MAX_LOOKUPS]
+        inferred = {_package_root(self.roots["base"], path) for path in anchors}
+        self._prefixes = (Path(), Path("src"), *sorted(inferred - {None, Path(), Path("src")}))
         self._module = lru_cache(maxsize=MAX_LOOKUPS)(self._read_module)
         self._nearby = lru_cache(maxsize=2)(self._nearby)
 
     def _read_module(self, revision, path):
-        if not production_path(path) or (revision == "head" and path not in self.allowed):
+        if revision == "head" and path not in self.allowed:
+            return None, None
+        if not production_path(path) and not (revision == "base" and _base_helper(path)):
             return None, None
         return read_module_result(self.roots[revision], path)
 
@@ -54,11 +79,13 @@ class SymbolIndex:
         if any(not part.isidentifier() for part in symbol.split(".")):
             return {"revision": revision, "status": "invalid_symbol", "matches": []}
         if path is not None and (
-            not production_path(Path(path)) or revision == "head" and Path(path) not in self.allowed
+            (revision == "head" and Path(path) not in self.allowed)
+            or (revision == "base" and not (production_path(Path(path)) or _base_helper(Path(path))))
         ):
             return {"revision": revision, "status": "path_outside_source_scope", "matches": []}
         matches, seen_paths, seen_queries = [], set(), set()
         unindexed = {}
+        hints = []
         queries = deque([symbol])
         remaining = MAX_LOOKUPS
         while queries and remaining and len(matches) < MAX_MATCHES:
@@ -77,6 +104,11 @@ class SymbolIndex:
                     continue
                 module = module_name(relative)
                 bound = query.removeprefix(module + ".") if module else query
+                if bound == query and "." in query:
+                    prefix = _package_root(self.roots["base"], relative)
+                    if prefix and prefix.parts:
+                        package = module_name(relative.relative_to(prefix))
+                        bound = query.removeprefix(package + ".")
                 if not local_name and bound == query:
                     continue
                 for node in _declarations(tree, bound):
@@ -84,6 +116,10 @@ class SymbolIndex:
                     if key not in seen_paths and len(matches) < MAX_MATCHES:
                         seen_paths.add(key)
                         matches.append({"path": relative.as_posix(), **node})
+                if not matches and (path is not None or bound != query) and len(hints) < MAX_MATCHES:
+                    hint = _definition_hint(tree, relative, bound)
+                    if hint and hint not in hints:
+                        hints.append(hint)
                 if path is None and not matches and bound != query:
                     alias, _, tail = bound.partition(".")
                     target = imports(tree, relative).get(alias)
@@ -102,6 +138,8 @@ class SymbolIndex:
             "lookup_limit" if remaining == 0 else "not_found"
         )
         result = {"revision": revision, "status": status, "matches": matches}
+        if hints and not matches:
+            result["definition_hints"] = hints
         if unindexed:
             if status == "not_found":
                 result["status"] = "index_size_limit"
@@ -114,7 +152,7 @@ class SymbolIndex:
         if path is not None:
             yield Path(path), True
             return
-        qualified = tuple(dict.fromkeys(_module_paths(query)))
+        qualified = tuple(dict.fromkeys(_module_paths(query, self._prefixes)))
         yield from ((candidate, False) for candidate in qualified)
         if query.count(".") <= 1:
             # Class.method is also accepted as a local symbol in nearby modules.
@@ -146,6 +184,29 @@ class SymbolIndex:
                 return source_excerpt(read_rows(stream, start, count), start=start, count=count, end_line=end)
         except OSError:
             return {"source": "", "source_truncated": True, "next_start": match["line"]}
+
+
+def _definition_hint(tree, path, name):
+    """Cite static leads, without claiming a dynamic binding or executing target code."""
+    alias, _, member = name.partition(".")
+    target = imports(tree, path).get(alias)
+    if target and target != alias:
+        return {"kind": "import", "path": path.as_posix(),
+                "try_symbol": target + ("." + member if member else "")}
+    if not member or "." in member:
+        return None
+    classes = {node.name: node for node in tree.body if isinstance(node, ast.ClassDef)}
+    node = classes.get(alias)
+    visited = set()
+    while node and node.name not in visited and len(node.bases) == 1 and isinstance(node.bases[0], ast.Name):
+        visited.add(node.name)
+        node = classes.get(node.bases[0].id)
+        if node:
+            for child in node.body:
+                if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)) and child.name == member:
+                    return {"kind": "possible_inherited_method", "path": path.as_posix(),
+                            "line": child.lineno, "try_symbol": f"{node.name}.{member}"}
+    return None
 
 
 def _declarations(tree, name):
