@@ -133,6 +133,10 @@ def generate_pair(
         # turn's dispatch budget across both lets exploration starve submission.
         draft_dispatch_limit = TURNS * ITERATIONS_PER_TURN
     shared_repair = refinement_protocol == "repair_probe"
+    if "native_single_call" in writer_interventions and "single_submission" not in writer_interventions:
+        raise ValueError("native_single_call requires single_submission")
+    if "single_submission" in writer_interventions and "recover_submissions" not in writer_interventions:
+        raise ValueError("single_submission requires recover_submissions")
     quality = "draft_quality" in writer_interventions
     if "api_contracts" in writer_interventions and not quality:
         raise ValueError("api_contracts requires draft_quality")
@@ -150,6 +154,7 @@ def generate_pair(
     initial = CandidateReviewer(sandbox, draft_dir, guided=False, feedback_policy=feedback_policy,
                                 grounded_tools=grounded_tools, adaptive_writer=adaptive_writer,
                                 api_diagnostics=api_diagnostics)
+    initial.public_only = "public_surface" in writer_interventions
     initial.limit = 1
     check_test = "check_test" in writer_interventions
     histories = {}
@@ -171,6 +176,8 @@ def generate_pair(
             iterations_per_turn=max(ITERATIONS_PER_TURN, dispatch_limit, draft_dispatch_limit if direct_draft else 0),
         )
     ) as source:
+        source.agent.llm.evalium_native_single_call = "native_single_call" in writer_interventions
+        source.agent.llm.evalium_single_submission = "single_submission" in writer_interventions
         source.agent.llm.evalium_recover_submissions = "recover_submissions" in writer_interventions
         source.agent.llm._no_provider_reasoning = no_provider_reasoning
         source.agent.llm._call_limit = draft_dispatch_limit - int(shared_repair)

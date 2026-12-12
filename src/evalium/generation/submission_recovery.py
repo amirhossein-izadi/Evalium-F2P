@@ -46,3 +46,34 @@ def recover_submission(message):
         return message, None
     single = primary.model_copy(update={"arguments": arguments})
     return message.model_copy(update={"tool_calls": [single]}), record
+
+
+def _complete(call):
+    try:
+        args = json.loads(call.arguments, object_pairs_hook=_unique_fields)
+        if not isinstance(args, dict) or not args.keys() <= _FIELDS:
+            return False
+        SubmitTest(source=args["source"], behavior=args["behavior"])
+        return True
+    except (KeyError, ValueError, RecursionError):
+        return False
+
+
+def limit_submissions(message):
+    """Preserve the first complete proposal and all unrelated tool actions.
+
+    Apply only after unambiguous fragment recovery. Never rank by test outcome
+    or execute later alternatives. A malformed batch keeps a single SDK error.
+    """
+    calls = message.tool_calls or []
+    submissions = [call for call in calls if call.name == "submit_test"]
+    if len(submissions) < 2:
+        return message, None
+    selected = next((i for i, call in enumerate(submissions) if _complete(call)), 0)
+    keep = submissions[selected]
+    kept = [call for call in calls if call.name != "submit_test" or call is keep]
+    digests = [sha(call.arguments.encode()) for call in submissions]
+    return message.model_copy(update={"tool_calls": kept}), {
+        "kind": "single_submission", "selected": selected,
+        "returned": digests, "arguments_sha256": digests[selected],
+    }

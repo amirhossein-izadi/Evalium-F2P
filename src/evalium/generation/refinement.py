@@ -86,6 +86,7 @@ def refine_arm(source, sandbox, provider, output, arm, draft, settings):
                                  grounded_tools=settings.grounded_tools, adaptive_writer=settings.adaptive_writer,
                                  api_diagnostics=settings.api_diagnostics)
     interventions = draft.provenance.get("writer_interventions", ())
+    reviewer.public_only = "public_surface" in interventions
     reviewer.deduplicate = "deduplicate_submissions" in interventions
     v2 = arm == "judge" and "hardening_v2" in interventions
     anchor = draft.candidate
@@ -152,6 +153,8 @@ def refine_arm(source, sandbox, provider, output, arm, draft, settings):
         branch = source.fork()
 
     with closing(branch):
+        branch.agent.llm.evalium_native_single_call = "native_single_call" in interventions
+        branch.agent.llm.evalium_single_submission = "single_submission" in interventions
         branch.agent.llm.evalium_recover_submissions = "recover_submissions" in interventions
         branch.agent.llm._no_provider_reasoning = settings.no_provider_reasoning
         branch.agent.llm._call_limit = settings.dispatch_limit

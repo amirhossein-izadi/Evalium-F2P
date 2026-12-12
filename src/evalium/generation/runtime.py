@@ -24,7 +24,7 @@ from .tools.entry_points import FindEntryPointsTool
 from .tools.issue import ReadIssueTool
 from .tools.routed_examples import RouteEvidenceTool
 from .tools.source import ReadSourceTool
-from .prompts.rendering import check_test_guidance
+from .prompts.rendering import check_test_guidance, writer_policy_guidance
 from .tools.submission import CheckTestTool, SubmitTestTool
 
 register_tool(RouteEvidenceTool.name, RouteEvidenceTool)
@@ -36,7 +36,7 @@ register_tool(CheckTestTool.name, CheckTestTool)
 register_tool(FindBaseExamplesTool.name, FindBaseExamplesTool)
 
 
-def source_context(allowed, profile: PromptProfile = "testing", *, check_test=False):
+def source_context(allowed, profile: PromptProfile = "testing", *, check_test=False, study_manifest=None):
     """Keep the first context hint bounded even when the production diff is large."""
     paths = sorted(set(allowed))
     listed = []
@@ -55,6 +55,7 @@ def source_context(allowed, profile: PromptProfile = "testing", *, check_test=Fa
         parts.append(testing_guidance())
     if check_test:
         parts.append(check_test_guidance())
+    parts.extend(writer_policy_guidance(study_manifest))
     return AgentContext(system_message_suffix="\n\n".join(parts))
 
 
@@ -131,7 +132,8 @@ def create_conversation(
         llm=llm,
         tools=tools,
         include_default_tools=["FinishTool"],
-        agent_context=source_context(reader.params["allowed"], prompt_profile, check_test=check_test),
+        agent_context=source_context(reader.params["allowed"], prompt_profile, check_test=check_test,
+                                     study_manifest=study_manifest),
     )
     workspace = output / "workspace"
     workspace.mkdir()

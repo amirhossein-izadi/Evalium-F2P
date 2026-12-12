@@ -53,11 +53,27 @@ class CandidateReviewer(ToolExecutor):
         self.preview_cache = {}
         self.limit = 2
         self.deduplicate = False
+        self.public_only = False
+
+    def _private_feedback(self, source):
+        if self.public_only:
+            from ..public_surface import public_surface
+
+            evidence = public_surface(source)
+            if evidence["status"] == "private_access":
+                return Feedback(payload=json.dumps({
+                    "screened": False, "public_surface": evidence,
+                    "repair": "Keep the same issue scenario. Use public calls and observe a return value, "
+                              "documented exception or caller-owned object. Do not rename or hide private access.",
+                }))
+        return None
 
     @span("tool.submit_test")
     def __call__(self, action: SubmitTest, conversation=None) -> Feedback:
         if len(self.attempts) >= self.limit:
             return Feedback(payload="The candidate submission limit has been reached.")
+        if rejected := self._private_feedback(action.source):
+            return rejected
         candidate = action.source.encode()
         if self.deduplicate:
             digest = sha(candidate)

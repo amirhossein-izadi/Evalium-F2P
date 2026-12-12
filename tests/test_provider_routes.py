@@ -22,7 +22,8 @@ from evalium.provider import Provider
 ])
 @pytest.mark.parametrize("override", [False, True])
 @pytest.mark.parametrize("final", [False, True])
-def test_writer_wire(model, path, key, effort, override, final, monkeypatch):
+@pytest.mark.parametrize("native", [False, True])
+def test_writer_wire(model, path, key, effort, override, final, native, monkeypatch):
     effort = effort if override else None
     monkeypatch.setenv(key, "test-credential")
     observed = []
@@ -51,6 +52,7 @@ def test_writer_wire(model, path, key, effort, override, final, monkeypatch):
                                                               "effort": effort or "default"})
     llm = create_model(provider)
     monkeypatch.setattr(httpx.Client, "send", send)
+    llm.evalium_native_single_call = native
     llm._submit_only = not final
     llm._final_submission = final
     llm._call_limit = 1
@@ -59,6 +61,13 @@ def test_writer_wire(model, path, key, effort, override, final, monkeypatch):
     assert llm._submission_dispatch == (1 if final else None)
     assert len(observed) == 1
     headers, body = observed[0]
+    if native:
+        if path.endswith("/messages"):
+            assert body["tool_choice"]["disable_parallel_tool_use"] is True
+        else:
+            assert body["parallel_tool_calls"] is False
+    else:
+        assert "parallel_tool_calls" not in body
     assert body["model"] == provider.wire_model
     assert len(body["tools"]) == 1
     tool = body["tools"][0]

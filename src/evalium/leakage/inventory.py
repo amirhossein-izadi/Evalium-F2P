@@ -237,7 +237,7 @@ def _inventory(root):
             problems.extend(_stage_errors(
                 root, case, stages, all(v == "no_shared_draft" for v in statuses.values()),
                 refinement_protocol=refinement, expected_preference=prefer_revision,
-                recover_submissions="recover_submissions" in interventions,
+                writer_flags=interventions,
             ))
     return problems
 
@@ -359,8 +359,28 @@ def _shared_repair_errors(case, arms, dispatch_limit):
     return []
 
 
+def _verify_public_history(stage, entries):
+    from ..generation.public_surface import public_surface
+
+    known = set()
+    for row in entries:
+        path = stage / row["artifact"]
+        if path.parent != stage or path.is_symlink() or not re.fullmatch(r"(candidate|repair)-[0-9]+\.py", path.name):
+            raise ValueError("unexpected candidate path in public-only screening history")
+        data = path.read_bytes()
+        if sha256(data).hexdigest() != row["sha256"]:
+            raise ValueError("public-only candidate digest mismatch")
+        if public_surface(data.decode())["status"] == "private_access":
+            raise ValueError("private API use in public-only screening history")
+        known.add(row["sha256"])
+    if stage.name != "draft":
+        selected = stage / "selected.py"
+        if selected.is_symlink() or sha256(selected.read_bytes()).hexdigest() not in known:
+            raise ValueError("selected candidate absent from public-only screening history")
+
+
 def _stage_errors(root, case, stages, no_draft, *, instance=None, refinement_protocol=None,
-                  expected_preference=None, recover_submissions=False):
+                  expected_preference=None, writer_flags=()):
     problems = []
     draft_previews = frozenset()
     for name in stages:
@@ -376,8 +396,8 @@ def _stage_errors(root, case, stages, no_draft, *, instance=None, refinement_pro
                 verify_skipped_stage(stage, protocol, usage)
                 continue
             traces = _verify_trace(stage, usage)
-            if recover_submissions:
-                verify_recoveries(usage, traces)
+            if "recover_submissions" in writer_flags:
+                verify_recoveries(usage, traces, single="single_submission" in writer_flags)
             elif "submission_recoveries" in usage:
                 raise ValueError("unexpected submission recovery ledger")
             inherited = frozenset()
@@ -397,8 +417,11 @@ def _stage_errors(root, case, stages, no_draft, *, instance=None, refinement_pro
                 entries = _json(stage / "screening.json")
                 if not entries:
                     raise ValueError("missing screening observations")
-                for row in entries:
-                    (stage / row["artifact"]).stat()
+                if "public_surface" in writer_flags:
+                    _verify_public_history(stage, entries)
+                else:
+                    for row in entries:
+                        (stage / row["artifact"]).stat()
                 if name != "draft":
                     behavioral = "behavioral_selection" in protocol.get("writer_interventions", [])
                     enabled = (behavioral or "qualified_fallback" in protocol.get("writer_interventions", [])
@@ -430,7 +453,7 @@ def _study_inventory(root, scan_roots, panels):
         instance = Instance.load(case.name) if case.name in configured_cases else None
         problems.extend(_stage_errors(root, case, stages, no_draft=False, instance=instance,
                                       refinement_protocol=design.get("refinement_protocol"),
-                                      recover_submissions="recover_submissions" in design.get("writer_interventions", [])))
+                                      writer_flags=design.get("writer_interventions", [])))
         panel_path = case / "panel-results.json"
         panels.append(panel_path)
         panel = _json(panel_path)

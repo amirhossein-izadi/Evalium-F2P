@@ -49,6 +49,8 @@ def model_call(model, catalog_id):
 class BudgetedLLM(LLM):
     """Meter the final chat request, including tool schemas, on the pinned SDK."""
 
+    evalium_native_single_call: bool = False
+    evalium_single_submission: bool = False
     evalium_recover_submissions: bool = False
     evalium_catalog_id: str | None = None
     evalium_input_cap: int | None = None
@@ -74,9 +76,11 @@ class BudgetedLLM(LLM):
 
     def _writer_response(self, result, tools):
         if self.evalium_recover_submissions and any(t.name == "submit_test" for t in tools or ()):
-            from .submission_recovery import recover_submission
+            from .submission_recovery import limit_submissions, recover_submission
 
             message, record = recover_submission(result.message)
+            if self.evalium_single_submission and record is None:
+                message, record = limit_submissions(message)
             if record is not None:
                 self._submission_recoveries.append({"dispatch": len(self._dispatches), **record})
                 return result.model_copy(update={"message": message})
@@ -154,6 +158,8 @@ class BudgetedLLM(LLM):
             request["tool_choice"] = "auto"
         elif submit_only:
             request["tool_choice"] = {"type": "function", "name": "submit_test"}
+        if self.evalium_native_single_call and any(t.get("name") == "submit_test" for t in request.get("tools") or []):
+            request["parallel_tool_calls"] = False
         content = json.dumps({k: request.get(k) for k in ("instructions", "input", "tools", "tool_choice")}, ensure_ascii=False)
         self._reserve([{"role": "user", "content": content}], None, None)
         if final:
@@ -178,6 +184,9 @@ class BudgetedLLM(LLM):
         restrict_chat_tools(request, base_url=self.base_url, model=self.model, submit_only=self._submit_only or final,
                             single_tool_choice=self.evalium_single_tool_choice)
         record = chat_telemetry(request, purpose)
+        if self.evalium_native_single_call and purpose == "writer":
+            request["parallel_tool_calls"] = False
+            record["parallel_tool_calls"] = False
         self._reserve(request["messages"], request.get("tools"), request.get("tool_choice"), chat=record)
         request["max_retries"] = 0
         if final:

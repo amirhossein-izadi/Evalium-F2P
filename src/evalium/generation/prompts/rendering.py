@@ -34,6 +34,12 @@ def render(name: str, **values: object) -> str:
     return _templates()[name].substitute(values)
 
 
+def writer_policy_guidance(manifest):
+    assets = (manifest or {}).get("asset_sha256", {})
+    return [_assets(name).decode().strip() for name in ("single_submission.md", "public_surface.md")
+            if name in assets]
+
+
 def testing_guidance() -> str:
     return _assets("testing.md").decode().strip()
 
@@ -131,6 +137,9 @@ def prompt_manifest(profile: PromptProfile, refinement_protocol="legacy", judge=
         names.append("deduplicate_submissions.md")
     if "draft_quality" in writer_interventions:
         names.append("draft_route.md")
+    for policy in ("single_submission", "public_surface"):
+        if policy in writer_interventions:
+            names.append(policy + ".md")
     if "api_contracts" in writer_interventions:
         names.append("api_contracts.md")
     if "check_test" in writer_interventions:
@@ -165,6 +174,9 @@ def prompt_manifest(profile: PromptProfile, refinement_protocol="legacy", judge=
             for name in ("semantic_judge.py", "review.py", "review_checkpoint.py",
                          "review_calibration.py", "experiment/semantic.py")
         }
+    if "public_surface" in writer_interventions:
+        module = files("evalium.generation").joinpath("public_surface.py")
+        manifest["public_surface_sha256"] = sha256(module.read_bytes()).hexdigest()
     if "api_contracts" in writer_interventions:
         manifest["api_contracts_sha256"] = sha256(files("evalium.generation").joinpath("api_contracts.py").read_bytes()).hexdigest()
     if "recover_submissions" in writer_interventions:
