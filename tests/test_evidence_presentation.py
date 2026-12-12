@@ -11,7 +11,9 @@ from evalium.failure_paths import exception_fingerprint, failure_fingerprint
 from evalium.generation.access_context import MAX_FILE_BYTES, SIGNATURE_CHARS, access_hints
 from evalium.generation.tools.base_examples import BaseExamples, FindBaseExamples
 from evalium.generation.tools.issue import IssueReader, ReadIssue
-from evalium.generation.tools.pagination import EXCERPT_CHARS, SOURCE_PAGE_CHARS, read_source_page
+from evalium.generation.tools.pagination import (
+    EXCERPT_CHARS, MAX_FILE_PAGE_CHARS, SOURCE_PAGE_CHARS, read_file_page, read_source_page,
+)
 from evalium.generation.tools.source import InspectSource, InspectSourceReader, ReadSource, SourceReader
 
 _ISSUE_OMISSION = re.compile(r"\n\n\[\.\.\. (\d+) characters omitted from the middle of the issue \.\.\.\]\n\n")
@@ -48,13 +50,13 @@ def _page(text):
 
 def test_wide_request_pages_without_losing_lines_or_inventing_continuations(reader):
     file, read = reader
-    file.write_text("ok\n" * 302)
+    file.write_text("ok\n" * 602)
     assert len(_page(read())[0]) == 100
-    first, footer = _page(read(start=3, lines=300))
-    assert len(first) == 200 and footer["next_start"] == 203
-    last, footer = _page(read(start=203, lines=300))
+    first, footer = _page(read(start=3, lines=600))
+    assert len(first) == 500 and footer["next_start"] == 503
+    last, footer = _page(read(start=503, lines=600))
     assert not footer
-    assert first + last == [f"{n}: ok" for n in range(3, 303)]
+    assert first + last == [f"{n}: ok" for n in range(3, 603)]
     with pytest.raises(ValueError):
         read(lines=0)
 
@@ -266,3 +268,48 @@ def test_django_and_structured_failures_canonicalize_notes_identically(message):
         hashes.append(exception_fingerprint(error))
         assert observation["failure_fingerprint"] == hashes[-1]
     assert hashes[0] != hashes[1]
+
+
+def test_explicit_wide_read_delivers_contiguous_code_and_keeps_default_small(reader):
+    file, read = reader
+    source = [f"label_{i} = 'some example text'" for i in range(600)]
+    file.write_text("\n".join(source))
+    assert len(_page(read())[0]) == 100
+    assert len(_page(read(lines=250))[0]) == 250
+    page = read(start=11, lines=500)
+    assert SOURCE_PAGE_CHARS < len(page) <= MAX_FILE_PAGE_CHARS
+    rows, footer = _page(page)
+    assert rows == [f"{i + 1}: {source[i]}" for i in range(10, 510)]
+    assert not footer
+
+
+def test_wide_read_continues_across_whole_lines_and_a_giant_line(reader):
+    file, read = reader
+    lines = ["x" * 200 for _ in range(180)] + ["y" * 50000, "end"]
+    file.write_text("\n".join(lines))
+    start = column = 1
+    restored = []
+    partial = ""
+    for _ in range(10):
+        page = read(start=start, column=column, lines=10**9)
+        assert len(page) <= MAX_FILE_PAGE_CHARS
+        rows, metadata = _page(page)
+        if "column_window" in metadata:
+            partial += rows[0].split("] ", 1)[1]
+            if "next_column" not in metadata:
+                restored.append(partial)
+                partial = ""
+        else:
+            restored.extend(row.split(": ", 1)[1] for row in rows)
+        if "next_start" not in metadata:
+            break
+        start, column = metadata["next_start"], metadata.get("next_column", 1)
+    assert restored == lines
+
+
+def test_wide_read_does_not_load_giant_source_even_for_extreme_request():
+    stream = StringIO("a" * 2_000_000)
+    page = read_file_page(stream, start=1, count=10**9)
+    assert stream.tell() <= MAX_FILE_PAGE_CHARS + 1
+    assert len(page) <= MAX_FILE_PAGE_CHARS
+    assert _page(page)[1]["next_column"] > 1

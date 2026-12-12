@@ -5,6 +5,9 @@ from itertools import islice
 import json
 
 SOURCE_PAGE_CHARS = 9000
+# Only file reads may expand when the writer asks for more context.
+MAX_FILE_PAGE_LINES = 500
+MAX_FILE_PAGE_CHARS = 24_000
 DEFAULT_PAGE_LINES = 100
 SOURCE_PAGE_LINES = 200
 LINE_REQUEST = f"Requested lines. Each page returns up to {SOURCE_PAGE_LINES} lines. Continue at next_start when present."
@@ -67,12 +70,21 @@ def read_selected_lines(stream, numbers, *, max_chars):
             yield number, line.text
 
 
-def read_source_page(stream, *, start, count, column=1, header=""):
+def read_file_page(stream, *, start, count, column=1, header=""):
+    """Scale the response allowance, independently of the size of the source file."""
+    requested = min(count, MAX_FILE_PAGE_LINES)
+    budget = max(SOURCE_PAGE_CHARS, MAX_FILE_PAGE_CHARS * requested // MAX_FILE_PAGE_LINES)
+    return read_source_page(stream, start=start, count=count, column=column, header=header,
+                            max_lines=MAX_FILE_PAGE_LINES, budget=budget)
+
+
+def read_source_page(stream, *, start, count, column=1, header="",
+                     max_lines=SOURCE_PAGE_LINES, budget=SOURCE_PAGE_CHARS):
     """Read a page from a file without retaining oversized lines or their prefixes."""
-    paged = count > SOURCE_PAGE_LINES
-    count = min(count, SOURCE_PAGE_LINES)
+    paged = count > max_lines
+    count = min(count, max_lines)
     rows = []
-    remaining = SOURCE_PAGE_CHARS - len(header)
+    remaining = budget - len(header)
     for _ in range(start - 1):
         if _read_line(stream) is None:
             return source_page([], start=start, count=count, header=header)
@@ -89,7 +101,7 @@ def read_source_page(stream, *, start, count, column=1, header=""):
     if len(rows) == requested and rows[-1].chars is not None and stream.read(1):
         rows.append(_SourceLine("", None))
     return _render_page(rows, start=start, count=count, column=column, header=header,
-                        budget=SOURCE_PAGE_CHARS, show_next=paged)
+                        budget=budget, show_next=paged)
 
 
 def source_page(rows, *, start, count, column=1, header="", budget=SOURCE_PAGE_CHARS, show_next=False):

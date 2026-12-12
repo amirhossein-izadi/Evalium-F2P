@@ -9,13 +9,22 @@ from pydantic import Field, model_validator
 from ...observability import span
 from .base_examples import corpus_for
 from .feedback import Feedback
-from .pagination import DEFAULT_PAGE_LINES, LINE_REQUEST, SOURCE_PAGE_LINES, read_source_page, source_page
+from .pagination import (
+    DEFAULT_PAGE_LINES, MAX_FILE_PAGE_CHARS, MAX_FILE_PAGE_LINES, SOURCE_PAGE_LINES,
+    read_file_page, source_page,
+)
+
+FILE_LINES = (
+    f"Number of lines. Use {DEFAULT_PAGE_LINES} for a focused read or request up to {MAX_FILE_PAGE_LINES} "
+    f"for a contiguous function or related definitions. File pages grow with the request, up to "
+    f"{MAX_FILE_PAGE_CHARS} characters. Path lists stop at {SOURCE_PAGE_LINES}. Follow next_start if present."
+)
 
 
 class ReadSource(Action):
     path: str
     start: int = Field(default=1, ge=1)
-    lines: int = Field(default=DEFAULT_PAGE_LINES, ge=1, description=LINE_REQUEST)
+    lines: int = Field(default=DEFAULT_PAGE_LINES, ge=1, description=FILE_LINES)
     column: int = Field(default=1, ge=1, description="First character column when continuing a long line")
 
 
@@ -96,8 +105,8 @@ class InspectSourceReader(SourceReader):
 def _read(path, action, *, header=""):
     try:
         with path.open(encoding="utf-8", errors="replace") as stream:
-            page = read_source_page(stream, start=action.start, count=action.lines,
-                                    column=action.column, header=header)
+            page = read_file_page(stream, start=action.start, count=action.lines,
+                                  column=action.column, header=header)
     except (OSError, ValueError):
         return Feedback(payload="Source path is unavailable in this snapshot.")
     return Feedback(payload=page)
