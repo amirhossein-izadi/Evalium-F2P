@@ -52,12 +52,19 @@ class CandidateReviewer(ToolExecutor):
         self.previews = []
         self.preview_cache = {}
         self.limit = 2
+        self.deduplicate = False
 
     @span("tool.submit_test")
     def __call__(self, action: SubmitTest, conversation=None) -> Feedback:
         if len(self.attempts) >= self.limit:
             return Feedback(payload="The candidate submission limit has been reached.")
         candidate = action.source.encode()
+        if self.deduplicate:
+            digest = sha(candidate)
+            for previous in self.attempts:
+                if previous["sha256"] == digest and (self.output / previous["artifact"]).read_bytes() == candidate:
+                    return Feedback(payload=json.dumps({"duplicate_of": previous["artifact"],
+                                                        "sha256": digest, "screened_again": False}))
         artifact = f"candidate-{len(self.attempts) + 1}.py"
         (self.output / artifact).write_bytes(candidate)
         verification = self.sandbox.verify(candidate, repeats=2)

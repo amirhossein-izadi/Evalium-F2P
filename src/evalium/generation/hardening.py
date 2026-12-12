@@ -7,7 +7,8 @@ from ..case import sha
 from ..discrimination.outcomes import outcome
 from .assertion_repair import MAX_REPAIRS, propose
 from .edit_identity import tree_id
-from .prompts.rendering import hardening_guidance, isolated_guidance
+from .prompts.rendering import hardening_guidance, hardening_v2_guidance, isolated_guidance
+from .saturated import saturated_decision
 from .review_probes import observe_twice, public_rivals, variant_worker
 from .runtime import run_turn
 
@@ -52,7 +53,8 @@ def verify_measurement(row, candidate, controls):
 
 
 class Hardening:
-    def __init__(self, sandbox, directory, *, rivals=None, isolated=False):
+    def __init__(self, sandbox, directory, *, rivals=None, isolated=False, review_sha=None):
+        self.review_sha = review_sha
         self.isolated = isolated
         self.repairs = 0
         self.sandbox = sandbox
@@ -93,6 +95,10 @@ class Hardening:
             attempt = reviewer.attempts[-1]
             trial = self.measure(attempt)
             trial['promotion'] = promotion(incumbent, trial)
+            if self.review_sha:
+                trial["promotion"] = saturated_decision(
+                    trial["promotion"], self.directory, incumbent, trial, reviewer.attempts, self.controls, self.review_sha
+                )
             self.rows.append(trial)
             if trial['promotion']['promoted']:
                 return trial
@@ -119,6 +125,8 @@ class Hardening:
         writer = branch.agent.llm
         reviewer.limit = writer._call_limit + 1
         guidance = isolated_guidance() if self.isolated else hardening_guidance()
+        if self.review_sha:
+            guidance = hardening_v2_guidance()
         prompt = first_prompt
         while len(writer._dispatches) < writer._call_limit:
             source = (self.directory / incumbent['artifact']).read_text()
@@ -142,7 +150,8 @@ class Hardening:
                 break
         write_json(self.directory / 'hardening.json', {
             **({"automatic_repairs": self.repairs} if self.isolated else {}),
-            'protocol': 'public-rivals-no-loss-v1', 'offered_edits': [
+            "protocol": "public-rivals-no-loss-v2" if self.review_sha else "public-rivals-no-loss-v1",
+            "offered_edits": [
                 {**r.describe(), "tree_id": tree_id(r.path, r.content)} for r in self.rivals.values()
             ],
             'controls': self.controls, 'attempts': self.rows, 'selected': incumbent['artifact'],

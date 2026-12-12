@@ -17,6 +17,8 @@ MATCHED_CALLS = 6
 
 
 def generation_arms(*, contrast=False, judge=False, refinement_protocol="legacy", writer_interventions=()):
+    if "hardening_v2" in writer_interventions and (not judge or refinement_protocol != "hardening"):
+        raise ValueError("hardening_v2 requires a hardening judge")
     if "isolated_assertions" in writer_interventions and (not judge or refinement_protocol != "hardening"):
         raise ValueError("isolated_assertions requires a hardening judge")
     if "skip_saturated" in writer_interventions and (

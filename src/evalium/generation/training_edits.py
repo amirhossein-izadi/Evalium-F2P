@@ -1,11 +1,13 @@
 """Generate small training challenges from changed production code only."""
 
 import ast
+from itertools import zip_longest
 from pathlib import Path
 
 from .access_context import read_module
 from .edit_bindings import EditChecks
 from .edit_identity import tree_id
+from .guard_edits import guard_edits
 from .review_probes import Rival, public_rivals
 
 MAX_EDITS = 3
@@ -53,7 +55,7 @@ def _boundary_edits(name, source, tree, changed):
                         b"".join([*lines[:index], modified, *lines[index + 1:]]))
 
 
-def _local_edits(sandbox):
+def _local_edits(sandbox, recipes=(_limits, _boundary_edits)):
     base, head = sandbox.case.base.resolve(), sandbox.case.head.resolve()
     for name, changed in sorted(sandbox.changed.items()):
         path = Path(name)
@@ -68,7 +70,7 @@ def _local_edits(sandbox):
         except UnicodeDecodeError:
             continue
         excluded = {ast.dump(tree), ast.dump(original)}
-        for recipe in (_limits, _boundary_edits):
+        for recipe in recipes:
             for rival in recipe(name, source, tree, set(changed)):
                 try:
                     compile(rival.content, name, "exec", dont_inherit=True)
@@ -78,12 +80,21 @@ def _local_edits(sandbox):
                     continue
 
 
-def training_rivals(sandbox, *, exclusions=None):
+def training_rivals(sandbox, *, exclusions=None, diverse=False):
     """Cap before execution, independent of the candidate, witness, and panel."""
     result, seen = {}, set()
     checks = EditChecks(sandbox)
-    for proposals in (_local_edits(sandbox), public_rivals(sandbox, filter_equivalent=True).values()):
+    undos = public_rivals(sandbox, filter_equivalent=True).values()
+    if diverse:
+        # Round-robin across mechanisms before consuming the common execution cap.
+        streams = [_local_edits(sandbox, (f,)) for f in (_limits, _boundary_edits, guard_edits)]
+        batches = zip_longest(*streams, undos)
+    else:
+        batches = (_local_edits(sandbox), undos)
+    for proposals in batches:
         for rival in proposals:
+            if rival is None:
+                continue
             identity = tree_id(rival.path, rival.content)
             if identity in seen:
                 continue

@@ -245,7 +245,12 @@ def _hardening_errors(stage):
             raise ValueError("incomplete hardening history")
         offered = {edit["id"] for edit in ledger["offered_edits"]}
         expected = offered if any(row["reference_eligible"] for row in rows) else set()
-        if (ledger["protocol"] != "public-rivals-no-loss-v1" or len(offered) != len(ledger["offered_edits"])
+        protocol = report["generation"].get("protocol", {})
+        v2 = "hardening_v2" in protocol.get("writer_interventions", [])
+        if v2 and sha((stage / "behavior-review.json").read_bytes()) != protocol["review_sha256"]:
+            raise ValueError("Review identity mismatch")
+        version = "public-rivals-no-loss-v2" if v2 else "public-rivals-no-loss-v1"
+        if (ledger["protocol"] != version or len(offered) != len(ledger["offered_edits"])
                 or set(ledger["controls"]) != expected
                 or any(control["revision"] != "head" for control in ledger["controls"].values())):
             raise ValueError("inconsistent hardening control inventory")
@@ -266,6 +271,11 @@ def _hardening_errors(stage):
             verify_measurement(row, screen, ledger["controls"])
             if index:
                 decision = promotion(incumbent, row)
+                if v2:
+                    from ..generation.saturated import saturated_decision
+
+                    decision = saturated_decision(decision, stage, incumbent, row, screened,
+                                                  ledger["controls"], protocol["review_sha256"])
                 if row["promotion"] != decision:
                     raise ValueError("hardening promotion mismatch")
                 if decision["promoted"]:

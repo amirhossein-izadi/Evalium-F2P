@@ -46,6 +46,14 @@ def final_submission_guidance(remaining: int) -> str:
     return Template(_assets("final_submission.md").decode().strip()).substitute(remaining=remaining)
 
 
+def deduplication_guidance():
+    return _assets("deduplicate_submissions.md").decode().strip()
+
+
+def hardening_v2_guidance():
+    return _assets("hardening_v2.md").decode().strip()
+
+
 def isolated_guidance() -> str:
     return _assets("isolated_assertions.md").decode().strip()
 
@@ -110,6 +118,10 @@ def prompt_manifest(profile: PromptProfile, refinement_protocol="legacy", judge=
         names.append("isolated_assertions.md")
     if "final_submission" in writer_interventions:
         names.append("final_submission.md")
+    if "hardening_v2" in writer_interventions:
+        names.append("hardening_v2.md")
+    if "deduplicate_submissions" in writer_interventions:
+        names.append("deduplicate_submissions.md")
     if "check_test" in writer_interventions:
         names.append("check_test.md")
     if "coverage_context" in writer_interventions:
@@ -158,6 +170,11 @@ def prompt_manifest(profile: PromptProfile, refinement_protocol="legacy", judge=
         manifest["final_submission_sha256"] = {
             name: sha256(files("evalium.generation").joinpath(name).read_bytes()).hexdigest()
             for name in ("model.py", "request_policy.py", "refinement.py")
+        }
+    if "hardening_v2" in writer_interventions:
+        manifest["hardening_v2_sha256"] = {
+            name: sha256(files("evalium.generation").joinpath(name).read_bytes()).hexdigest()
+            for name in ("guard_edits.py", "saturated.py", "training_edits.py", "hardening.py", "refinement.py")
         }
     return manifest
 

@@ -12,7 +12,8 @@ from .behavior_judge import feedback, review_draft
 from .coverage_context import coverage_context
 from .prompts import refinement
 from .prompts.rendering import (
-    annotated_coverage_guidance, final_submission_guidance, focused_refinement_context, secondary_scenario_guidance,
+    annotated_coverage_guidance, deduplication_guidance, final_submission_guidance,
+    focused_refinement_context, secondary_scenario_guidance,
 )
 from .runtime import create_conversation, create_model, run_turn
 from .tools.submission import CandidateReviewer
@@ -84,6 +85,9 @@ def refine_arm(source, sandbox, provider, output, arm, draft, settings):
     reviewer = CandidateReviewer(sandbox, output, guided=False, feedback_policy=settings.feedback_policy,
                                  grounded_tools=settings.grounded_tools, adaptive_writer=settings.adaptive_writer,
                                  api_diagnostics=settings.api_diagnostics)
+    interventions = draft.provenance.get("writer_interventions", ())
+    reviewer.deduplicate = "deduplicate_submissions" in interventions
+    v2 = arm == "judge" and "hardening_v2" in interventions
     anchor = draft.candidate
     if draft.anchor_name != anchor["artifact"]:
         anchor = {**anchor, "artifact": draft.anchor_name}
@@ -156,7 +160,11 @@ def refine_arm(source, sandbox, provider, output, arm, draft, settings):
                 if remaining > 0:
                     writer._final_submission = True
                     prompt += "\n" + final_submission_guidance(remaining)
+            if reviewer.deduplicate:
+                prompt += "\n" + deduplication_guidance()
+            review_sha = sha((output / "behavior-review.json").read_bytes()) if v2 else None
             protocol = {
+                **({"review_sha256": review_sha} if v2 else {}),
                 "draft_sha256": draft.candidate["sha256"],
                 **draft.provenance,
                 "revision_conversation": branch.id.hex,
@@ -180,7 +188,8 @@ def refine_arm(source, sandbox, provider, output, arm, draft, settings):
                     from .training_edits import training_rivals
 
                     isolated = "isolated_assertions" in draft.provenance.get("writer_interventions", ())
-                    Hardening(sandbox, output, rivals=training_rivals(sandbox), isolated=isolated).run(
+                    rivals = training_rivals(sandbox, diverse=True) if v2 else training_rivals(sandbox)
+                    Hardening(sandbox, output, rivals=rivals, isolated=isolated, review_sha=review_sha).run(
                         branch, reviewer, prompt
                     )
                 else:
