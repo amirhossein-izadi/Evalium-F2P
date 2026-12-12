@@ -61,6 +61,8 @@ class BudgetedLLM(LLM):
 
     _no_provider_reasoning: bool = PrivateAttr(default=False)
     _submit_only: bool = PrivateAttr(default=False)
+    _final_submission: bool = PrivateAttr(default=False)
+    _submission_dispatch: int | None = PrivateAttr(default=None)
     _call_limit: int = PrivateAttr(default=TURNS * ITERATIONS_PER_TURN)
     _dispatches: list[int] = PrivateAttr(default_factory=list)
     _chat_dispatches: list[dict] = PrivateAttr(default_factory=list)
@@ -101,29 +103,40 @@ class BudgetedLLM(LLM):
                 "x-opencode-session": self._go_session_id,
             }
 
+    def _last_writer_call(self, request):
+        # Reviewer dispatches have already consumed their share of the arm budget.
+        return (
+            self._final_submission and len(self._dispatches) + 1 == self._call_limit
+            and any(t.get("function", t).get("name") == "submit_test" for t in request.get("tools") or ())
+        )
+
     def _build_responses_call_kwargs(self, *args, **kwargs):
         request = super()._build_responses_call_kwargs(*args, **kwargs)
         self._go_headers(request)
-        if self._submit_only:
+        final = self._last_writer_call(request)
+        submit_only = self._submit_only or final
+        if submit_only:
             request["tools"] = [t for t in request.get("tools") or [] if t.get("name") == "submit_test"]
-            if not request["tools"]:
+            if len(request["tools"]) != 1:
                 raise DispatchLimitError("submission_tool_missing")
         effort = self.evalium_effort or ("none" if self._no_provider_reasoning else None)
         if effort:
             request["reasoning"] = {**(request.get("reasoning") or {}), "effort": effort}
         choice = request.get("tool_choice")
         named = choice.get("name") if isinstance(choice, dict) else None
-        auto = self.evalium_single_tool_choice == "auto" and (self._submit_only or named)
-        if auto and named and not self._submit_only:
+        auto = self.evalium_single_tool_choice == "auto" and (submit_only or named)
+        if auto and named and not submit_only:
             request["tools"] = [t for t in request.get("tools") or [] if t.get("name") == named]
             if len(request["tools"]) != 1:
                 raise DispatchLimitError("named_tool_missing")
         if self.base_url == f"{GO}/openai/v1" or auto:
             request["tool_choice"] = "auto"
-        elif self._submit_only:
+        elif submit_only:
             request["tool_choice"] = {"type": "function", "name": "submit_test"}
         content = json.dumps({k: request.get(k) for k in ("instructions", "input", "tools", "tool_choice")}, ensure_ascii=False)
         self._reserve([{"role": "user", "content": content}], None, None)
+        if final:
+            self._submission_dispatch = len(self._dispatches)
         if self.evalium_output_cap is None:
             request.pop("max_output_tokens", None)
         else:
@@ -140,11 +153,14 @@ class BudgetedLLM(LLM):
         apply_chat_reasoning(request, base_url=self.base_url, model=self.model, effort=effort,
                              no_provider_reasoning=self._no_provider_reasoning,
                              writer_thinking=self.evalium_writer_thinking)
-        restrict_chat_tools(request, base_url=self.base_url, model=self.model, submit_only=self._submit_only,
+        final = self._last_writer_call(request)
+        restrict_chat_tools(request, base_url=self.base_url, model=self.model, submit_only=self._submit_only or final,
                             single_tool_choice=self.evalium_single_tool_choice)
         record = chat_telemetry(request, purpose)
         self._reserve(request["messages"], request.get("tools"), request.get("tool_choice"), chat=record)
         request["max_retries"] = 0
+        if final:
+            self._submission_dispatch = len(self._dispatches)
         # LiteLLM translates explicit completion limits for native Messages.
         request.pop("max_tokens", None)
         output_cap = self.evalium_output_cap

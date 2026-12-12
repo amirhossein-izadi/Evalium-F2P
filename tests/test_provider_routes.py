@@ -7,6 +7,7 @@ import httpx
 from openhands.sdk import Message
 import pytest
 
+from evalium.generation.behavior_judge import RecordReviewTool
 from evalium.generation.runtime import create_model
 from evalium.generation.tools.submission import SubmitTestTool
 from evalium.provider import Provider
@@ -20,7 +21,8 @@ from evalium.provider import Provider
     ("openai/gpt-4o-mini", "https://api.hormouz.net/v1/chat/completions", "HORMOUS_API_KEY", None),
 ])
 @pytest.mark.parametrize("override", [False, True])
-def test_writer_wire(model, path, key, effort, override, monkeypatch):
+@pytest.mark.parametrize("final", [False, True])
+def test_writer_wire(model, path, key, effort, override, final, monkeypatch):
     effort = effort if override else None
     monkeypatch.setenv(key, "test-credential")
     observed = []
@@ -49,8 +51,12 @@ def test_writer_wire(model, path, key, effort, override, monkeypatch):
                                                               "effort": effort or "default"})
     llm = create_model(provider)
     monkeypatch.setattr(httpx.Client, "send", send)
-    llm._submit_only = True
-    llm.generate(messages=[Message(role="user", content="Hello")], tools=SubmitTestTool.create(None))
+    llm._submit_only = not final
+    llm._final_submission = final
+    llm._call_limit = 1
+    llm.generate(messages=[Message(role="user", content="Hello")],
+                 tools=SubmitTestTool.create(None) + RecordReviewTool.create(None))
+    assert llm._submission_dispatch == (1 if final else None)
     assert len(observed) == 1
     headers, body = observed[0]
     assert body["model"] == provider.wire_model
@@ -130,9 +136,8 @@ def test_django_development_limits_reach_transport_and_fit_reservation(monkeypat
 
 
 @pytest.mark.parametrize("route,api", [("chat-completions", "chat"), ("responses", "responses")])
-def test_optional_named_tool_override_reaches_serialized_request(monkeypatch, route, api):
-    from evalium.generation.behavior_judge import RecordReviewTool
-
+@pytest.mark.parametrize("mode", ["direct", "last", "disabled"])
+def test_optional_named_tool_override_reaches_serialized_request(monkeypatch, route, api, mode):
     monkeypatch.setenv("OPENCODE_API_KEY", "fixture")
     settings = {"input_cap": "catalog", "output_cap": "catalog", "single_tool_choice": "auto"}
     catalog = {"data": [{"id": "test-provider", "recommended_api": route}]}
@@ -157,11 +162,26 @@ def test_optional_named_tool_override_reaches_serialized_request(monkeypatch, ro
         return httpx.Response(200, json=reply, request=request)
 
     monkeypatch.setattr(httpx.Client, "send", send)
-    llm._submit_only = True
-    llm.generate(messages=[Message(role="user", content="submit")],
-                 tools=SubmitTestTool.create(None) + RecordReviewTool.create(None))
-    body, = captured
-    tool, = body["tools"]
-    assert tool.get("function", tool)["name"] == "submit_test"
-    assert body["tool_choice"] == "auto"
-    assert len(llm._dispatches) == 1
+    llm._submit_only = mode == "direct"
+    llm._final_submission = mode == "last"
+    llm._call_limit = 1 if mode == "direct" else 2
+    tools = SubmitTestTool.create(None) + RecordReviewTool.create(None)
+
+    def dispatch():
+        llm.generate(messages=[Message(role="user", content="submit")], tools=tools)
+
+    if mode != "direct":
+        dispatch()
+        assert len(captured[0]["tools"]) == 2
+        assert llm._submission_dispatch is None
+    assert not llm._last_writer_call({"tools": [{"name": "record_review"}]})
+    dispatch()
+    body = captured[-1]
+    if mode == "disabled":
+        assert len(body["tools"]) == 2
+    else:
+        tool, = body["tools"]
+        assert tool.get("function", tool)["name"] == "submit_test"
+        assert body["tool_choice"] == "auto"
+    assert llm._submission_dispatch == (2 if mode == "last" else None)
+    assert len(llm._dispatches) == len(captured) == llm._call_limit

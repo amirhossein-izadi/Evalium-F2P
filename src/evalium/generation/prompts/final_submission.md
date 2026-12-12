@@ -1,0 +1,1 @@
+Remaining writer requests including this one: $remaining. Only submit_test is available on your last request. If one remains, use the evidence already available and submit the complete revised test now. Preserve existing checks. If no change is justified, leave the incumbent in place without inventing an expectation.

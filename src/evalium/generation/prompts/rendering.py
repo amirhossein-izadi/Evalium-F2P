@@ -42,6 +42,10 @@ def shared_repair_guidance() -> str:
     return _assets("shared_repair.md").decode().strip()
 
 
+def final_submission_guidance(remaining: int) -> str:
+    return Template(_assets("final_submission.md").decode().strip()).substitute(remaining=remaining)
+
+
 def isolated_guidance() -> str:
     return _assets("isolated_assertions.md").decode().strip()
 
@@ -104,6 +108,8 @@ def prompt_manifest(profile: PromptProfile, refinement_protocol="legacy", judge=
         names.append("focused_refinement.md")
     if "isolated_assertions" in writer_interventions:
         names.append("isolated_assertions.md")
+    if "final_submission" in writer_interventions:
+        names.append("final_submission.md")
     if "check_test" in writer_interventions:
         names.append("check_test.md")
     if "coverage_context" in writer_interventions:
@@ -148,6 +154,11 @@ def prompt_manifest(profile: PromptProfile, refinement_protocol="legacy", judge=
     if "isolated_assertions" in writer_interventions:
         code = files("evalium.generation").joinpath("assertion_repair.py").read_bytes()
         manifest["selection_sha256"]["assertion_repair.py"] = sha256(code).hexdigest()
+    if "final_submission" in writer_interventions:
+        manifest["final_submission_sha256"] = {
+            name: sha256(files("evalium.generation").joinpath(name).read_bytes()).hexdigest()
+            for name in ("model.py", "request_policy.py", "refinement.py")
+        }
     return manifest
 
 

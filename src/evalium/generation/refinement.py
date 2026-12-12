@@ -11,7 +11,9 @@ from ..provider import Provider
 from .behavior_judge import feedback, review_draft
 from .coverage_context import coverage_context
 from .prompts import refinement
-from .prompts.rendering import annotated_coverage_guidance, focused_refinement_context, secondary_scenario_guidance
+from .prompts.rendering import (
+    annotated_coverage_guidance, final_submission_guidance, focused_refinement_context, secondary_scenario_guidance,
+)
 from .runtime import create_conversation, create_model, run_turn
 from .tools.submission import CandidateReviewer
 from .triage import writer_triage
@@ -148,6 +150,12 @@ def refine_arm(source, sandbox, provider, output, arm, draft, settings):
         try:
             if arm in {"judge", "review"}:
                 prompt += _review_feedback(branch, sandbox, provider, draft, arm, output, settings)
+            if "final_submission" in draft.provenance.get("writer_interventions", ()):
+                writer = branch.agent.llm
+                remaining = writer._call_limit - len(writer._dispatches)
+                if remaining > 0:
+                    writer._final_submission = True
+                    prompt += "\n" + final_submission_guidance(remaining)
             protocol = {
                 "draft_sha256": draft.candidate["sha256"],
                 **draft.provenance,

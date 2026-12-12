@@ -308,3 +308,53 @@ def test_paired_focus_changes_only_guided_history(tmp_path, reverse):
     for invalid in ("focused_refinement", "coverage_context", "skip_saturated"):
         with pytest.raises(ValueError):
             generation_arms(writer_interventions=[invalid, "paired_focus"])
+
+
+@pytest.mark.parametrize("separate_reviewer", [False, True])
+def test_last_writer_opportunity_after_review_is_charged_once(tmp_path, separate_reviewer):
+    for root in (tmp_path / "base", tmp_path / "head"):
+        root.mkdir()
+        (root / "feature.py").write_text("def get(): return 1\n")
+    case = SimpleNamespace(base=tmp_path / "base", head=tmp_path / "head", patch="Public patch.",
+                           instance=SimpleNamespace(context=["feature.py"], issue="Return the value."))
+    box = Mock(case=case, changed={"feature.py": {2, 3}})
+    box.verify.side_effect = lambda _source, repeats: reference_verdict(_observations(repeats), None)
+    provider = Provider("gpt-4o-mini", SecretStr("fixture"), {})
+    requests = []
+    steps = [
+        ("submit_test", {"behavior": "Check the value.", "source": "draft"}),
+        ("read_source", {"path": "feature.py"}),
+        ("submit_test", {"behavior": "Check both values.", "source": "guided revision"}),
+        ("record_review", {"gap": None}),
+        ("submit_test", {"behavior": "Check a boundary.", "source": "judge revision"}),
+    ]
+
+    def respond(**request):
+        name, args = steps[len(requests)]
+        requests.append({tool["function"]["name"] for tool in request["tools"]})
+        message = {"role": "assistant", "tool_calls": [{
+            "id": f"call-{len(requests)}", "type": "function",
+            "function": {"name": name, "arguments": json.dumps(args)},
+        }]}
+        return ModelResponse(choices=[{"message": message, "finish_reason": "tool_calls"}],
+                             usage={"prompt_tokens": 20, "completion_tokens": 5})
+
+    with patch("openhands.sdk.llm.llm.litellm_completion", side_effect=respond):
+        histories = generate_pair(box, provider, tmp_path, arms=["guided", "judge"],
+                                  refinement_protocol="matched", dispatch_limit=2,
+                                  judge_provider=provider if separate_reviewer else None,
+                                  writer_interventions=["final_submission"])
+    assert len(requests) == len(steps)
+    assert "read_source" in requests[0] and "read_source" in requests[1]
+    assert requests[2:] == [{"submit_test"}, {"record_review"}, {"submit_test"}]
+    for arm in ("guided", "judge"):
+        assert len(histories[arm]) == 2
+        stage = tmp_path / arm
+        usage = json.loads((stage / "usage.json").read_text())
+        debit = int(arm == "judge" and separate_reviewer)
+        assert usage["dispatch_count"] == usage["final_submission_dispatch"] == 2 - debit
+        protocol = json.loads((stage / "protocol.json").read_text())
+        assert "final_submission.md" in protocol["prompts"]["asset_sha256"]
+        assert "model.py" in protocol["prompts"]["final_submission_sha256"]
+        remaining = 1 if arm == "judge" else 2
+        assert f"including this one: {remaining}" in protocol["revision_prompt"]
