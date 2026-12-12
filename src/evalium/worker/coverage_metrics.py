@@ -65,7 +65,7 @@ def patch_coverage(cov, changed, repo, roots, measure_body):
     scopes = [("", None)]
     if measure_body:
         scopes.append(("test_body_", "test_body"))
-        metrics.update(test_body_changed_lines={}, test_body_changed_branches={})
+        metrics.update(test_body_changed_lines={}, test_body_changed_branches={}, test_body_entries={})
     for name, changes in changed.items():
         reporter = PythonFileReporter(str(repo / name), cov)
         eligible = set(changes) & reporter.lines()
@@ -80,10 +80,17 @@ def patch_coverage(cov, changed, repo, roots, measure_body):
                 data.set_query_context(context)
             executed = set()
             taken = set()
+            entries = set()
             for root in roots:
                 path = str(root / name)
                 executed.update(reporter.translate_lines(data.lines(path) or ()))
-                taken.update(reporter.translate_arcs(data.arcs(path) or ()))
+                raw_arcs = data.arcs(path) or ()
+                taken.update(reporter.translate_arcs(raw_arcs))
+                if context:
+                    # Negative arc sources identify first lines of entered code objects.
+                    entries.update(-src for src, dst in raw_arcs if src < 0 and dst > 0)
+            if context:
+                metrics["test_body_entries"][name] = sorted(entries)
             metrics[prefix + "changed_lines"][name] = {
                 "eligible": sorted(eligible), "hit": sorted(eligible & executed),
             }

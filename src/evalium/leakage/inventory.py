@@ -145,7 +145,14 @@ def _writer_prompts(manifest):
 def _verify_paired_focus(case):
     full, focused = (case / name for name in ("guided", "guided_focused"))
     a, b = (_json(path / "protocol.json") for path in (full, focused))
-    anchor = _json(case / "draft" / "screening.json")[-1]
+    history = _json(case / "draft" / "screening.json")
+    if "draft_quality" in a.get("writer_interventions", []):
+        digest = _json(case / "draft" / "draft-quality.json")["anchor_sha256"]
+        anchor = next(({**row, "artifact": "candidate-1.py"} for row in history if row["sha256"] == digest), None)
+        if anchor is None:
+            raise ValueError("Missing selected draft")
+    else:
+        anchor = history[-1]
     if (not a.get("revision_prompt") or not b["revision_prompt"].endswith("\n" + a["revision_prompt"])
             or a.get("revision_context") is not None or b.get("revision_context") != "focused"
             or a["revision_conversation"] == b["revision_conversation"]
@@ -220,6 +227,8 @@ def _inventory(root):
                     problems.append(f"{case.name}/{arm}: inconsistent feedback policy")
             if "paired_focus" in interventions and len(stages) > 1:
                 _verify_paired_focus(case)
+            if "draft_quality" in interventions and len(stages) > 1:
+                problems.extend(_draft_quality_errors(case, stages[1:], cohort["review_protocol"]["draft_call_limit"]))
             if manifest.get("refinement_protocol") == "repair_probe":
                 problems.extend(_shared_repair_errors(case, stages[1:], cohort["review_protocol"]["draft_call_limit"]))
             if manifest.get("refinement_protocol") == "hardening" and "judge" in stages:
@@ -421,3 +430,57 @@ def _study_inventory(root, scan_roots, panels):
                 or not panel["variants"] or outcome["status"] != "complete"):
             problems.append(f"{case.name}: incomplete panel inventory")
     return problems
+
+
+def _draft_quality_errors(case, arms, limit):
+    """Reconcile both mechanical and model-produced repairs with each fork."""
+    from ..evaluation import screening_verdict
+    from ..generation.draft_quality import body_reach, missing_unittest
+
+    stage = case / "draft"
+    raw = (stage / "draft-quality.json").read_bytes()
+    record = json.loads(raw)
+    usage = _json(stage / "usage.json")
+    rows = _json(stage / "screening.json")
+    action = record["action"]
+    before, extra = record["draft_dispatches"], record["extra_dispatches"]
+    retry = action == "retry_route"
+    if (action not in {"keep", "budget_exhausted", "import_unittest", "retry_route"}
+            or not 1 <= before <= limit or extra not in (0, 1)
+            or (extra and not retry) or before + extra != usage["dispatch_count"]
+            or before + extra > limit or limit != usage["dispatch_limit"]
+            or (action == "budget_exhausted" and before != limit)):
+        return [f"{case.name}: invalid draft recovery accounting"]
+    if (not 1 <= len(rows) <= 2 or record["attempts"] != [row["sha256"] for row in rows]
+            or any(row["artifact"] != f"candidate-{i}.py" or
+                   sha256((stage / row["artifact"]).read_bytes()).hexdigest() != row["sha256"]
+                   for i, row in enumerate(rows, 1))):
+        return [f"{case.name}: invalid draft recovery history"]
+    anchor = rows[0]
+    reach = body_reach(anchor)
+    if any(record["route"].get(key) != value for key, value in reach.items()):
+        return [f"{case.name}: inconsistent draft coverage evidence"]
+    if action == "import_unittest":
+        fixed = missing_unittest((stage / "candidate-1.py").read_bytes().decode(), anchor["observations"])
+        if (len(rows) != 2 or not fixed or fixed.encode() != (stage / "candidate-2.py").read_bytes()
+                or rows[1]["behavior"] != anchor["behavior"]):
+            return [f"{case.name}: unexpected change during mechanical repair"]
+        if screening_verdict(rows[1]) not in {"invalid_candidate", "infrastructure_failure", "inconsistent_replays"}:
+            anchor = rows[1]
+    elif len(rows) == 2:
+        if not retry or not extra or rows[0]["sha256"] == rows[1]["sha256"]:
+            return [f"{case.name}: unexpected draft resubmission"]
+        if rows[1]["behavioral_candidate"]:
+            anchor = rows[1]
+    if retry and (screening_verdict(rows[0]) != "passes_on_both" or record["route"]["status"] != "miss"):
+        return [f"{case.name}: unsupported route retry"]
+    if anchor["sha256"] != record["anchor_sha256"]:
+        return [f"{case.name}: wrong recovered draft"]
+    for arm in arms:
+        protocol = _json(case / arm / "protocol.json")
+        fork = _json(case / arm / "screening.json")[0]
+        if (protocol.get("draft_quality_sha256") != sha256(raw).hexdigest()
+                or protocol["draft_sha256"] != anchor["sha256"] or fork != {**anchor, "artifact": "candidate-1.py"}
+                or sha256((case / arm / "candidate-1.py").read_bytes()).hexdigest() != anchor["sha256"]):
+            return [f"{case.name}/{arm}: inconsistent recovered draft"]
+    return []

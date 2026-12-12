@@ -17,6 +17,8 @@ MATCHED_CALLS = 6
 
 
 def generation_arms(*, contrast=False, judge=False, refinement_protocol="legacy", writer_interventions=()):
+    if "draft_quality" in writer_interventions and refinement_protocol in {"legacy", "repair_probe"}:
+        raise ValueError("draft_quality requires a matched draft budget without another shared repair")
     if "hardening_v2" in writer_interventions and (not judge or refinement_protocol != "hardening"):
         raise ValueError("hardening_v2 requires a hardening judge")
     if "isolated_assertions" in writer_interventions and (not judge or refinement_protocol != "hardening"):

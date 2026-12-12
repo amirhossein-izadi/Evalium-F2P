@@ -63,7 +63,9 @@ class WorkerCoverageTests(unittest.TestCase):
                          {"eligible": [[3, 4], [3, 5]], "hit": [[3, 4]]})
 
     def test_candidate_excludes_import_and_setup_hits_from_body(self):
-        self.check_scopes(self.observe_file())
+        observation = self.observe_file()
+        self.check_scopes(observation)
+        self.assertEqual(observation["test_body_entries"]["coverage_sample.py"], [2])
 
     def test_missing_coverage_leaves_candidate_and_panel_verdicts_available(self):
         with patch("evalium.worker.observe._COVERAGE_ERROR", "Coverage wheel unavailable"):

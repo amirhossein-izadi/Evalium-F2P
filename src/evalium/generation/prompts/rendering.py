@@ -38,6 +38,10 @@ def testing_guidance() -> str:
     return _assets("testing.md").decode().strip()
 
 
+def draft_route_guidance() -> str:
+    return _assets("draft_route.md").decode().strip()
+
+
 def shared_repair_guidance() -> str:
     return _assets("shared_repair.md").decode().strip()
 
@@ -122,6 +126,8 @@ def prompt_manifest(profile: PromptProfile, refinement_protocol="legacy", judge=
         names.append("hardening_v2.md")
     if "deduplicate_submissions" in writer_interventions:
         names.append("deduplicate_submissions.md")
+    if "draft_quality" in writer_interventions:
+        names.append("draft_route.md")
     if "check_test" in writer_interventions:
         names.append("check_test.md")
     if "coverage_context" in writer_interventions:
@@ -153,6 +159,13 @@ def prompt_manifest(profile: PromptProfile, refinement_protocol="legacy", judge=
             name: sha256(files("evalium").joinpath(name).read_bytes()).hexdigest()
             for name in ("semantic_judge.py", "review.py", "review_checkpoint.py",
                          "review_calibration.py", "experiment/semantic.py")
+        }
+    if "draft_quality" in writer_interventions:
+        manifest["draft_quality_sha256"] = {
+            name: sha256(files("evalium").joinpath(name).read_bytes()).hexdigest()
+            for name in ("generation/draft_quality.py", "generation/refinement.py", "generation/access_routes.py",
+                         "worker/coverage_metrics.py",
+                         "failure_paths.py", "agent.py")
         }
     if "coverage_context" in writer_interventions:
         source = files("evalium.generation").joinpath("coverage_context.py").read_bytes()

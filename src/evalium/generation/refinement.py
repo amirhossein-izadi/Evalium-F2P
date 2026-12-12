@@ -145,6 +145,10 @@ def refine_arm(source, sandbox, provider, output, arm, draft, settings):
             check_test=settings.check_test,
         )
     else:
+        if "draft_quality" in interventions and len(json.loads(
+                (output.parent / "draft" / "screening.json").read_bytes())) > 1:
+            prompt += "\nUse this selected draft and its verification for revision:\n" + draft.source.decode()
+            prompt += "\n" + json.dumps(reviewer.feedback(anchor))
         branch = source.fork()
 
     with closing(branch):

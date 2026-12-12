@@ -56,7 +56,7 @@ def _tokens(experiment_dir, study_panels=(), extra=()):
 def _scan_files(experiment_dir):
     patterns = ("trajectory/**/event-*.json", "trajectory/**/base_state.json",
                 "screening.json", "candidate-*.py", "repair-*.py", "selected.py", "protocol.json", "behavior-review.json",
-                "base-usage.json", "shared-repair.json", "hardening.json", "previews.json")
+                "base-usage.json", "draft-quality.json", "shared-repair.json", "hardening.json", "previews.json")
     files = []
     seen = set()
     for pattern in patterns:

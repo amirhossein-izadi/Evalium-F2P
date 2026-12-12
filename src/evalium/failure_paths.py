@@ -17,9 +17,30 @@ def normalize_temp_paths(message):
     return _TEMP_DIRECTORY.sub(r"\g<1>/tmp/<tempdir>", message)
 
 
+# Match only complete default CPython representations. Preserve ordinary hex
+# literals, custom representations and whether two references alias.
+_ADDRESS = re.compile(
+    r"<(?:memory|[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)* object) at (0x[0-9a-f]{8,16})>", re.ASCII,
+)
+
+
+def _without_addresses(message):
+    aliases = {}
+
+    def replace(match):
+        address = match.group(1)
+        index = aliases.setdefault(address, len(aliases))
+        return match.group().replace(address, "<addr-%d>" % index)
+
+    return _ADDRESS.sub(replace, message)
+
+
 def failure_fingerprint(message):
     """Hash the complete exception message and notes before display clipping."""
     canonical = normalize_temp_paths(message.rstrip("\r\n"))
+    if _ADDRESS.search(canonical):
+        # Separate normalized reprs from literal placeholder text.
+        canonical = "repr-v1\0" + _without_addresses(canonical)
     return sha256(canonical.encode("utf-8", errors="surrogatepass")).hexdigest()
 
 
