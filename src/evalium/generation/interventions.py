@@ -6,6 +6,10 @@ HARDENING_ARMS = {"judge", "hardening_control"}
 
 
 def validate_hardening(flags):
+    if "behavioral_rivals" in flags and not {
+        "targeted_rivals", "guided_fallback", "writer_hardening", "gap_assertions"
+    }.issubset(flags):
+        raise ValueError("behavioral_rivals requires targeted writer hardening, assertion checks and Guided fallback")
     if "writer_hardening" in flags and ("adaptive_hardening" not in flags or
             {"contract_hardening", "paired_hardening", "compact_review"}.intersection(flags)):
         raise ValueError("writer_hardening requires adaptive hardening without a reviewer")
@@ -18,7 +22,7 @@ def validate_hardening(flags):
 
 
 WriterIntervention = Literal[
-    "writer_hardening", "targeted_rivals", "gap_assertions",
+    "behavioral_rivals", "writer_hardening", "targeted_rivals", "gap_assertions",
     "paired_hardening", "guided_fallback", "compact_review",
     "contract_hardening", "adaptive_hardening", "explore_draft", "native_single_call", "single_submission", "public_surface",
     "recover_submissions", "api_contracts",

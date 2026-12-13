@@ -84,15 +84,22 @@ def _local_edits(sandbox, recipes=(_limits, _boundary_edits), *, targeted=False)
                     continue
 
 
-def training_rivals(sandbox, *, exclusions=None, diverse=False, targeted=False):
+def training_rivals(sandbox, *, exclusions=None, diverse=False, targeted=False, behavioral=False):
     """Cap before execution, independent of the candidate, witness, and panel."""
+    if behavioral and not targeted:
+        raise ValueError("Behavioral screening requires targeted edits")
     result, seen = {}, set()
+    originals = {}
     checks = EditChecks(sandbox)
     undos = public_rivals(sandbox, filter_equivalent=True).values()
     if targeted:
         from .gap_edits import partition_edits, structural_only
 
         streams = [_local_edits(sandbox, (f,), targeted=True) for f in (_boundary_edits, partition_edits, _limits)]
+        if behavioral:
+            from .rival_inputs import executable_tree, value_edits
+
+            streams.insert(0, _local_edits(sandbox, (value_edits,), targeted=True))
         batches = zip_longest(*streams, undos)
     elif diverse:
         # Round-robin across mechanisms before consuming the common execution cap.
@@ -108,6 +115,14 @@ def training_rivals(sandbox, *, exclusions=None, diverse=False, targeted=False):
                 if exclusions is not None:
                     exclusions.append({**rival.describe(), "risks": [{"reason": "branch_relink_only"}]})
                 continue
+            if behavioral:
+                if rival.path not in originals:
+                    originals[rival.path] = {executable_tree((root / rival.path).read_bytes())
+                                             for root in (sandbox.case.head, sandbox.case.base)}
+                if executable_tree(rival.content) in originals[rival.path]:
+                    if exclusions is not None:
+                        exclusions.append({**rival.describe(), "risks": [{"reason": "no_executable_edit"}]})
+                    continue
             identity = tree_id(rival.path, rival.content)
             if identity in seen:
                 continue

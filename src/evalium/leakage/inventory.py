@@ -309,7 +309,9 @@ def _hardening_errors(stage):
                 if ("gap_assertions" in protocol.get("writer_interventions", [])
                         and protocol.get("adaptive_decision") != "guided_fallback"):
                     from ..generation.gap_assertions import verify_gain
-                    decision = verify_gain(decision, stage, incumbent, row)
+                    decision = verify_gain(
+                        decision, stage, incumbent, row, allow_fixtures="qualification" in ledger
+                    )
                 if row["promotion"] != decision:
                     raise ValueError("hardening promotion mismatch")
                 if decision["promoted"]:

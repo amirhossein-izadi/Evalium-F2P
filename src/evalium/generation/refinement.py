@@ -118,7 +118,9 @@ def refine_arm(source, sandbox, provider, output, arm, draft, settings):
         from .hardening import Hardening, review_policy, route_review
         from .training_edits import training_rivals
 
-        if "targeted_rivals" in interventions:
+        if "behavioral_rivals" in interventions:
+            rivals = training_rivals(sandbox, targeted=True, behavioral=True)
+        elif "targeted_rivals" in interventions:
             rivals = training_rivals(sandbox, targeted=True)
         else:
             rivals = training_rivals(sandbox, diverse=True) if v2 else training_rivals(sandbox)
@@ -126,6 +128,10 @@ def refine_arm(source, sandbox, provider, output, arm, draft, settings):
         hardening.gap_assertions = "gap_assertions" in interventions
         if "adaptive_hardening" in interventions:
             first = hardening.measure(anchor)
+            if "behavioral_rivals" in interventions:
+                from .rival_validation import proof_digest, qualify
+
+                first = qualify(hardening, first, anchor)
             hardening.rows.append(first)
             measured = review_policy(first, hardening.controls)
             decision = route_review(measured, arm, interventions)
@@ -225,6 +231,8 @@ def refine_arm(source, sandbox, provider, output, arm, draft, settings):
                 prompt += "\n" + deduplication_guidance()
             review_sha = sha((output / "behavior-review.json").read_bytes()) if v2 else None
             protocol = {
+                **({"qualification_sha256": proof_digest(hardening.qualification)}
+                   if hardening and hardening.qualification is not None else {}),
                 **({"adaptive_decision": decision, "measured_opportunity": measured} if decision else {}),
                 **({"review_sha256": review_sha} if v2 else {}),
                 "draft_sha256": draft.candidate["sha256"],

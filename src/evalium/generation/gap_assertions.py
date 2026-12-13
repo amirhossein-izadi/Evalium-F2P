@@ -86,7 +86,28 @@ def _conditional_binding(stmt, bound):
     return target
 
 
-def _new_checks(before, after):
+def _fixture_base(stmt):
+    """Only reuse a data-only fixture pattern already executed in the original method."""
+    if (not isinstance(stmt, ast.ClassDef) or stmt.decorator_list or len(stmt.bases) != 1
+            or stmt.keywords or getattr(stmt, "type_params", ())):
+        return None
+    base = stmt.bases[0]
+    if not isinstance(base, ast.Name) and not (isinstance(base, ast.Attribute) and isinstance(base.value, ast.Name)):
+        return None
+    fields = set()
+    for field in stmt.body:
+        if (not isinstance(field, ast.Assign) or len(field.targets) != 1
+                or not isinstance(field.targets[0], ast.Name)):
+            return None
+        key = field.targets[0].id
+        values = field.value.elts if isinstance(field.value, ast.Tuple) else [field.value]
+        if key.startswith("_") or key in fields or not values or not all(isinstance(v, ast.Constant) for v in values):
+            return None
+        fields.add(key)
+    return ast.dump(base)
+
+
+def _new_checks(before, after, *, allow_fixtures=False):
     old, new = _split(before), _split(after)
     if not old or not new or old[0] != new[0]:
         return set()
@@ -97,6 +118,12 @@ def _new_checks(before, after):
     if not _preserved_imports(original, ast.parse(after), new[2][prefix:]):
         return set()
     bound = _names(original) | {alias or name for _, _, name, alias in new[1]}
+    fixture_bases = {base for stmt in old[2] if (base := _fixture_base(stmt))} if allow_fixtures else set()
+    if fixture_bases:
+        bound.update(vars(builtins))
+        bound.update(n.arg for n in ast.walk(original) if isinstance(n, ast.arg))
+        bound.update(n.name for n in ast.walk(original) if isinstance(n, (ast.ClassDef, ast.FunctionDef)))
+    fixtures = set()
     checks = set()
     computed = set()
     for stmt in new[2][prefix:]:
@@ -109,6 +136,11 @@ def _new_checks(before, after):
             bound.add(name)
             if computed & _names(stmt.value) or any(isinstance(n, ast.Call) for n in ast.walk(stmt.value)):
                 computed.add(name)
+        elif isinstance(stmt, ast.ClassDef):
+            if _fixture_base(stmt) not in fixture_bases or stmt.name in bound:
+                return set()
+            fixtures.add(stmt.name)
+            bound.add(stmt.name)
         elif isinstance(stmt, ast.If):
             target = _conditional_binding(stmt, bound)
             if not target:
@@ -116,6 +148,10 @@ def _new_checks(before, after):
             bound.add(target)
         elif _assertion(stmt):
             exprs = [stmt.test] if isinstance(stmt, ast.Assert) else stmt.value.args
+            if fixtures and not any(
+                isinstance(n, ast.Call) and fixtures.intersection(_names(n)) for e in exprs for n in ast.walk(e)
+            ):
+                continue
             if any(computed & _names(e) or any(isinstance(n, ast.Call) for n in ast.walk(e)) for e in exprs):
                 checks.update(range(stmt.lineno, stmt.end_lineno+1))
         else:
@@ -123,13 +159,13 @@ def _new_checks(before, after):
     return checks
 
 
-def verify_gain(decision, directory, incumbent, trial):
+def verify_gain(decision, directory, incumbent, trial, *, allow_fixtures=False):
     """Credit only a repeatable rejection at a new check, never at an old setup line."""
     if decision["reason"] != "new_detection_without_loss":
         return decision
     try:
         lines = _new_checks((directory / incumbent["artifact"]).read_bytes(),
-                            (directory / trial["artifact"]).read_bytes())
+                            (directory / trial["artifact"]).read_bytes(), allow_fixtures=allow_fixtures)
     except (SyntaxError, ValueError, RecursionError, UnicodeError):
         lines = set()
     evidence = {}

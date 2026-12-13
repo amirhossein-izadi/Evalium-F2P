@@ -101,6 +101,7 @@ class Hardening:
         self.directory = directory
         self.rivals = public_rivals(sandbox) if rivals is None else rivals
         self.controls = {}
+        self.qualification = None
         self.rows = []
 
     def measure(self, attempt):
@@ -142,7 +143,9 @@ class Hardening:
             if self.gap_assertions:
                 from .gap_assertions import verify_gain
 
-                trial["promotion"] = verify_gain(trial["promotion"], self.directory, incumbent, trial)
+                trial["promotion"] = verify_gain(
+                    trial["promotion"], self.directory, incumbent, trial, allow_fixtures=self.qualification is not None
+                )
             self.rows.append(trial)
             if trial['promotion']['promoted']:
                 return trial
@@ -206,6 +209,11 @@ class Hardening:
                     guidance = GUIDANCE
                     for item, key in zip(feedback, incumbent["outcomes"], strict=True):
                         if key in gaps:
+                            if self.qualification:
+                                item["validated_input_change"] = self.qualification["confirmed"][key]
+                                item["evidence"] = ("A transformed draft passed on the fix with P2P and "
+                                                    "failed twice on base and twice at an assertion on this edit. "
+                                                    "Check the issue independently before using this input.")
                             edit = self.rivals[key]
                             item.update(edit_contrast((self.sandbox.case.head / edit.path).read_bytes(), edit))
                 branch.send_message(guidance + '\n' + prompt + '\nIncumbent:\n' + source
@@ -225,6 +233,7 @@ class Hardening:
 
     def save(self, incumbent):
         write_json(self.directory / 'hardening.json', {
+            **({"qualification": self.qualification} if self.qualification is not None else {}),
             **({"automatic_repairs": self.repairs} if self.isolated else {}),
             "protocol": "public-rivals-no-loss-v2" if self.review_sha else "public-rivals-no-loss-v1",
             "offered_edits": [

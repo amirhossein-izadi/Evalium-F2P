@@ -22,6 +22,14 @@ def verify_adaptive(stage, protocol, usage, ledger):
             or type(usage["dispatch_count"]) is not int
             or not 0 <= usage["dispatch_count"] <= usage["dispatch_limit"]):
         raise ValueError("Invalid adaptive hardening stage")
+    if ("behavioral_rivals" in flags) != ("qualification" in ledger):
+        raise ValueError("Incorrect public validation protocol")
+    if "behavioral_rivals" in flags:
+        from ..generation.rival_validation import proof_digest, verify_qualification
+
+        if protocol["qualification_sha256"] != proof_digest(ledger["qualification"]):
+            raise ValueError("Rival validation evidence changed")
+        verify_qualification(stage, ledger, screens[0])
     if first["reference_eligible"]:
         offered = [edit["id"] for edit in ledger["offered_edits"]]
         if len(set(offered)) != len(offered) or set(offered) != set(ledger["controls"]):

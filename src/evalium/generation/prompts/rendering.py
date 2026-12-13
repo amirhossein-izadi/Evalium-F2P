@@ -278,6 +278,12 @@ def prompt_manifest(profile: PromptProfile, refinement_protocol="legacy", judge=
             for name in ("generation/behavior_judge.py", "generation/contract_review.py",
                          "generation/contract_probe.py", "discrimination/outcomes.py")
         }
+    if "behavioral_rivals" in writer_interventions:
+        manifest["behavioral_rivals_sha256"] = {
+            name: sha256(files("evalium").joinpath(name).read_bytes()).hexdigest()
+            for name in ("generation/rival_inputs.py", "generation/rival_validation.py",
+                         "discrimination/outcomes.py", "sandbox.py")
+        }
     for flag, module in (("targeted_rivals", "gap_edits.py"), ("gap_assertions", "gap_assertions.py")):
         if flag in writer_interventions:
             manifest[flag + "_sha256"] = sha256(files("evalium.generation").joinpath(module).read_bytes()).hexdigest()

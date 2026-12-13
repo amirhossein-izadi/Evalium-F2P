@@ -71,7 +71,9 @@ def feedback_edit_keys(report, sandbox=None):
     rivals = None
     edits = set()
     for evidence in ("review_conversion", "hardening", "behavioral_selection"):
-        for edit in report.get(evidence, {}).get("offered_edits", []):
+        record = report.get(evidence, {})
+        # Count even the discarded training edits when excluding held-out overlap.
+        for edit in [*record.get("offered_edits", []), *record.get("qualification", {}).get("screened", [])]:
             edits.add((edit["path"], edit["id"]))
             if "tree_id" in edit:
                 edits.add((edit["path"], edit["tree_id"]))
