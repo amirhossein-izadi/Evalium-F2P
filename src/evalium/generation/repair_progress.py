@@ -1,0 +1,140 @@
+"""Keep a runnable starting point across repairs, independently of F2P credit."""
+import ast
+import re
+
+from ..case import sha
+from ..coverage import stable_coverage
+from .failure_repair import repair_evidence
+
+
+_ATTRIBUTE = re.compile(r"AttributeError: '[^'\n]{1,128}' object has no attribute '([a-zA-Z_]\w{0,119})'")
+
+
+def _runnable(row):
+    evidence = repair_evidence(row)
+    return evidence is not None and evidence["kind"] == "passes_both"
+
+
+def _body_hits(row):
+    heads = [obs for obs in row["observations"] if obs["revision"] == "head"]
+    if not all(obs.get("test_body_coverage_measured") is True for obs in heads):
+        return None
+    coverage = stable_coverage(heads, "test_body_changed_lines")
+    if not coverage:
+        return None
+    return tuple({(path, line) for path, counts in coverage.items() for line in counts[key]}
+                 for key in ("eligible", "hit"))
+
+
+def _placeholder(row, stage):
+    """Recognize only bare unittest scaffolding with no fixture or product action."""
+    if stage is None or not _runnable(row):
+        return False
+    source = (stage / row["artifact"]).read_bytes()
+    if sha(source) != row["sha256"]:
+        raise ValueError("repair source digest mismatch")
+    try:
+        return _bare_test(ast.parse(source.decode()))
+    except (SyntaxError, RecursionError, UnicodeError):
+        return False
+
+
+def _bare_test(tree):
+    # Standard unittest entry points are not run during test discovery.
+    if (len(tree.body) == 3 and isinstance(tree.body[-1], ast.If)
+            and ast.unparse(tree.body[-1].test) == "__name__ == '__main__'"
+            and not tree.body[-1].orelse):
+        tree.body.pop()
+    if len(tree.body) != 2:
+        return False
+    header, cls = tree.body
+    if (ast.unparse(header) not in {"import unittest", "from unittest import TestCase"}
+            or not isinstance(cls, ast.ClassDef) or cls.decorator_list or cls.keywords
+            or len(cls.bases) != 1 or ast.unparse(cls.bases[0]) not in {"unittest.TestCase", "TestCase"}
+            or len(cls.body) != 1):
+        return False
+    method = cls.body[0]
+    if (not isinstance(method, ast.FunctionDef) or method.decorator_list
+            or not method.name.startswith("test") or ast.unparse(method.args) != "self"
+            or method.returns or len(method.body) != 1):
+        return False
+    return ast.unparse(method.body[0]) in {"pass", "assert True", "self.assertTrue(True)", "self.assertFalse(False)"}
+
+
+def checkpoint(anchor, candidate, *, stage=None):
+    """Prefer stable execution, then strict additional reach with no lost line.
+
+    A real behavioral flip always wins. Never replace a head pass with an
+    unattributed base error, nor discard a stable flip on scoring uncertainty.
+    """
+    if candidate["behavioral_candidate"]:
+        return candidate
+    if anchor["behavioral_candidate"] or anchor.get("stable_flip") or _placeholder(candidate, stage):
+        return anchor
+    if _placeholder(anchor, stage):
+        # A repeatable assertion gives the next writer something concrete to fix.
+        evidence = repair_evidence(candidate)
+        return candidate if evidence and evidence["kind"] in {"passes_both", "assertion"} else anchor
+    if not _runnable(candidate):
+        return anchor
+    if not _runnable(anchor):
+        return candidate
+    old, new = _body_hits(anchor), _body_hits(candidate)
+    if old and new and old[0] == new[0] and old[1] < new[1]:
+        return candidate
+    return anchor
+
+
+def progress_note(attempts, anchor, *, stage=None):
+    """Only use repeatable execution evidence. Never forward exception text."""
+    latest = attempts[-1]
+    recent = []
+    for row in attempts:
+        evidence = repair_evidence(row)
+        if evidence:
+            recent.append(evidence["kind"])
+    note = {"recent_outcomes": recent[-4:], "earlier_outcomes": max(0, len(recent) - 4)}
+    if _placeholder(latest, stage):
+        note["empty_test"] = latest["sha256"]
+    if _runnable(anchor) and not _placeholder(anchor, stage):
+        note["runnable"] = anchor["sha256"]
+        note["restore"] = latest["sha256"] != anchor["sha256"]
+    if len(recent) > 1 and recent[-1] in recent[:-1] and recent[-1] != "passes_both":
+        note["recurring_category"] = recent[-1]
+    return note
+
+
+def blocked_access(row, source):
+    """Name an attribute already in the writer's code, never an observed value."""
+    if sha(source) != row["sha256"]:
+        raise ValueError("repair source digest mismatch")
+    observations = row["observations"]
+    if sorted(ob["revision"] for ob in observations) != ["base", "base", "head", "head"]:
+        return None
+    matches = set()
+    for ob in observations:
+        if ob["status"] != "error" or ob.get("exception") != "AttributeError":
+            return None
+        line = ob.get("test_line")
+        tail = (ob.get("detail") or "").strip().split("\n")[-1]
+        match = _ATTRIBUTE.fullmatch(tail)
+        if not match or type(line) is not int:
+            return None
+        matches.add((line, match[1]))
+    if len(matches) != 1:
+        return None
+    line, name = matches.pop()
+    try:
+        tree = ast.parse(source.decode())
+    except (SyntaxError, RecursionError):
+        return None
+    accesses = {node.value.id for node in ast.walk(tree)
+                if isinstance(node, ast.Attribute) and isinstance(node.ctx, ast.Load)
+                and isinstance(node.value, ast.Name) and node.attr == name
+                and node.lineno <= line <= node.end_lineno}
+    if len(accesses) != 1:
+        return None
+    cleanup = any(isinstance(node, ast.Try) and any(
+        stmt.lineno <= line <= stmt.end_lineno for stmt in node.finalbody
+    ) for node in ast.walk(tree))
+    return {"line": line, "access": f"{accesses.pop()}.{name}", "in_finally": cleanup}

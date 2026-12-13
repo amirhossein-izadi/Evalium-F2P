@@ -1,0 +1,124 @@
+"""Reconcile every repair opportunity against its parent, prompt and SDK action."""
+
+from ..case import sha
+from ..generation.draft_quality import body_reach
+from ..generation.failure_repair import repair_evidence
+from ..generation.repair_loop import repair_prompt
+from ..generation.repair_progress import blocked_access, checkpoint, progress_note
+
+
+def verify_iterations(record, rows, anchor, usage, limit, traces, *, prerequisites, progress=False, stage=None, teardown=False):
+    steps = record["steps"]
+    before = record["draft_dispatches"]
+    extra = record["extra_dispatches"]
+    mechanical = record["mechanical"]
+    if (type(mechanical) is not bool or record["action"] != "iterative"
+            or type(before) is not int or type(extra) is not int or not 1 <= before <= limit
+            or not 0 <= extra <= limit - before or usage["dispatch_limit"] != limit
+            or usage["dispatch_count"] != before + extra or len(steps) > limit - before
+            or sum(step["calls"] for step in steps) != extra):
+        raise ValueError("invalid iterative repair budget")
+    turns = usage["sdk_turns"]
+    if len(turns) <= len(steps) or len(traces) != 1:
+        raise ValueError("missing draft or repair turn")
+    cursor = int(mechanical)
+    terminal = None
+    repeated = None
+    for i, step in enumerate(steps):
+        row = rows[cursor]
+        evidence = repair_evidence(row)
+        if (terminal or not evidence or step["input"] != row["sha256"] or step["evidence"] != evidence
+                or step["after_import"] is not (mechanical and i == 0)
+                or type(step["calls"]) is not int or step["calls"] not in (0, 1)):
+            raise ValueError("invalid repair input")
+        if ("prerequisites" in step) != prerequisites:
+            raise ValueError("unexpected prerequisite policy")
+        if prerequisites:
+            check = step["prerequisites"]
+            if check["candidate"] != row["sha256"] or check["kind"] != evidence["kind"]:
+                raise ValueError("mismatched prerequisite evidence")
+            if check["status"] == "diagnostic_only" and set(check["observed"]) != {"base", "head"}:
+                raise ValueError("incomplete prerequisite probe")
+        turn = turns[len(turns) - len(steps) + i]
+        events = traces[turn["conversation_id"]]
+        start = turn["start_event_index"]
+        restore = None
+        if progress:
+            anchor = checkpoint(anchor, row, stage=stage)
+            expected = progress_note(rows[:cursor + 1], anchor, stage=stage)
+            if evidence.get("exception") == "AttributeError":
+                if blocked := blocked_access(row, (stage / row["artifact"]).read_bytes()):
+                    expected["blocked_access"] = blocked
+            if repeated and steps[i - 1].get("duplicate"):
+                expected["retry_duplicate"] = repeated
+            if step.get("progress") != expected:
+                raise ValueError("inconsistent repair progress")
+            if expected.get("restore"):
+                restore = (stage / anchor["artifact"]).read_bytes()
+        elif "progress" in step:
+            raise ValueError("unexpected repair progress")
+        target = anchor if restore is not None else row
+        reach = body_reach(target)
+        expected_route = (restore is not None or evidence["kind"] == "passes_both") and reach["status"] == "miss"
+        if ("route" in step) != expected_route or (expected_route and any(
+                step["route"].get(k) != v for k, v in reach.items())):
+            raise ValueError("invalid route evidence")
+        prompt = repair_prompt(step, restore=restore)
+        message = events[start - 1].get("llm_message", {}) if start else {}
+        if (step["prompt_sha256"] != sha(prompt.encode()) or message.get("role") != "user"
+                or [part.get("text") for part in message["content"]] != [prompt]):
+            raise ValueError("mismatched repair prompt")
+        if "duplicate" in step:
+            digest = step["duplicate"]
+            if (not progress or repeated or step["calls"] != 1 or step["output"] is not None
+                    or i + 1 >= len(steps) or turn.get("model_timeout")
+                    or digest not in {r["sha256"] for r in rows[:cursor + 1]}
+                    or not any(e["kind"] == "ActionEvent" and e.get("tool_name") == "submit_test"
+                               and sha(e["action"]["source"].encode()) == digest
+                               for e in events[start:start + turn["event_count"]])):
+                raise ValueError("unverified duplicate submission")
+            repeated = digest
+            continue
+        if step["output"] is None:
+            terminal = "no_new_submission"
+            if record["stop"] == "model_timeout":
+                if step["calls"] != 1 or usage["usage_complete"] or not turn.get("model_timeout"):
+                    raise ValueError("inconsistent timeout accounting")
+                terminal = "model_timeout"
+            continue
+        cursor += 1
+        new = rows[cursor]
+        if (step["calls"] != 1 or step["output"] != new["sha256"]
+                or not any(e["kind"] == "ActionEvent" and e.get("tool_name") == "submit_test"
+                           and sha(e["action"]["source"].encode()) == new["sha256"]
+                           and e["action"]["behavior"] == new["behavior"]
+                           for e in events[start:start + turn["event_count"]])):
+            raise ValueError("unmatched repair submission")
+    if progress:
+        anchor = checkpoint(anchor, rows[cursor], stage=stage)
+    if "teardown" in record:
+        from ..generation.teardown import proposal
+
+        if (not teardown or not progress or terminal or before + extra != limit or cursor + 2 != len(rows)
+                or rows[cursor]["behavior"] != rows[-1]["behavior"]):
+            raise ValueError("unexpected mechanical teardown")
+        proposed = proposal(stage, anchor, rows[cursor])
+        if (not proposed or proposed[1] != record["teardown"]
+                or proposed[0] != (stage / rows[-1]["artifact"]).read_bytes()):
+            raise ValueError("unverified mechanical teardown")
+        cursor += 1
+        terminal = "budget_exhausted"
+        if rows[-1]["behavioral_candidate"]:
+            terminal, anchor = "behavioral", rows[-1]
+    if cursor + 1 != len(rows):
+        raise ValueError("unaccounted repair candidate")
+    if not terminal:
+        if rows[-1]["behavioral_candidate"]:
+            terminal, anchor = "behavioral", rows[-1]
+        elif not repair_evidence(rows[-1]):
+            terminal = "ineligible"
+        elif before + extra == limit:
+            terminal = "budget_exhausted"
+    if not terminal or terminal != record["stop"] or anchor["sha256"] != record["anchor_sha256"]:
+        raise ValueError("incorrect repair outcome")
+    return anchor

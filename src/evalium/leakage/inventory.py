@@ -232,6 +232,10 @@ def _inventory(root):
                 problems.extend(_draft_quality_errors(
                     case, stages[1:], cohort["review_protocol"]["draft_call_limit"],
                     failure_repair="failure_repair" in interventions,
+                    iterative="iterative_repair" in interventions,
+                    progress="progress_repair" in interventions,
+                    teardown="restore_teardown" in interventions,
+                    prerequisites="prerequisite_checks" in interventions,
                 ))
             if manifest.get("refinement_protocol") == "repair_probe":
                 problems.extend(_shared_repair_errors(case, stages[1:], cohort["review_protocol"]["draft_call_limit"]))
@@ -493,7 +497,7 @@ def _matches_failure_repair(stage, usage, evidence, mechanical, revision):
     )
 
 
-def _draft_quality_errors(case, arms, limit, *, failure_repair=False):
+def _draft_quality_errors(case, arms, limit, *, failure_repair=False, iterative=False, prerequisites=False, progress=False, teardown=False):
     """Reconcile both mechanical and model-produced repairs with each fork."""
     from ..evaluation import screening_verdict
     from ..generation.draft_quality import body_reach, missing_unittest
@@ -505,23 +509,24 @@ def _draft_quality_errors(case, arms, limit, *, failure_repair=False):
     rows = _json(stage / "screening.json")
     action = record["action"]
     before, extra = record["draft_dispatches"], record["extra_dispatches"]
-    mechanical = action in {"import_unittest", "retry_after_import"}
+    mechanical = record["mechanical"] if iterative else action in {"import_unittest", "retry_after_import"}
     retry = action in {"retry_route", "retry_failure", "retry_after_import"}
     screened = 1 + int(mechanical)
-    if (not retry and action not in {"keep", "budget_exhausted", "import_unittest"}
+    if not iterative and (not retry and action not in {"keep", "budget_exhausted", "import_unittest"}
             or not 1 <= before <= limit or extra not in (0, 1)
             or (extra and not retry) or (retry and before >= limit) or before + extra != usage["dispatch_count"]
             or before + extra > limit or limit != usage["dispatch_limit"]
             or (action == "budget_exhausted" and before != limit)):
         return [f"{case.name}: invalid draft recovery accounting"]
-    if (not screened <= len(rows) <= screened + extra or record["attempts"] != [row["sha256"] for row in rows]
+    restored = int(iterative and teardown and "teardown" in record)
+    if (not screened <= len(rows) <= screened + extra + restored or record["attempts"] != [row["sha256"] for row in rows]
             or any(row["artifact"] != f"candidate-{i}.py" or
                    sha256((stage / row["artifact"]).read_bytes()).hexdigest() != row["sha256"]
                    for i, row in enumerate(rows, 1))):
         return [f"{case.name}: invalid draft recovery history"]
     anchor = rows[0]
     reach = body_reach(anchor)
-    if any(record["route"].get(key) != value for key, value in reach.items()):
+    if not iterative and any(record["route"].get(key) != value for key, value in reach.items()):
         return [f"{case.name}: inconsistent draft coverage evidence"]
     if mechanical:
         fixed = missing_unittest((stage / "candidate-1.py").read_bytes().decode(), anchor["observations"])
@@ -530,6 +535,17 @@ def _draft_quality_errors(case, arms, limit, *, failure_repair=False):
             return [f"{case.name}: unexpected change during mechanical repair"]
         if screening_verdict(rows[1]) not in {"invalid_candidate", "infrastructure_failure", "inconsistent_replays"}:
             anchor = rows[1]
+    if iterative:
+        from .repair_loop import verify_iterations
+
+        try:
+            if len(set(record["attempts"])) != len(rows):
+                raise ValueError("duplicate draft")
+            anchor = verify_iterations(record, rows, anchor, usage, limit, _verify_trace(stage, usage),
+                                       prerequisites=prerequisites, progress=progress, stage=stage, teardown=teardown)
+        except (ValueError, TypeError, KeyError, IndexError) as exc:
+            return [f"{case.name}: inconsistent iterative repair ({type(exc).__name__})"]
+        return _recovered_fork_errors(case, arms, raw, anchor)
     from ..generation.failure_repair import repair_evidence
 
     route = not mechanical and reach["status"] == "miss" and screening_verdict(rows[0]) == "passes_on_both"
@@ -555,6 +571,10 @@ def _draft_quality_errors(case, arms, limit, *, failure_repair=False):
         return [f"{case.name}: failure repair does not match SDK turn"]
     if anchor["sha256"] != record["anchor_sha256"]:
         return [f"{case.name}: wrong recovered draft"]
+    return _recovered_fork_errors(case, arms, raw, anchor)
+
+
+def _recovered_fork_errors(case, arms, raw, anchor):
     for arm in arms:
         protocol = _json(case / arm / "protocol.json")
         fork = _json(case / arm / "screening.json")[0]

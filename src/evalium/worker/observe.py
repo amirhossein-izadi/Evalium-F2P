@@ -60,7 +60,7 @@ def observe(mode, panel, changed, repo=Path("/repo"), candidate="/candidate.py")
         elif mode == "panel":
             result = run_panel(panel, body_context)
         else:
-            result = run_suite(load_candidate(candidate), candidate, body_context)
+            result = run_suite(load_candidate(candidate), candidate, body_context, diagnose=mode == "prerequisites")
             if mode == "combined":
                 result["panel"] = run_panel(panel, body_context)
     except Exception as exc:

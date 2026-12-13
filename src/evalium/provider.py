@@ -16,7 +16,7 @@ from .model_routes import ENDPOINT, GO, GO_ROUTE, ROUTER_ROUTE, native_metadata,
 LOCAL_KEYS = Path.home() / ".config/evalium/providers.env"
 ITERATIONS_PER_TURN = 10
 TURNS = 2
-DEFAULT_REQUEST_TIMEOUT_SECONDS = 75
+DEFAULT_REQUEST_TIMEOUT_SECONDS = 180
 
 
 def normalize_effort(value):
@@ -145,8 +145,7 @@ class Provider:
         return {"input_cap": self.input_cap, "output_cap": self.output_cap, "reasoning_effort": self.effort,
                 "writer_thinking": self.writer_thinking, "transport_policy": 2,
                 **({"single_tool_choice": self.single_tool_choice} if self.single_tool_choice else {}),
-                **({"request_timeout_seconds": self.request_timeout_seconds}
-                   if self.request_timeout_seconds != DEFAULT_REQUEST_TIMEOUT_SECONDS else {})}
+                "request_timeout_seconds": self.request_timeout_seconds}
 
 
     @property

@@ -1,0 +1,1 @@
+If an API, fixture, or entry point is uncertain, inspect the most relevant public definition or existing base test before writing. You have up to $calls request(s) for investigation. Submit early when ready, as unused calls remain available for repair. When only submit_test is available, send one complete unittest now. Derive the expected behavior from the issue.

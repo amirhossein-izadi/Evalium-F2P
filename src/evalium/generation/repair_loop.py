@@ -1,0 +1,160 @@
+"""Use the remaining shared budget to resolve successive execution blockers."""
+import json
+import tomllib
+from importlib.resources import files
+
+from openhands.sdk.conversation.exceptions import ConversationRunError
+from openhands.sdk.llm.exceptions import LLMTimeoutError
+
+from ..artifacts import write_json
+from ..case import sha
+from .draft_quality import _retry_once, route_evidence
+from .failure_repair import repair_evidence
+from .prompts.rendering import draft_route_guidance
+from .repair_progress import blocked_access, checkpoint, progress_note
+from .tools.prerequisites import check_prerequisites
+
+
+def repair_prompt(step, *, restore=None):
+    assets = files("evalium.generation.prompts")
+    template = tomllib.loads(assets.joinpath("iterative_repair.toml").read_text())
+    hints = tomllib.loads(assets.joinpath("failure_repair.toml").read_text())
+    evidence = step["evidence"]
+    parts = [template["iteration"]]
+    if progress := step.get("progress"):
+        policy = tomllib.loads(assets.joinpath("repair_progress.toml").read_text())
+        parts = [policy["repair"], json.dumps(progress, sort_keys=True)]
+        if blocked := progress.get("blocked_access"):
+            parts.append(policy["blocked"])
+            if blocked["in_finally"]:
+                parts.append(policy["cleanup"])
+        if progress.get("empty_test"):
+            parts.append(policy["empty_test"])
+        if progress.get("retry_duplicate"):
+            parts.append(policy["duplicate"])
+        if "runnable" in progress:
+            parts.append(policy["runnable"])
+        if progress.get("restore"):
+            if restore is None or sha(restore) != progress["runnable"]:
+                raise ValueError("missing or corrupted runnable checkpoint")
+            parts.extend([policy["restore"], json.dumps(evidence, sort_keys=True), restore.decode()])
+            if route := step.get("route"):
+                parts += [draft_route_guidance(contracts="base_api_contracts" in route), json.dumps(route, sort_keys=True)]
+            return "\n".join(parts)
+        if "recurring_category" in progress:
+            parts.append(policy["repeat"])
+    if step["after_import"]:
+        parts.append(template["imported"])
+    route = step.get("route")
+    if route is not None:
+        parts += [draft_route_guidance(contracts="base_api_contracts" in route), json.dumps(route, sort_keys=True)]
+    else:
+        parts += [hints[evidence["kind"]], json.dumps(evidence, sort_keys=True)]
+    check = step.get("prerequisites")
+    if check and check["status"] != "not_applicable":
+        parts += [template["tool"], json.dumps(check, sort_keys=True)]
+        if check["status"] == "observed_missing_command":
+            parts.append(template["observed_missing_command"])
+        blockers = {r.get("blocker") for r in check.get("observed", {}).values()}
+        for blocker in ("transaction_conflict", "unavailable_fixture"):
+            if blocker in blockers:
+                parts.append(template[blocker])
+    return "\n".join(parts)
+
+
+def _step(reviewer, row, evidence, *, after_import, prerequisites, api_contracts, resume=None):
+    step = {"input": row["sha256"], "evidence": evidence, "after_import": after_import}
+    if resume or evidence["kind"] == "passes_both":
+        route = route_evidence(reviewer.sandbox, resume or row)
+        if route["status"] == "miss":
+            if api_contracts:
+                from .api_contracts import api_contracts as collect
+
+                case = reviewer.sandbox.case
+                if contracts := collect(case.base, case.instance.issue, route["targets"]):
+                    route["base_api_contracts"] = contracts
+            step["route"] = route
+    if prerequisites:
+        source = (reviewer.output / row["artifact"]).read_bytes()
+        step["prerequisites"] = check_prerequisites(reviewer.sandbox, source.decode(), evidence)
+    return step
+
+
+def repair_loop(conversation, reviewer, anchor, *, mechanical, prerequisites, api_contracts, progress=False, teardown=False):
+    """The next input may change on failure. Checkpoints never receive behavioral credit."""
+    llm = conversation.agent.llm
+    start = len(llm._dispatches)
+    attempts = reviewer.attempts
+    steps = []
+    repeated = None
+    while True:
+        row = attempts[-1]
+        if row["behavioral_candidate"]:
+            anchor, stop = row, "behavioral"
+            break
+        if progress:
+            anchor = checkpoint(anchor, row, stage=reviewer.output)
+        evidence = repair_evidence(row)
+        if not evidence:
+            stop = "ineligible"
+            break
+        if len(llm._dispatches) >= llm._call_limit:
+            stop = "budget_exhausted"
+            break
+        note = progress_note(attempts, anchor, stage=reviewer.output) if progress else {}
+        if progress and evidence.get("exception") == "AttributeError":
+            if blocked := blocked_access(row, (reviewer.output / row["artifact"]).read_bytes()):
+                note["blocked_access"] = blocked
+        if repeated and steps[-1].get("duplicate"):
+            note["retry_duplicate"] = repeated
+        resume = anchor if note.get("restore") else None
+        step = _step(reviewer, row, evidence, after_import=mechanical and not steps,
+                     prerequisites=prerequisites, api_contracts=api_contracts, resume=resume)
+        restore = (reviewer.output / resume["artifact"]).read_bytes() if resume else None
+        if progress:
+            step["progress"] = note
+        prompt = repair_prompt(step, restore=restore)
+        step["prompt_sha256"] = sha(prompt.encode())
+        steps.append(step)
+        before = len(llm._dispatches)
+        reviewer.last_duplicate = None
+        try:
+            _retry_once(conversation, reviewer, prompt)
+        except (LLMTimeoutError, ConversationRunError) as exc:
+            cause = exc.original_exception if isinstance(exc, ConversationRunError) else exc
+            if not isinstance(cause, LLMTimeoutError) or len(llm._dispatches) != before + 1:
+                raise
+            # This dispatch may be billable. Never retry it automatically.
+            stop = "model_timeout"
+            step.update(calls=1, output=None)
+            break
+        step.update(calls=len(llm._dispatches) - before,
+                    output=None if attempts[-1] is row else attempts[-1]["sha256"])
+        if (progress and step["calls"] == 1 and not step["output"] and reviewer.last_duplicate
+                and not repeated and len(llm._dispatches) < llm._call_limit):
+            repeated = step["duplicate"] = reviewer.last_duplicate
+            continue
+        if step["calls"] != 1 or not step["output"]:
+            stop = "no_new_submission"
+            break
+    restoration = None
+    if teardown and progress and stop == "budget_exhausted":
+        from .teardown import proposal
+        from .tools.submission import SubmitTest
+
+        failed = attempts[-1]
+        proposed = proposal(reviewer.output, anchor, failed)
+        if proposed and proposed[1]["output"] not in {a["sha256"] for a in attempts}:
+            reviewer.limit = len(attempts) + 1
+            reviewer(SubmitTest(source=proposed[0].decode(), behavior=failed["behavior"]))
+            if attempts[-1] is not failed:
+                restoration = proposed[1]
+                if attempts[-1]["behavioral_candidate"]:
+                    anchor, stop = attempts[-1], "behavioral"
+    ledger = {**({"teardown": restoration} if restoration else {}),
+              "action": "iterative", "mechanical": mechanical, "steps": steps, "stop": stop,
+              "draft_dispatches": start, "extra_dispatches": len(llm._dispatches) - start,
+              "attempts": [r["sha256"] for r in attempts], "anchor_sha256": anchor["sha256"]}
+    path = reviewer.output / "draft-quality.json"
+    write_json(path, ledger)
+    return anchor, sha(path.read_bytes())

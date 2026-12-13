@@ -40,6 +40,10 @@ def writer_policy_guidance(manifest):
             if name in assets]
 
 
+def exploration_guidance(calls):
+    return Template(_assets("explore_draft.md").decode().strip()).substitute(calls=calls)
+
+
 def testing_guidance() -> str:
     return _assets("testing.md").decode().strip()
 
@@ -148,6 +152,12 @@ def prompt_manifest(profile: PromptProfile, refinement_protocol="legacy", judge=
         names.append("draft_route.md")
     if "failure_repair" in writer_interventions:
         names.append("failure_repair.toml")
+    if "iterative_repair" in writer_interventions:
+        names.append("iterative_repair.toml")
+    if "explore_draft" in writer_interventions:
+        names.append("explore_draft.md")
+    if "progress_repair" in writer_interventions:
+        names.append("repair_progress.toml")
     for policy in ("single_submission", "public_surface"):
         if policy in writer_interventions:
             names.append(policy + ".md")
@@ -190,11 +200,29 @@ def prompt_manifest(profile: PromptProfile, refinement_protocol="legacy", judge=
             name: sha256(files("evalium.generation").joinpath(name).read_bytes()).hexdigest()
             for name in ("failure_repair.py", "prompts/rendering.py")
         }
+    if "iterative_repair" in writer_interventions:
+        manifest["repair_loop_sha256"] = sha256(files("evalium.generation").joinpath("repair_loop.py").read_bytes()).hexdigest()
+    if "progress_repair" in writer_interventions:
+        module = files("evalium.generation").joinpath("repair_progress.py")
+        manifest["repair_progress_sha256"] = sha256(module.read_bytes()).hexdigest()
+    if "restore_teardown" in writer_interventions:
+        module = files("evalium.generation").joinpath("teardown.py")
+        manifest["restore_teardown_sha256"] = sha256(module.read_bytes()).hexdigest()
+    if "prerequisite_checks" in writer_interventions:
+        manifest["prerequisites_sha256"] = {
+            name: sha256(files("evalium").joinpath(name).read_bytes()).hexdigest()
+            for name in ("generation/tools/prerequisites.py", "worker/observe.py", "worker/candidate.py")
+        }
     if "public_surface" in writer_interventions:
         module = files("evalium.generation").joinpath("public_surface.py")
         manifest["public_surface_sha256"] = sha256(module.read_bytes()).hexdigest()
     if "api_contracts" in writer_interventions:
         manifest["api_contracts_sha256"] = sha256(files("evalium.generation").joinpath("api_contracts.py").read_bytes()).hexdigest()
+    if "explore_draft" in writer_interventions:
+        manifest["draft_exploration_sha256"] = {
+            name: sha256(files("evalium").joinpath(name).read_bytes()).hexdigest()
+            for name in ("agent.py", "generation/model.py")
+        }
     if "recover_submissions" in writer_interventions:
         manifest["submission_recovery_sha256"] = {
             name: sha256(files("evalium.generation").joinpath(name).read_bytes()).hexdigest()

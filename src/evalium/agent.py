@@ -56,10 +56,13 @@ __all__ = [
 ]
 
 
-def propose_draft(conversation, sandbox, reviewer, *, direct=False, usage_context=None):
+def propose_draft(conversation, sandbox, reviewer, *, direct=False, usage_context=None, lookup_calls=None):
+    from .generation.prompts.rendering import exploration_guidance
+
     conversation.send_message(
         render("draft", issue=sandbox.case.instance.issue, patch=sandbox.case.patch)
         + ("\n" + draft_usage_guidance(usage_context) if usage_context is not None else "")
+        + ("\n" + exploration_guidance(lookup_calls) if lookup_calls else "")
         + ("\n" + judge_guidance()["draft_submission"] if direct else "")
     )
     if not run_turn(conversation):
@@ -133,11 +136,21 @@ def generate_pair(
         # turn's dispatch budget across both lets exploration starve submission.
         draft_dispatch_limit = TURNS * ITERATIONS_PER_TURN
     shared_repair = refinement_protocol == "repair_probe"
+    if "explore_draft" in writer_interventions and "iterative_repair" not in writer_interventions:
+        raise ValueError("explore_draft requires iterative_repair")
     if "native_single_call" in writer_interventions and "single_submission" not in writer_interventions:
         raise ValueError("native_single_call requires single_submission")
     if "single_submission" in writer_interventions and "recover_submissions" not in writer_interventions:
         raise ValueError("single_submission requires recover_submissions")
     quality = "draft_quality" in writer_interventions
+    if "restore_teardown" in writer_interventions and "progress_repair" not in writer_interventions:
+        raise ValueError("restore_teardown requires progress_repair")
+    if "progress_repair" in writer_interventions and "iterative_repair" not in writer_interventions:
+        raise ValueError("progress_repair requires iterative_repair")
+    if "prerequisite_checks" in writer_interventions and "iterative_repair" not in writer_interventions:
+        raise ValueError("prerequisite_checks requires iterative_repair")
+    if "iterative_repair" in writer_interventions and "failure_repair" not in writer_interventions:
+        raise ValueError("iterative_repair requires failure_repair")
     if "failure_repair" in writer_interventions and "draft_quality" not in writer_interventions:
         raise ValueError("failure_repair requires draft_quality")
     if "api_contracts" in writer_interventions and not quality:
@@ -146,6 +159,9 @@ def generate_pair(
         raise ValueError("draft_quality requires a fresh direct draft without a second repair policy")
     if shared_repair and draft_dispatch_limit < 2:
         raise ValueError("Shared probe repair needs one draft dispatch and one repair dispatch")
+    explore = "explore_draft" in writer_interventions
+    if explore and draft_dispatch_limit < 3:
+        raise ValueError("explore_draft requires at least three draft calls")
     if draft_dispatch_limit < 1:
         raise ValueError("Draft dispatch limit must be positive")
     draft_dir = output / "draft"
@@ -188,7 +204,10 @@ def generate_pair(
         draft_usage_digest = None
         try:
             with span("agent.draft", arm="draft"):
-                source.agent.llm._submit_only = direct_draft
+                source.agent.llm._submit_only = direct_draft and not explore
+                if explore:
+                    # One call for submission and at least one remaining repair if needed.
+                    source.agent.llm._draft_lookup_calls = draft_dispatch_limit - 2
                 try:
                     if calibration_draft is None:
                         draft_options = {}
@@ -203,7 +222,9 @@ def generate_pair(
                             (draft_dir / "base-usage.json").write_bytes(payload)
                             draft_usage_digest = sha(payload)
                             draft_options["usage_context"] = usage
-                        propose_draft(source, sandbox, initial, direct=direct_draft, **draft_options)
+                        if explore:
+                            draft_options["lookup_calls"] = draft_dispatch_limit - 2
+                        propose_draft(source, sandbox, initial, direct=direct_draft and not explore, **draft_options)
                     else:
                         source.send_message(render("draft", issue=sandbox.case.instance.issue, patch=sandbox.case.patch)
                                             + "\nFixed calibration draft:\n" + calibration_draft.source)
@@ -211,11 +232,16 @@ def generate_pair(
 
                 finally:
                     source.agent.llm._submit_only = False
+                    source.agent.llm._draft_lookup_calls = None
             if quality and initial.attempts:
                 from .generation.draft_quality import improve_draft
                 draft, quality_digest = improve_draft(
                     source, initial, api_contracts="api_contracts" in writer_interventions,
                     failure_repair="failure_repair" in writer_interventions,
+                    iterative="iterative_repair" in writer_interventions,
+                    progress="progress_repair" in writer_interventions,
+                    teardown="restore_teardown" in writer_interventions,
+                    prerequisites="prerequisite_checks" in writer_interventions,
                 )
             if shared_repair:
                 from .generation.shared_repair import repair_before_fork

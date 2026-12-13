@@ -69,7 +69,7 @@ def save_model_usage(llm, provider, output, sdk_turns):
                         + totals["cache_read_tokens"] * (read or 0) + totals["cache_write_tokens"] * (write or 0) + request_fees)
     write_json(output / "usage.json", {
         "model": provider.model, "catalog_pricing": provider.pricing,
-        "sdk_turns": sdk_turns,
+        "sdk_turns": sdk_turns, "request_timeout_seconds": provider.request_timeout_seconds,
         **({"submission_recoveries": llm._submission_recoveries}
            if getattr(llm, "evalium_recover_submissions", False) else {}),
         **({"final_submission_dispatch": llm._submission_dispatch} if getattr(llm, "_final_submission", False) else {}),

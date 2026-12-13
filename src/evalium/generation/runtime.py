@@ -1,11 +1,13 @@
 """Construct OpenHands sessions and record stage-local SDK outcomes."""
 
 import json
+import time
 from collections import Counter
 from pathlib import Path
 
 from openhands.sdk import AgentContext, Conversation
 from openhands.sdk.conversation.exceptions import ConversationRunError
+from openhands.sdk.llm.exceptions import LLMTimeoutError
 from openhands.sdk.event import ActionEvent, AgentErrorEvent
 from openhands.sdk.event.conversation_error import ConversationErrorEvent
 from openhands.sdk.tool import Tool, register_tool
@@ -17,6 +19,7 @@ from ..provider import (
 )
 from ..artifacts import write_json
 from ..sandbox import Sandbox
+from .diagnostics import error_citation
 from .model import BudgetedAgent, BudgetedLLM, DispatchLimitError
 from .prompts import PromptProfile, prompt_manifest, render, testing_guidance
 from .tools.base_examples import FindBaseExamplesTool
@@ -152,10 +155,14 @@ def run_turn(conversation):
     """Keep earlier submissions usable if the local budget stops this turn."""
     state = conversation.state
     start = len(state.events)
+    began = time.monotonic()
+    timed_out = False
     try:
         conversation.run()
-    except ConversationRunError as exc:
-        if not isinstance(exc.original_exception, DispatchLimitError):
+    except (LLMTimeoutError, ConversationRunError) as exc:
+        cause = exc.original_exception if isinstance(exc, ConversationRunError) else exc
+        timed_out = isinstance(cause, LLMTimeoutError)
+        if not isinstance(cause, DispatchLimitError):
             raise
         return False
     finally:
@@ -166,6 +173,7 @@ def run_turn(conversation):
             for event in events
             if isinstance(event, (AgentErrorEvent, ConversationErrorEvent))
         )
+        last_error = next((event for event in reversed(events) if isinstance(event, ConversationErrorEvent)), None)
         conversation.agent._sdk_turns.append(
             {
                 "conversation_id": conversation.id.hex,
@@ -174,6 +182,10 @@ def run_turn(conversation):
                 "execution_status": state.execution_status.value,
                 "tool_actions": dict(actions),
                 "failure_kinds": dict(failures),
+                "wall_seconds": round(time.monotonic() - began, 3),
+                **({"model_timeout": True} if timed_out else {}),
+                **({"last_conversation_error": error_citation(last_error.model_dump(mode="json"))}
+                   if last_error is not None else {}),
                 "iteration_limit_reached": any(
                     isinstance(e, ConversationErrorEvent) and e.code == "MaxIterationsReached"
                     for e in events

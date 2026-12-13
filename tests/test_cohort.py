@@ -193,6 +193,8 @@ def test_timeout_preserves_typed_cause_and_usage_gap_without_replaying(tmp_path)
         mark_generation_dispatch()
         (root / "draft").mkdir()
         write_json(root / "draft/usage.json", {"model": "m", "usage_complete": False, "dispatch_count": 9,
+                   "request_timeout_seconds": 75, "sdk_turns": [{"last_conversation_error": {
+                       "category": "provider_timeout", "code": "LLMTimeoutError", "reported_timeout_seconds": 75}}],
                    "calls": [{}] * 8, "reported_subtotal_usd_without_cache_discount": 0.02})
         raise ConversationRunError(uuid4(), LLMTimeoutError("private-provider-payload"))
 
@@ -207,6 +209,35 @@ def test_timeout_preserves_typed_cause_and_usage_gap_without_replaying(tmp_path)
     row, = summary["instances"]
     assert row["error_type"] == "ConversationRunError"
     assert row["conversation_cause"] == "LLMTimeoutError"
+    assert row["conversation_errors"] == record["conversation_errors"]
+    assert row["conversation_errors"]["draft"]["reported_timeout_seconds"] == 75
     assert row["stage_usage"]["draft"]["dispatches_without_usage"] == 1
     assert ["pr", "draft"] in summary["missing_usage_records"]
     assert summary["known_estimated_usd"] == 0.02
+
+
+def test_recovery_reports_stage_specific_timeout_without_copying_provider_payload(tmp_path):
+    from evalium.generation.diagnostics import error_citation
+
+    event = {"code": "LLMTimeoutError", "id": "8f013739-7248-46ab-82d8-100f4d6c14f8",
+             "detail": "private request timed out after 75 seconds. key=private"}
+    citation = error_citation(event)
+    assert citation == {"code": "LLMTimeoutError", "event_id": event["id"],
+                        "category": "provider_timeout", "reported_timeout_seconds": 75}
+    write_json(tmp_path / "result.json", {"instance": tmp_path.name, "phase": "paired_generation",
+                                         "model_dispatch": "started"})
+    for stage in ("draft", "guided"):
+        (tmp_path / stage).mkdir()
+    (tmp_path / "draft/usage.json").write_text("{")
+    write_json(tmp_path / "guided/usage.json", {
+        "dispatch_count": 2, "usage_complete": False, "request_timeout_seconds": 180,
+        "sdk_turns": [{}, {"last_conversation_error": {**citation, "detail": event["detail"]}}],
+    })
+    record = recovery_record(tmp_path, ["baseline", "guided"])
+    assert record["status"] == "interrupted_generation"
+    assert record["conversation_errors"] == {
+        "draft": {"category": "unreadable_usage"},
+        "guided": dict(citation, dispatches=2, usage_complete=False, request_timeout_seconds=180),
+    }
+    assert "private" not in (tmp_path / "result.json").read_text()
+    assert "code" not in error_citation({"code": "unexpected secret", "id": "bad"})

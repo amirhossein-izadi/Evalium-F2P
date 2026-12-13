@@ -271,6 +271,9 @@ def _compare_original(frozen, rows, original, cache, image, official):
             matched, reports = zip(*matches, strict=True)
             pinned = reported_image_pin(reports) if official else None
             with comparison_sandbox(instance_id, cache, image, official, pinned=pinned, source=source) as (sandbox, native):
+                from .sandbox import replay_deadline
+
+                replay_deadline(sandbox, reports)
                 results.append(compare_instance(frozen, matched, original, sandbox, native))
     return results
 

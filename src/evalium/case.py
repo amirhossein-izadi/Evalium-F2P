@@ -110,6 +110,7 @@ class Case:
     coverage_lib: Path
     patch: str
     coverage_error: str | None = None
+    sandbox_timeout_seconds: int = 60
 
 
 @contextmanager

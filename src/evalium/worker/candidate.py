@@ -102,12 +102,14 @@ class Result(unittest.TestResult):
         return record
 
 
-def run_suite(suite, candidate, body_context):
+def run_suite(suite, candidate, body_context, *, diagnose=False):
     if suite.countTestCases() != 1:
         return {"status": "invalid_test_count"}
     result = Result(candidate, body_context)
     suite.run(result)
     unknown = {"status": "nonstandard_outcome"}
+    if diagnose and result.testsRun == 0 and len(result.errors) == 1 and hasattr(result, "failure"):
+        return dict(result.failure, status="fixture_error")
     if result.skipped or result.expectedFailures or result.unexpectedSuccesses or result.testsRun != 1:
         return unknown
     if result.subtest_failures:

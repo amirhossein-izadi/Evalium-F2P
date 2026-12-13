@@ -121,6 +121,8 @@ def summarize(root: Path):
                "error_type": record.get("error_type"), "seconds": record.get("seconds"), "arms": {}}
         if "conversation_cause" in record:
             row["conversation_cause"] = record["conversation_cause"]
+        if "conversation_errors" in record:
+            row["conversation_errors"] = record["conversation_errors"]
         row["stage_usage"] = {}
         if phase == "paired_generation" or runs:
             for stage in ["draft", *arms]:

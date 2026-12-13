@@ -63,6 +63,7 @@ class BudgetedLLM(LLM):
     request_fee: float = 0
 
     _no_provider_reasoning: bool = PrivateAttr(default=False)
+    _draft_lookup_calls: int | None = PrivateAttr(default=None)
     _submit_only: bool = PrivateAttr(default=False)
     _final_submission: bool = PrivateAttr(default=False)
     _submission_dispatch: int | None = PrivateAttr(default=None)
@@ -128,6 +129,11 @@ class BudgetedLLM(LLM):
                 "x-opencode-session": self._go_session_id,
             }
 
+    def _requires_submission(self):
+        return self._submit_only or (
+            self._draft_lookup_calls is not None and len(self._dispatches) >= self._draft_lookup_calls
+        )
+
     def _last_writer_call(self, request):
         # Reviewer dispatches have already consumed their share of the arm budget.
         return (
@@ -139,7 +145,7 @@ class BudgetedLLM(LLM):
         request = super()._build_responses_call_kwargs(*args, **kwargs)
         self._go_headers(request)
         final = self._last_writer_call(request)
-        submit_only = self._submit_only or final
+        submit_only = self._requires_submission() or final
         if submit_only:
             request["tools"] = [t for t in request.get("tools") or [] if t.get("name") == "submit_test"]
             if len(request["tools"]) != 1:
@@ -181,7 +187,7 @@ class BudgetedLLM(LLM):
                              no_provider_reasoning=self._no_provider_reasoning,
                              writer_thinking=self.evalium_writer_thinking)
         final = self._last_writer_call(request)
-        restrict_chat_tools(request, base_url=self.base_url, model=self.model, submit_only=self._submit_only or final,
+        restrict_chat_tools(request, base_url=self.base_url, model=self.model, submit_only=self._requires_submission() or final,
                             single_tool_choice=self.evalium_single_tool_choice)
         record = chat_telemetry(request, purpose)
         if self.evalium_native_single_call and purpose == "writer":

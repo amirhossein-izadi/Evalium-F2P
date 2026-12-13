@@ -12,6 +12,7 @@ from copy import copy
 from .artifacts import write_json
 from .cache import digest, file_lock
 from .case import sha
+from .sandbox import configure_deadline, execution_timeout
 from .cohort import EVIDENCE_SCHEMA, delivered, protocol_revision, track_generation
 from .environments.swebench import require_swebench
 from .environments.verified import (
@@ -74,6 +75,9 @@ def evaluate_instance(args, row, case_dir, provider, control):
         pinned = ImagePin(**entry) if isinstance(entry, dict) else entry
         with prepare_verified(args.cache, row, args.pull, source=args.image_source, policy=args.image_policy,
                               pinned=pinned) as (image, sandbox, options):
+            if getattr(args, "sandbox_timeout_seconds", None) is not None:
+                configure_deadline(sandbox, args.sandbox_timeout_seconds)
+                record["sandbox_timeout_seconds"] = args.sandbox_timeout_seconds
             digest = sandbox.provisioning.get("manifest_digest")
             if pins and (entry is None or digest and isinstance(entry, str)):
                 with file_lock(pins.with_suffix(".lock")):
@@ -113,6 +117,8 @@ def evaluate_instance(args, row, case_dir, provider, control):
                         "instance", "dataset_revision", "base_commit", "patch_sha256", "image", "image_id", "image_source"
                     )
                 }
+                if "sandbox_timeout_seconds" in record:
+                    provenance["sandbox_timeout_seconds"] = record["sandbox_timeout_seconds"]
                 if digest:
                     provenance["image_manifest_digest"] = digest
                 with track_generation(before_dispatch):
@@ -151,6 +157,13 @@ def evaluate_instance(args, row, case_dir, provider, control):
         elif isinstance(exc, subprocess.CalledProcessError):
             record["exit_code"] = exc.returncode
             record["executable"] = exc.cmd[0]
+    if record.get("model_dispatch") == "started":
+        from .generation.diagnostics import stage_failures
+
+        stages = ["draft", *(p.name for p in case_dir.iterdir() if p.is_dir() and p.name != "draft")]
+        failures = stage_failures(case_dir, stages)
+        if failures:
+            record["conversation_errors"] = failures
     record["finished"] = True
     checkpoint()
     return record
@@ -202,7 +215,9 @@ def verified(args, output, *, schedule=None):
         spec["refinement_protocol"] = refinement
     if "judge" in arms or refinement != "legacy":
         calls = getattr(args, "calls_per_stage", None) or MATCHED_CALLS
-        spec["review_protocol"] = {"stage_call_limit": calls, "draft_call_limit": calls, "direct_draft": True,
+        spec["review_protocol"] = {"stage_call_limit": calls, "draft_call_limit": calls,
+                                   "direct_draft": "explore_draft" not in interventions,
+                                   **({"draft_lookup_calls": calls - 2} if "explore_draft" in interventions else {}),
                                    "reviewer_shares_writer_budget": "judge" in arms}
     if refinement == "repair_probe":
         spec["review_protocol"]["shared_repair_call_limit"] = 1
@@ -210,7 +225,8 @@ def verified(args, output, *, schedule=None):
     spec["image_source"] = getattr(args, "image_source", "published")
     spec["sandbox"] = {"network": "none", "read_only": True, "user": "65534:65534",
                        "memory_limit": "256m", "cpus": 1, "pids_limit": 64,
-                       "timeout_seconds": 60, "tmpfs_mb": 16}
+                       "timeout_seconds": execution_timeout(getattr(args, "sandbox_timeout_seconds", None)),
+                       "tmpfs_mb": 16}
     spec["host"] = {"platform": platform.platform(), "machine": platform.machine(),
                     "cpu_count": os.cpu_count(), "python": platform.python_version()}
     output = output.resolve()

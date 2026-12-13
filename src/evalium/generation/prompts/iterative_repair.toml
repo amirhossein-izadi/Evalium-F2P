@@ -1,0 +1,6 @@
+iteration = """Revise the latest submitted test using its execution evidence. Preserve issue-supported assertions. Correct broken prerequisites first. Do not weaken the test, copy an observed result as the expectation, inspect versions or mock the behavior under test. Make a substantive correction. Submit the complete unittest file with exactly one test using submit_test now."""
+imported = "The harness added import unittest to the latest submission and screened it again."
+tool = "Prerequisite check (diagnostic only). Base examples are setup hints. A probe uses a separate copy of the test. Include any needed imports in your submission."
+transaction_conflict = "The fixture operation conflicts with an active transaction. Check the superclass wrapping the test. Use a compatible transactional fixture or a plain unittest with explicit setup and cleanup."
+observed_missing_command = "The executable in the command argument list was unavailable. Use an in-process library to create a real fixture. Check that the production entry point actually consumes it."
+unavailable_fixture = "Class setup requested a component absent from the test environment. Check the cited class setting. Remove optional registration lists or use a self-contained fixture. Preserve the actual behavior and assertion."

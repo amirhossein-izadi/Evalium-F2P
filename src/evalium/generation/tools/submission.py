@@ -53,6 +53,7 @@ class CandidateReviewer(ToolExecutor):
         self.preview_cache = {}
         self.limit = 2
         self.deduplicate = False
+        self.last_duplicate = None
         self.public_only = False
 
     def _private_feedback(self, source):
@@ -70,6 +71,7 @@ class CandidateReviewer(ToolExecutor):
 
     @span("tool.submit_test")
     def __call__(self, action: SubmitTest, conversation=None) -> Feedback:
+        self.last_duplicate = None
         if len(self.attempts) >= self.limit:
             return Feedback(payload="The candidate submission limit has been reached.")
         if rejected := self._private_feedback(action.source):
@@ -79,6 +81,7 @@ class CandidateReviewer(ToolExecutor):
             digest = sha(candidate)
             for previous in self.attempts:
                 if previous["sha256"] == digest and (self.output / previous["artifact"]).read_bytes() == candidate:
+                    self.last_duplicate = digest
                     return Feedback(payload=json.dumps({"duplicate_of": previous["artifact"],
                                                         "sha256": digest, "screened_again": False}))
         artifact = f"candidate-{len(self.attempts) + 1}.py"

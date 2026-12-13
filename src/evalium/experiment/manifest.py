@@ -82,6 +82,7 @@ class Experiment(BaseModel):
     models: list[ModelRun] = Field(min_length=1)
     judge: bool = False
     refinement_protocol: Literal["legacy", "matched", "probe", "repair_probe", "contract", "historical", "hardening"] = "legacy"
+    sandbox_timeout_seconds: Annotated[int, Field(strict=True, gt=0)] | None = None
     calls_per_stage: Annotated[int, Field(strict=True, ge=2)] | None = None
     contrast: Literal["off", "condition", "disagreement"] = "disagreement"
     image_source: Literal["published", "build"] = "published"
@@ -104,6 +105,8 @@ class Experiment(BaseModel):
 
             generation_arms(contrast=self.contrast != "off", judge=self.judge,
                             refinement_protocol=self.refinement_protocol, writer_interventions=self.writer_interventions)
+        if "explore_draft" in self.writer_interventions and self.calls_per_stage == 2:
+            raise ValueError("explore_draft requires at least three calls per stage")
         if self.calls_per_stage is not None and self.refinement_protocol == "legacy" and not self.judge:
             raise ValueError("calls_per_stage applies to matched runs with a reviewer or refinement protocol")
         if self.refinement_protocol in {"probe", "repair_probe", "contract", "historical", "hardening"} and not self.judge:

@@ -220,6 +220,9 @@ def replay_panel(args, evaluate=None, *, instance_id=None):
         source, = sources
         pinned = reported_image_pin(reports)
         with prepare_verified(args.cache, row, pinned=pinned, source=source) as (_, sandbox, options):
+            from ..sandbox import replay_deadline
+
+            replay_deadline(sandbox, reports)
             for option in options:
                 sandbox.native_panel = option
                 if all(sandbox.observe(side, b"", "panel")["status"] == "passed" for side in ("base", "head")):

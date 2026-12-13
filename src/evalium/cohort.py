@@ -139,6 +139,10 @@ def recovery_record(case_dir, arms):
             return record
         else:
             record["status"] = "interrupted_generation"
+        from .generation.diagnostics import stage_failures
+
+        if failures := stage_failures(case_dir, ["draft", *arms]):
+            record["conversation_errors"] = failures
         record["finished"] = True
         write_json(path, record)
         return record

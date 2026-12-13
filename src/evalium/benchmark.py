@@ -17,10 +17,20 @@ MATCHED_CALLS = 6
 
 
 def generation_arms(*, contrast=False, judge=False, refinement_protocol="legacy", writer_interventions=()):
+    if "explore_draft" in writer_interventions and "iterative_repair" not in writer_interventions:
+        raise ValueError("explore_draft requires iterative_repair")
     if "native_single_call" in writer_interventions and "single_submission" not in writer_interventions:
         raise ValueError("native_single_call requires single_submission")
     if "single_submission" in writer_interventions and "recover_submissions" not in writer_interventions:
         raise ValueError("single_submission requires recover_submissions")
+    if "restore_teardown" in writer_interventions and "progress_repair" not in writer_interventions:
+        raise ValueError("restore_teardown requires progress_repair")
+    if "progress_repair" in writer_interventions and "iterative_repair" not in writer_interventions:
+        raise ValueError("progress_repair requires iterative_repair")
+    if "prerequisite_checks" in writer_interventions and "iterative_repair" not in writer_interventions:
+        raise ValueError("prerequisite_checks requires iterative_repair")
+    if "iterative_repair" in writer_interventions and "failure_repair" not in writer_interventions:
+        raise ValueError("iterative_repair requires failure_repair")
     if "failure_repair" in writer_interventions and "draft_quality" not in writer_interventions:
         raise ValueError("failure_repair requires draft_quality")
     if "api_contracts" in writer_interventions and "draft_quality" not in writer_interventions:

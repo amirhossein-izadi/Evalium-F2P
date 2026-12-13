@@ -1,0 +1,256 @@
+"""Progress is a repair input, not a behavioral verdict."""
+
+import json
+from unittest.mock import patch
+
+import pytest
+from litellm import ModelResponse
+from pydantic import SecretStr
+
+from evalium.agent import generate_pair
+from evalium.benchmark import generation_arms
+from evalium.case import Case, Instance, INSTANCE, sha
+from evalium.generation.repair_progress import checkpoint
+from evalium.generation.prompts import prompt_manifest
+from evalium.leakage.inventory import _draft_quality_errors
+from evalium.provider import Provider
+from evalium.sandbox import Sandbox
+
+
+def example(name, hits=(), eligible=(1, 2)):
+    return dict(sha256=sha(name.encode()), stable_flip=False, behavioral_candidate=False,
+                observations=[dict(status="passed", revision=side, test="t",
+                                   test_body_coverage_measured=True,
+                                   test_body_changed_lines={"lib.py": {"eligible": eligible, "hit": hits}})
+                              for side in ("base", "head") for _ in range(2)])
+
+
+def test_only_strict_measured_improvement_replaces_working_setup():
+    a = example("one", (1,))
+    assert checkpoint(a, example("two", (2,))) is a
+    assert checkpoint(a, example("changed denominator", (1, 2), (1, 2, 3))) is a
+    better = example("superset", (1, 2))
+    assert checkpoint(a, better) is better
+    better["observations"][-1]["test_body_coverage_measured"] = False
+    assert checkpoint(a, better) is a
+    assert checkpoint({**a, "stable_flip": True}, better)["stable_flip"]
+    better["behavioral_candidate"] = True
+    assert checkpoint(a, better) is better
+    assert checkpoint(better, a) is better
+
+
+def test_progress_is_a_separate_registered_policy():
+    with pytest.raises(ValueError, match="requires iterative"):
+        generation_arms(writer_interventions=["progress_repair"], refinement_protocol="matched")
+    flags = ["draft_quality", "failure_repair", "iterative_repair"]
+    original = prompt_manifest("testing", "matched", writer_interventions=flags)
+    new = prompt_manifest("testing", "matched", writer_interventions=flags + ["progress_repair"])
+    assert "repair_progress_sha256" not in original and new["repair_progress_sha256"]
+    assert "repair_progress.toml" in new["asset_sha256"]
+
+
+@pytest.mark.parametrize("limit,timeout", [(3, False), (4, False), (4, True), (5, False), (6, False)])
+def test_checkpoint_survives_regression_and_is_bound_to_both_forks(tmp_path, limit, timeout):
+    from litellm import Timeout
+
+    case = Case(Instance.load(INSTANCE), tmp_path, tmp_path, tmp_path, "")
+    with patch("subprocess.check_output", return_value="image"):
+        box = Sandbox(case, "image")
+    flags = ["draft_quality", "failure_repair", "iterative_repair", "progress_repair"]
+    submissions = ["initial", "working_setup", "broken_again", "behavioral"]
+    if limit in (5, 6):
+        submissions = ["initial", "working_setup", "broken_again", "broken_again",
+                       "behavioral" if limit == 5 else "broken_again"]
+    sent = []
+
+    def respond(**kw):
+        draft = {tool["function"]["name"] for tool in kw["tools"]} == {"submit_test"}
+        code = submissions[len(sent)] if draft else "revision"
+        if draft and len(sent) == 4:
+            assert "byte-identical" in str(kw["messages"][-1])
+        if code == "behavioral":
+            last = str(kw["messages"][-1])
+            assert "working_setup" in last and "discarded edit" in last
+            assert "secret value" not in last
+            if timeout:
+                raise Timeout(message="timeout", model="gpt-4o-mini", llm_provider="openai")
+        if draft:
+            sent.append(code)
+        args = json.dumps(dict(source=code, behavior="exercise public behavior"))
+        action = dict(id=f"c{len(sent)}", type="function", function=dict(name="submit_test", arguments=args))
+        msg = dict(role="assistant", content=None, tool_calls=[action])
+        return ModelResponse(id="fixture", choices=[dict(message=msg, finish_reason="tool_calls")],
+                             usage=dict(prompt_tokens=40, completion_tokens=10))
+
+    def verify(data, repeats):
+        result = example(data.decode(), eligible=())
+        if data == b"behavioral":
+            result.update(behavioral_candidate=True, stable_flip=True)
+        if data != b"working_setup":
+            for obs in result["observations"]:
+                if data == b"behavioral" and obs["revision"] == "head":
+                    continue
+                obs.update(status="error", exception="AttributeError", failure_fingerprint="bad",
+                           detail="secret value")
+        return result
+
+    box.verify = verify
+    arms = ("baseline", "guided")
+    with patch("openhands.sdk.llm.llm.litellm_completion", side_effect=respond):
+        generate_pair(box, Provider("gpt-4o-mini", SecretStr("fixture"), {}), tmp_path, arms=arms,
+                      refinement_protocol="matched", direct_draft=True, dispatch_limit=2,
+                      draft_dispatch_limit=limit, writer_interventions=flags)
+    ledger = tmp_path / "draft/draft-quality.json"
+    record = json.loads(ledger.read_bytes())
+    assert record["extra_dispatches"] == min(limit - 1, 4)
+    if limit in (5, 6):
+        assert record["steps"][2]["duplicate"] == sha(b"broken_again")
+        assert record["attempts"].count(sha(b"broken_again")) == 1
+    if limit == 6:
+        assert record["stop"] == "no_new_submission"
+    if timeout:
+        assert record["stop"] == "model_timeout"
+        from evalium.generation.diagnostics import stage_failures
+        result = stage_failures(tmp_path, ["draft"])["draft"]
+        assert result["category"] == "provider_timeout"
+        assert result["usage_complete"] is False
+    expected = "behavioral" if limit in (4, 5) and not timeout else "working_setup"
+    for arm in arms:
+        assert (tmp_path / arm / "candidate-1.py").read_text() == expected
+    assert not _draft_quality_errors(tmp_path, arms, limit, iterative=True, progress=True)
+    assert _draft_quality_errors(tmp_path, arms, limit, iterative=True)
+    record["steps"][-1]["progress"]["runnable"] = sha(b"fake")
+    ledger.write_text(json.dumps(record))
+    assert _draft_quality_errors(tmp_path, arms, limit, iterative=True, progress=True)
+
+
+def test_attribute_evidence_must_be_shared_and_match_the_writer_statement():
+    from evalium.generation.repair_progress import blocked_access
+
+    code = b"try:\n    run()\nfinally:\n    app.cleanup()\n"
+    row = example(code.decode())
+    for obs in row["observations"]:
+        obs.update(status="error", exception="AttributeError", test_line=4,
+                   detail="hidden value\nAttributeError: 'PrivateName' object has no attribute 'cleanup'")
+    assert blocked_access(row, code) == {"line": 4, "access": "app.cleanup", "in_finally": True}
+    row["observations"][0]["test_line"] = 2
+    assert blocked_access(row, code) is None
+    for obs in row["observations"]:
+        obs["test_line"] = 2
+    assert blocked_access(row, code) is None
+    with pytest.raises(ValueError, match="digest"):
+        blocked_access(row, b"another test")
+
+
+PREVIOUS = """def test_resource(self):
+    try:
+        self.assertTrue(helper())
+    finally:
+        release()
+"""
+BROKEN = """def test_resource(self):
+    try:
+        self.assertTrue(use_resource())
+    finally:
+        client.cleanup()
+        release()
+"""
+
+
+def broken_cleanup(code):
+    row = example(code)
+    for obs in row["observations"]:
+        obs.update(status="error", exception="AttributeError", test_line=5, failure_fingerprint="missing",
+                   detail='  File "/candidate.py", line 5, in test_resource\n    client.cleanup()\n'
+                          "AttributeError: 'Resource' object has no attribute 'cleanup'")
+    return row
+
+
+def test_teardown_requires_unchanged_remainder_and_an_independent_check():
+    from evalium.generation.teardown import restore_finally
+
+    def restore(code, previous=PREVIOUS):
+        return restore_finally(previous.encode(), code.encode(), broken_cleanup(code))
+    assert restore(BROKEN) == BROKEN.replace("        client.cleanup()\n", "").encode()
+    assert restore(BROKEN.replace("release()", "unrelated()")) is None
+    assert restore(BROKEN.replace("client.cleanup()", "client.cleanup(); self.assertTrue(False)")) is None
+    assert restore(BROKEN.replace("self.assertTrue(use_resource())", "use_resource()")) is None
+    assert restore(BROKEN, BROKEN) is None
+    assert restore(BROKEN.replace("client.cleanup()", "client.cleanup(flag)")) is None
+    assert restore(BROKEN.replace("finally:", "except Exception:")) is None
+
+
+@pytest.mark.parametrize("success", [True, False])
+def test_teardown_is_charged_as_a_screening_and_replayed_in_audit(tmp_path, success):
+    case = Case(Instance.load(INSTANCE), tmp_path, tmp_path, tmp_path, "")
+    with patch("subprocess.check_output", return_value="image"):
+        box = Sandbox(case, "image")
+    flags = ["draft_quality", "failure_repair", "iterative_repair", "progress_repair", "restore_teardown"]
+    draft = iter([PREVIOUS, BROKEN])
+    fixed = BROKEN.replace("        client.cleanup()\n", "")
+
+    def respond(**kw):
+        direct = {tool["function"]["name"] for tool in kw["tools"]} == {"submit_test"}
+        code = next(draft) if direct else "revision"
+        args = json.dumps(dict(source=code, behavior="exercise resource"))
+        action = dict(id=sha(code.encode())[:10], type="function", function=dict(name="submit_test", arguments=args))
+        return ModelResponse(id="fixture", choices=[dict(message=dict(role="assistant", content=None,
+                             tool_calls=[action]), finish_reason="tool_calls")],
+                             usage=dict(prompt_tokens=40, completion_tokens=10))
+
+    def verify(data, repeats):
+        code = data.decode()
+        if code == BROKEN:
+            return broken_cleanup(code)
+        row = example(code, eligible=())
+        if code == fixed and success:
+            row.update(behavioral_candidate=True, stable_flip=True)
+            for obs in row["observations"]:
+                if obs["revision"] == "base":
+                    obs.update(status="assertion_failure", exception="AssertionError")
+        return row
+
+    box.verify = verify
+    arms = ("baseline", "guided")
+    with patch("openhands.sdk.llm.llm.litellm_completion", side_effect=respond):
+        generate_pair(box, Provider("gpt-4o-mini", SecretStr("fixture"), {}), tmp_path, arms=arms,
+                      refinement_protocol="matched", direct_draft=True, dispatch_limit=2,
+                      draft_dispatch_limit=2, writer_interventions=flags)
+    ledger = tmp_path / "draft/draft-quality.json"
+    record = json.loads(ledger.read_bytes())
+    assert record["extra_dispatches"] == 1 and len(record["attempts"]) == 3
+    assert record["teardown"]["output"] == sha(fixed.encode())
+    assert (tmp_path / "baseline/candidate-1.py").read_text() == (fixed if success else PREVIOUS)
+    assert not _draft_quality_errors(tmp_path, arms, 2, iterative=True, progress=True, teardown=True)
+    assert _draft_quality_errors(tmp_path, arms, 2, iterative=True, progress=True)
+    record["teardown"]["checkpoint"] = sha(b"other")
+    ledger.write_text(json.dumps(record))
+    assert _draft_quality_errors(tmp_path, arms, 2, iterative=True, progress=True, teardown=True)
+
+
+def test_placeholder_does_not_displace_or_restore_real_setup(tmp_path):
+    from evalium.generation.repair_progress import progress_note
+
+    def artifact(source, name):
+        code = f"import unittest\nclass T(unittest.TestCase):\n    def test_x(self): {source}"
+        (tmp_path / name).write_text(code)
+        return dict(example(code), artifact=name)
+
+    empty = artifact("self.assertTrue(True)", "empty.py")
+    main = artifact("self.assertTrue(True)\nif __name__ == '__main__': unittest.main()", "guard.py")
+    real = artifact("run_operation(); self.assertTrue(True)", "real.py")
+    assert checkpoint(empty, real, stage=tmp_path) is real
+    assert checkpoint(real, empty, stage=tmp_path) is real
+    note = progress_note([empty], empty, stage=tmp_path)
+    assert note["empty_test"] == empty["sha256"] and "runnable" not in note
+    assert progress_note([real, empty], real, stage=tmp_path)["restore"]
+    broken = artifact("self.assertEqual(run_operation(), 1)", "failed.py")
+    for obs in broken["observations"]:
+        obs.update(status="assertion_failure", exception="AssertionError", failure_fingerprint="x")
+    assert checkpoint(empty, broken, stage=tmp_path) is broken
+    assert checkpoint(real, broken, stage=tmp_path) is real
+    assert checkpoint(broken, main, stage=tmp_path) is broken
+    assert "runnable" not in progress_note([broken, main], broken, stage=tmp_path)
+    (tmp_path / "empty.py").write_text("pass")
+    with pytest.raises(ValueError, match="digest mismatch"):
+        checkpoint(empty, real, stage=tmp_path)

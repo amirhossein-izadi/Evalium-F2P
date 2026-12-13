@@ -1,4 +1,5 @@
 """Independent two-revision evaluation in disposable, network-disabled containers."""
+from dataclasses import replace
 import json
 from pathlib import Path
 import re
@@ -38,6 +39,31 @@ def added_lines(patch: str) -> dict[str, list[int]]:
             elif entry.startswith(" "):
                 line += 1
     return files
+
+
+def execution_timeout(seconds=None):
+    if seconds is None:
+        return Case.sandbox_timeout_seconds
+    if type(seconds) is not int or seconds <= 0:
+        raise ValueError("sandbox_timeout_seconds must be a positive integer")
+    return seconds
+
+
+def configure_deadline(sandbox, seconds):
+    """The case propagates the deadline to all derived snapshots via replace()."""
+    deadline = execution_timeout(seconds)
+    if deadline != getattr(sandbox.case, "sandbox_timeout_seconds", Case.sandbox_timeout_seconds):
+        sandbox.case = replace(sandbox.case, sandbox_timeout_seconds=deadline)
+
+
+def replay_deadline(sandbox, reports):
+    """Use the original per-observation deadline for both authors and every variant."""
+    if all("sandbox_timeout_seconds" not in row for row in reports):
+        return  # Historical runs use the fresh sandbox default.
+    values = {execution_timeout(row.get("sandbox_timeout_seconds")) for row in reports}
+    if len(values) != 1:
+        raise ValueError("Cannot compare different sandbox deadlines in the same replay")
+    configure_deadline(sandbox, values.pop())
 
 
 class Sandbox:
@@ -90,16 +116,21 @@ class Sandbox:
                          json.dumps(self.native_panel or self.case.instance.panel),
                          json.dumps(focus if focus is not None else self.changed if revision == "head" else {})])
             start = time.monotonic()
+            deadline = execution_timeout(self.case.sandbox_timeout_seconds)
             try:
-                proc = subprocess.run(args, capture_output=True, text=True, timeout=60)
+                proc = subprocess.run(args, capture_output=True, text=True, timeout=deadline)
                 records = [s[15:] for s in proc.stdout.splitlines() if s.startswith("EVALIUM_RESULT=")]
                 if proc.returncode or len(records) != 1:
                     result = {"status": "runner_error", "detail": (proc.stderr or proc.stdout)[-1800:]}
                 else:
                     result = json.loads(records[0])
             except subprocess.TimeoutExpired:
-                subprocess.run(["docker", "rm", "-f", name], capture_output=True, timeout=15)
-                result = {"status": "timeout"}
+                result = {"status": "timeout", "timeout_seconds": deadline, "operation": mode}
+                try:
+                    cleanup = subprocess.run(["docker", "rm", "-f", name], capture_output=True, timeout=15)
+                    result["cleanup"] = "removed" if cleanup.returncode == 0 else "unconfirmed"
+                except (subprocess.TimeoutExpired, OSError):
+                    result["cleanup"] = "unconfirmed"
         return dict(result, revision=revision, seconds=round(time.monotonic() - start, 3))
 
     def verify(self, candidate, repeats):

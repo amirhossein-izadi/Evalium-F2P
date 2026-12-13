@@ -21,6 +21,19 @@ def run_command(args, parser):
     if getattr(args, "evidence_router", None) and not args.base_examples:
         parser.error("--evidence-router requires base-example search")
 
+    if args.command == "prepare-cohort":
+        from .experiment.preparation import prepare_cohort
+        if not args.output:
+            parser.error("prepare-cohort requires --output for a new directory")
+        try:
+            report = prepare_cohort(args.output, args.cache, archives=args.archive, priors=args.prior,
+                                    template=args.template, quotas=args.quota, seed=args.seed,
+                                    jobs=args.jobs, panel_per_repo=args.panel_per_repo)
+        except (ValueError, OSError) as exc:
+            parser.error(str(exc))
+        print(json.dumps(report, indent=2))
+        return 0
+
     if args.command == "sample":
         from .sampling import sample_verified
         if not args.output:
