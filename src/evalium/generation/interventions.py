@@ -3,7 +3,7 @@
 from typing import Literal
 
 WriterIntervention = Literal[
-    "adaptive_hardening", "explore_draft", "native_single_call", "single_submission", "public_surface",
+    "contract_hardening", "adaptive_hardening", "explore_draft", "native_single_call", "single_submission", "public_surface",
     "recover_submissions", "api_contracts",
     "iterative_repair", "progress_repair", "retain_trigger", "restore_teardown", "prerequisite_checks",
     "failure_repair", "draft_quality", "check_test", "focused_refinement", "qualified_fallback", "api_change_diagnostics", "coverage_context", "skip_saturated",

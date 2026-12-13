@@ -73,12 +73,16 @@ def parse_gap(arguments, issue_lines, gap_type=Gap):
 
 def review_draft(llm, issue, patch, candidate, *, rivals=None, contract=False, challenges=()):
     if contract:
-        from .contract_review import RecordContractTool, draft_signals, parse_contract
-    instructions = (
-        files("evalium.generation.prompts").joinpath(
-            "contract_review.md" if contract else ("behavior_judge.md" if rivals is None else "executable_review.md")
-        ).read_text()
-    )
+        from .contract_review import ContractGap, RecordContractTool, draft_signals, parse_contract
+    challenge = contract and rivals is not None
+    if challenge:
+        from .contract_probe import RecordChallengeTool, TrainingGap
+
+    if contract:
+        filename = "contract_challenge.md" if challenge else "contract_review.md"
+    else:
+        filename = "behavior_judge.md" if rivals is None else "executable_review.md"
+    instructions = files("evalium.generation.prompts").joinpath(filename).read_text()
     issue_lines = issue.splitlines()
     state = json.dumps(
         {
@@ -93,7 +97,11 @@ def review_draft(llm, issue, patch, candidate, *, rivals=None, contract=False, c
     )
     before = len(llm._dispatches)
     with span("agent.behavior_judge", arm="judge") as fields:
-        (tool,) = (RecordContractTool if contract else (RecordReviewTool if rivals is None else RecordProbeTool)).create()
+        if contract:
+            definition = RecordChallengeTool if challenge else RecordContractTool
+        else:
+            definition = RecordReviewTool if rivals is None else RecordProbeTool
+        tool, = definition.create()
         response = llm.generate(
             messages=[
                 Message(role="system", content=instructions),
@@ -105,8 +113,11 @@ def review_draft(llm, issue, patch, candidate, *, rivals=None, contract=False, c
         calls = response.message.tool_calls or []
         result = {"status": "invalid_response"}
         if len(calls) == 1 and calls[0].name == tool.name:
-            result = (parse_contract(calls[0].arguments, issue_lines, candidate) if contract else
-                      parse_gap(calls[0].arguments, issue_lines, Gap if rivals is None else ProbeGap))
+            if contract:
+                schema = TrainingGap if challenge else ContractGap
+                result = parse_contract(calls[0].arguments, issue_lines, candidate, schema)
+            else:
+                result = parse_gap(calls[0].arguments, issue_lines, Gap if rivals is None else ProbeGap)
         fields["outcome"] = result["status"]
     return {
         **result,

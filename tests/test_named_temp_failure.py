@@ -1,0 +1,37 @@
+from evalium import failure_paths
+
+
+def test_only_registered_tempfile_components_normalize(monkeypatch):
+    monkeypatch.setattr(failure_paths, "_temp_directories", set())
+    first, other = "/tmp/run-a2345678", "/tmp/run-b2345678"
+    paths = [first, other, "/tmp/export-b2345678"]
+    fp = failure_paths.failure_fingerprint
+    assert fp(first+"/x") != fp(other+"/x")
+    for path in paths:
+        failure_paths.track_temp_directory("tempfile.mkdtemp", (path,))
+    assert fp(first+"/x") == fp(other+"/x")
+    assert fp(first+"/x") != fp(other+"/y")
+    assert fp(first+"/pkg_run_a2345678/x") == fp(other+"/pkg_run_b2345678/x")
+    assert fp(first+"/pkg_run_b2345678/x") != fp(other+"/pkg_run_b2345678/x")
+    assert fp(first+"/x a2345678") != fp(other+"/x b2345678")
+    assert fp(first+"/x a") != fp(other+"/x b")
+    assert fp(first+"/x") != fp(paths[2]+"/x")
+    assert fp(first+"/x") != fp("/tmp/run-c2345678/x")
+    assert fp(first+"/x "+first+"/x") != fp(first+"/x "+other+"/x")
+    assert fp("/repo"+first+"/x") != fp("/repo"+other+"/x")
+    assert fp(first+"/x") != fp("/tmp/run-<dir-0>/x")
+
+
+def test_registered_tempfile_is_process_local():
+    import subprocess
+    import sys
+
+    code = """
+import sys
+import tempfile
+from evalium.failure_paths import failure_fingerprint, track_temp_directory
+sys.addaudithook(track_temp_directory)
+with tempfile.TemporaryDirectory(dir='/tmp', prefix='output-test-') as path:
+    print(failure_fingerprint('output=' + path + '/module/file.py'))
+"""
+    assert len({subprocess.check_output([sys.executable, "-c", code]) for _ in range(2)}) == 1

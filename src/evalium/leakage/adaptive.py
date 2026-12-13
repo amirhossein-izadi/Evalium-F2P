@@ -31,6 +31,22 @@ def verify_adaptive(stage, protocol, usage, ledger):
             or sha((stage / "behavior-review.json").read_bytes()) != protocol["review_sha256"]):
         raise ValueError("Adaptive review evidence mismatch")
     if decision == "review_gap":
+        if "contract_hardening" in protocol["writer_interventions"]:
+            from ..generation.contract_probe import probe_status, verified_feedback
+
+            keys = [key for key in offered if first["outcomes"].get(key) == "accepted"]
+            if keys != review.get("survivors"):
+                raise ValueError("Training survivor inventory changed")
+            if "proof" in review:
+                edit = review["edit"]
+                if (type(edit) is not int or not 1 <= edit <= len(keys)
+                        or keys[edit - 1] != review["proof"]["rival_id"]
+                        or review["status"] != probe_status(review, first)):
+                    raise ValueError("Unsupported training contract")
+            elif review["status"] == "confirmed":
+                raise ValueError("Missing training contract proof")
+            if review["status"] == "confirmed" and verified_feedback(review) not in protocol["revision_prompt"]:
+                raise ValueError("Missing verified contract feedback")
         separate = stage / "reviewer/usage.json"
         reviewer_usage = _json(separate) if separate.exists() else usage
         if (review["dispatches"] != 1 or review["status"] == "skipped"

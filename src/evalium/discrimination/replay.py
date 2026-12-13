@@ -15,7 +15,7 @@ from ..generation.edit_identity import tree_id
 from ..images import reported_image_pin
 from ..sandbox import Sandbox
 from ..study import VERIFIED_PARQUET_SHA256, compare_instance, read_frozen
-from .outcomes import PANEL_REPEATS, outcome
+from .outcomes import PANEL_REPEATS, outcome, witness_relation
 from .scoring import score_panel
 
 
@@ -210,7 +210,24 @@ def measure(sandbox, panel_path, frozen, entries, developer=None):
             witness_test = witness_reference["observations"][0].get("test")
             observed = outcome(witness_obs, witness_test)
             result["witness_outcome"] = observed
-            if observed != expected:
+            if confirmation is not None:
+                # A narrow first witness must not prevent a broader second check.
+                observations = [replay.observe("head", confirmation) for _ in range(PANEL_REPEATS)]
+                confirmation_test = report["confirmation_reference"]["observations"][0]["test"]
+                confirmed = outcome(observations, confirmation_test)
+                result.update(confirmation=observations, confirmation_outcome=confirmed)
+                agreement = witness_relation(observed, confirmed)
+                result["witness_relation"] = agreement
+                if agreement == "disputed":
+                    # Keep the raw replay for diagnosis. Never count this as a kill.
+                    result.update(status="disputed", calibration_reason="witness_disagreement")
+                elif observed != expected or confirmed != expected:
+                    result.update(status="calibration_failed", calibration_reason=(
+                        "inconclusive_witness" if agreement == "inconclusive" else "contradicted_by_both"))
+                    continue
+                else:
+                    result["status"] = "calibrated"
+            elif observed != expected:
                 result["status"] = "calibration_failed"
                 if observed == "inconclusive":
                     result["calibration_reason"] = "witness_inconclusive"
@@ -219,15 +236,8 @@ def measure(sandbox, panel_path, frozen, entries, developer=None):
                 else:
                     result["calibration_reason"] = "control_rejected_by_witness"
                 continue
-            if confirmation is not None:
-                observations = [replay.observe("head", confirmation) for _ in range(PANEL_REPEATS)]
-                confirmation_test = report["confirmation_reference"]["observations"][0]["test"]
-                confirmed = outcome(observations, confirmation_test)
-                result.update(confirmation=observations, confirmation_outcome=confirmed)
-                if confirmed != expected:
-                    result.update(status="calibration_failed", calibration_reason="confirmation_" + confirmed)
-                    continue
-            result["status"] = "calibrated"
+            else:
+                result["status"] = "calibrated"
             for source, row in candidates:
                 obs = [replay.observe("head", source) for _ in range(PANEL_REPEATS)]
                 kinds = Counter(

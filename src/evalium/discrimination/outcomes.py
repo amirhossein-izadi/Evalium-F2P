@@ -88,3 +88,10 @@ def variant_outcome(observations, expected_test, witness):
     if len(signatures) == 1 and None not in signatures and signatures == reference:
         return "rejected"
     return strict
+
+
+def witness_relation(first, second):
+    """Compare only determinate observations. Neither side wins a disagreement."""
+    if not {first, second} <= {"accepted", "rejected"}:
+        return "inconclusive"
+    return "agreed" if first == second else "disputed"

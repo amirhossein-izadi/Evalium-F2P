@@ -150,6 +150,8 @@ def prompt_manifest(profile: PromptProfile, refinement_protocol="legacy", judge=
         names.append("final_submission.md")
     if "hardening_v2" in writer_interventions:
         names.append("hardening_v2.md")
+    if "contract_hardening" in writer_interventions:
+        names.extend(["contract_challenge.md", "verified_gap.md"])
     if "adaptive_hardening" in writer_interventions:
         names.append("repair_reference.md")
     if "deduplicate_submissions" in writer_interventions:
@@ -267,6 +269,12 @@ def prompt_manifest(profile: PromptProfile, refinement_protocol="legacy", judge=
         manifest["hardening_v2_sha256"] = {
             name: sha256(files("evalium.generation").joinpath(name).read_bytes()).hexdigest()
             for name in ("guard_edits.py", "saturated.py", "training_edits.py", "hardening.py", "refinement.py")
+        }
+    if "contract_hardening" in writer_interventions:
+        manifest["contract_hardening_sha256"] = {
+            name: sha256(files("evalium").joinpath(name).read_bytes()).hexdigest()
+            for name in ("generation/behavior_judge.py", "generation/contract_review.py",
+                         "generation/contract_probe.py", "discrimination/outcomes.py")
         }
     return manifest
 

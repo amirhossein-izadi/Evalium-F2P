@@ -41,6 +41,8 @@ def build_parser():
                          help="Precommit extra proposals to replace failed partial-fix calibrations")
     batch = sub.add_parser("panel-batch", help="Replay sealed candidates on independent witnesses, without model calls")
     batch.add_argument("experiment_dir", type=Path)
+    batch.add_argument("--confirmations", type=Path, help="Require a second <instance>.py for each assessed PR")
+    batch.add_argument("--witness-ranked", action="store_true", help="Prefer executed edits across mutation families")
     batch.add_argument("--witnesses", type=Path, required=True, help="Directory with independent <instance>.py files")
     batch.add_argument("--jobs", type=int, default=1)
     batch.add_argument("--resume", action="store_true")

@@ -90,5 +90,9 @@ def observe(mode, panel, changed, repo=Path("/repo"), candidate="/candidate.py")
 
 
 if __name__ == "__main__":
+    from evalium_runtime.failure_paths import track_temp_directory
+
+    if hasattr(sys, "addaudithook"):
+        sys.addaudithook(track_temp_directory)
     result = observe(sys.argv[1], json.loads(sys.argv[2]), json.loads(sys.argv[3]))
     print("EVALIUM_RESULT=" + json.dumps(result))

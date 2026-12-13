@@ -205,3 +205,20 @@ def test_post_freeze_marker_scan_needs_verified_input_and_all_assignments(tmp_pa
     report = audit_experiment(root, developer_dataset=dataset)
     assert report["status"] == "findings" and report["developer_markers_checked"]
     assert not (root / "developer").exists()
+
+
+def test_second_witness_is_pinned_and_cannot_fall_back_to_single(tmp_path, monkeypatch):
+    args = fixture(tmp_path)
+    args.confirmations = tmp_path / "second"
+    args.confirmations.mkdir()
+    args.witness_ranked = True
+    monkeypatch.setattr("evalium.environments.swebench.require_swebench", lambda: None)
+    assert run_batch(args)["a"] == "no_confirmation"
+    assert build_report(args.experiment_dir, args.output)["instances"]["a"]["status"] == "no_confirmation"
+    args.resume = True
+    (args.confirmations / "a.py").write_bytes(b"new confirmation")
+    with pytest.raises(ValueError, match="inputs or replay code"):
+        run_batch(args)
+    args.confirmations = args.witnesses
+    with pytest.raises(ValueError, match="separate confirmation"):
+        run_batch(args)

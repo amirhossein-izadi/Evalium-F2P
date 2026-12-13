@@ -402,6 +402,7 @@ def _stage_errors(root, case, stages, no_draft, *, instance=None, refinement_pro
             protocol = _json(stage / "protocol.json") if name != "draft" else {}
             if name == "judge" and "adaptive_hardening" in writer_flags:
                 if (refinement_protocol != "hardening" or "adaptive_hardening" not in protocol["writer_interventions"]
+                        or ("contract_hardening" in writer_flags) != ("contract_hardening" in protocol["writer_interventions"])
                         or _json(stage / "report.json")["generation"]["protocol"] != protocol):
                     raise ValueError("Unexpected adaptive protocol")
                 verify_adaptive(stage, protocol, usage, _json(stage / "hardening.json"))

@@ -39,6 +39,8 @@ def generation_arms(*, contrast=False, judge=False, refinement_protocol="legacy"
         raise ValueError("api_contracts requires draft_quality")
     if "draft_quality" in writer_interventions and refinement_protocol in {"legacy", "repair_probe"}:
         raise ValueError("draft_quality requires a matched draft budget without another shared repair")
+    if "contract_hardening" in writer_interventions and "adaptive_hardening" not in writer_interventions:
+        raise ValueError("contract_hardening requires adaptive_hardening")
     if "adaptive_hardening" in writer_interventions and "hardening_v2" not in writer_interventions:
         raise ValueError("adaptive_hardening requires hardening_v2")
     if "hardening_v2" in writer_interventions and (not judge or refinement_protocol != "hardening"):

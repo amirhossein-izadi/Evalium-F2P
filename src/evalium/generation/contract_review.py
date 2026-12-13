@@ -33,8 +33,8 @@ class RecordContractTool(ToolDefinition[ContractAction, Feedback]):
                     action_type=ContractAction, observation_type=Feedback)]
 
 
-def parse_contract(arguments, issue_lines, source):
-    review = parse_gap(arguments, issue_lines, ContractGap)
+def parse_contract(arguments, issue_lines, source, schema=ContractGap):
+    review = parse_gap(arguments, issue_lines, schema)
     if review["status"] != "gap":
         return review
     lines = source.splitlines()

@@ -135,6 +135,8 @@ def generate_pair(
         # The draft has two SDK turns (explore, then a forced resubmit). Sharing one
         # turn's dispatch budget across both lets exploration starve submission.
         draft_dispatch_limit = TURNS * ITERATIONS_PER_TURN
+    if "contract_hardening" in writer_interventions and "adaptive_hardening" not in writer_interventions:
+        raise ValueError("contract_hardening requires adaptive_hardening")
     if "adaptive_hardening" in writer_interventions and (
             refinement_protocol != "hardening" or "hardening_v2" not in writer_interventions or "judge" not in arms):
         raise ValueError("adaptive_hardening requires a hardening_v2 judge")

@@ -49,7 +49,7 @@ class SharedDraft:
     challenges: list
 
 
-def _review_feedback(branch, sandbox, provider, draft, arm, output, settings):
+def _review_feedback(branch, sandbox, provider, draft, arm, output, settings, training=None):
     judge_provider = settings.judge_provider
     protocol = settings.protocol
     writer = branch.agent.llm
@@ -57,7 +57,11 @@ def _review_feedback(branch, sandbox, provider, draft, arm, output, settings):
     if judge_provider:
         judge._call_limit = 1
     try:
-        if protocol in {"probe", "repair_probe"}:
+        if training is not None:
+            from .contract_probe import review_training
+
+            review = review_training(judge, training, draft)
+        elif protocol in {"probe", "repair_probe"}:
             from .review_probes import review_with_probe
 
             review = review_with_probe(judge, sandbox, draft.candidate, draft.source)
@@ -75,6 +79,10 @@ def _review_feedback(branch, sandbox, provider, draft, arm, output, settings):
         review["historical_hypotheses"] = draft.challenges if arm == "judge" else []
     review["model"] = (judge_provider or provider).model
     (output / "behavior-review.json").write_text(json.dumps(review, indent=2) + "\n")
+    if training is not None:
+        from .contract_probe import verified_feedback
+
+        return verified_feedback(review)
     prompt = feedback(review)
     if protocol in {"probe", "repair_probe"} and review["status"] == "gap":
         prompt += "\nThis independent check passed on head and rejected a partial fix the draft accepted:\n" + review["probe"]
@@ -192,7 +200,8 @@ def refine_arm(source, sandbox, provider, output, arm, draft, settings):
         branch.agent._candidate_reviewer = reviewer
         try:
             if arm in {"judge", "review"} and decision != "repair_reference":
-                prompt += _review_feedback(branch, sandbox, provider, draft, arm, output, settings)
+                training = hardening if "contract_hardening" in interventions else None
+                prompt += _review_feedback(branch, sandbox, provider, draft, arm, output, settings, training)
             if "final_submission" in draft.provenance.get("writer_interventions", ()):
                 writer = branch.agent.llm
                 remaining = writer._call_limit - len(writer._dispatches)

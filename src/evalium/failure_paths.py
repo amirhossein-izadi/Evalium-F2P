@@ -35,9 +35,49 @@ def _without_addresses(message):
     return _ADDRESS.sub(replace, message)
 
 
+_NAMED_TEMP = re.compile(r"/tmp/([a-zA-Z0-9_.-]+[-_.])[a-z0-9_]{8}", re.ASCII)
+_IN_MESSAGE = re.compile(
+    r"(?<![\w/.-])(/tmp/([a-zA-Z0-9_.-]+[-_.])[a-z0-9_]{8})(/[\w./-]*)", re.ASCII,
+)
+_temp_directories = set()
+
+
+def track_temp_directory(event, args):
+    """Collect named tempfile events only in the one-observation worker."""
+    if event != "tempfile.mkdtemp" or len(args) != 1 or len(_temp_directories) >= 1024:
+        return
+    path = args[0]
+    if type(path) is str and len(path) <= 255 and _NAMED_TEMP.fullmatch(path):
+        _temp_directories.add(path)
+
+
+def _named_temp_paths(message):
+    # Preserve distinct directories in one failure, prefix, filename and suffix.
+    aliases = {}
+
+    def replace(match):
+        name, prefix, child = match.groups()
+        if name not in _temp_directories:
+            return match.group()
+        slot = aliases.setdefault(name, len(aliases))
+        marker = "<dir-%d>" % slot
+        # Python packages sometimes embed the entire parent basename as an
+        # identifier. Only replace that exact alias within its own subtree.
+        alias = re.sub(r"\W", "_", name.rsplit("/", 1)[1])
+        if alias in child:
+            child = re.sub(r"(?<![A-Za-z0-9])" + re.escape(alias) + r"(?![A-Za-z0-9])",
+                           alias[:-8] + marker, child)
+        return "/tmp/" + prefix + marker + child
+
+    result = _IN_MESSAGE.sub(replace, message)
+    return "named-temp-v1\0" + result if aliases else message
+
+
 def failure_fingerprint(message):
     """Hash the complete exception message and notes before display clipping."""
     canonical = normalize_temp_paths(message.rstrip("\r\n"))
+    if _temp_directories and "/tmp/" in canonical:
+        canonical = _named_temp_paths(canonical)
     if _ADDRESS.search(canonical):
         # Separate normalized reprs from literal placeholder text.
         canonical = "repr-v1\0" + _without_addresses(canonical)

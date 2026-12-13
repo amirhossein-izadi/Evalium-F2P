@@ -122,17 +122,32 @@ def build_report(root, output):
     for pr in plan.instances:
         target = output / "panels" / pr
         digest = identity["witnesses"][pr]
+        second = identity.get("confirmations", {}).get(pr)
+        if pr in assigned and digest and "confirmations" in identity and not second:
+            records[pr] = {"status": "no_confirmation"}
+            continue
         if pr not in assigned or digest is None or not target.exists():
             status = "no_candidate" if pr not in assigned else ("no_witness" if not digest else "not_run")
             records[pr] = {"status": status}
             continue
-        status = _verify(target, digest, pr)
+        status = _verify(target, digest, pr, second)
         details = records[pr] = {"status": status}
         if status in {"insufficient_proposals", "reference_control_failed"}:
             continue
         path = target / "automatic.json"
         panel = score_panel(_read(path))
+        if second and not _check_reference(panel["confirmation_reference"]):
+            raise ValueError("Invalid confirmation reference")
         matched = _check_panel(panel, entries, root / "frozen")
+        if second:
+            details["disputes"] = [
+                {"id": v["id"], "role": v["role"], "primary": v["witness_outcome"],
+                 "confirmation": v["confirmation_outcome"],
+                 "diagnostic_only": [{"arm": c["arm"], "model": c["model"],
+                                      "outcome": c["variants"].get(v["id"], {}).get("disputed_replay")}
+                                     for c in panel["candidates"]]}
+                for v in panel["variants"] if v["status"] == "disputed"
+            ]
         calibrated = Counter(v["role"] for v in panel["variants"] if v["status"] == "calibrated")
         details.update(status=panel["status"], planned=len(panel["variants"]), calibrated=dict(calibrated))
         manual = root / "panels" / pr / "discrimination.json"

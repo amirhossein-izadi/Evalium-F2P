@@ -3,7 +3,7 @@
 from collections import Counter
 
 from ..developer_selectors import selector_observations
-from .outcomes import PANEL_REPEATS, outcome, variant_outcome
+from .outcomes import PANEL_REPEATS, outcome, variant_outcome, witness_relation
 
 
 def reference_eligibility(behavioral, p2p):
@@ -76,6 +76,9 @@ def panel_metrics(variants, records, reference_eligible):
 
 def grade_variant(record, test, variant):
     observations = record.get("observations", [])
+    record.pop("disputed_replay", None)
+    if variant.get("status") == "disputed" and len(observations) == PANEL_REPEATS:
+        record["disputed_replay"] = outcome(observations, test)
     if variant.get("status") != "calibrated" or len(observations) != PANEL_REPEATS:
         record.update(assertion_only_outcome="unmeasured", outcome="unmeasured")
         return
@@ -162,20 +165,35 @@ def score_panel(report):
     if dual:
         confirmation_test, valid = candidate_reference(report.get("confirmation_reference") or {})
     for variant in variants.values():
-        if variant.get("status") != "calibrated":
+        # Older two-witness replays recorded a veto as calibration_failed.
+        # Recover a dispute only from raw runs, never infer a calibrated variant.
+        archived_veto = (dual and variant.get("status") == "calibration_failed"
+                         and variant.get("calibration_reason") in {"confirmation_accepted", "confirmation_rejected"})
+        if variant.get("status") not in {"calibrated", "disputed"} and not archived_veto:
             continue
         expected = "rejected" if variant["role"] == "partial_fix" else "accepted"
-        if dual:
-            extra = variant.get("confirmation", [])
-            if (not report.get("confirmation_sha256") or not valid or len(extra) != PANEL_REPEATS
-                    or outcome(extra, confirmation_test) != expected):
-                variant["status"] = "calibration_evidence_failed"
-                continue
         evidence = variant.get("witness", [])
         if (not witness.get("behavioral_candidate") or not witness.get("p2p", {}).get("passed")
                 or variant.get("preexisting_panel", {}).get("status") != "passed"
-                or len(evidence) != PANEL_REPEATS or outcome(evidence, witness_id) != expected):
+                or len(evidence) != PANEL_REPEATS):
             variant["status"] = "calibration_evidence_failed"
+            continue
+        first = outcome(evidence, witness_id)
+        if dual:
+            extra = variant.get("confirmation", [])
+            if (not report.get("confirmation_sha256") or not valid or len(extra) != PANEL_REPEATS):
+                variant["status"] = "calibration_evidence_failed"
+                continue
+            second = outcome(extra, confirmation_test)
+            relation = witness_relation(first, second)
+            variant.update(witness_relation=relation, witness_outcome=first, confirmation_outcome=second)
+            if relation == "disputed":
+                variant.update(status="disputed", calibration_reason="witness_disagreement")
+                continue
+        if first != expected or variant["status"] != "calibrated" or (dual and second != expected):
+            variant["status"] = "calibration_evidence_failed"
+    if dual:
+        report["disputed_ids"] = sorted(k for k, v in variants.items() if v["status"] == "disputed")
     for row in report["candidates"]:
         if row["instance"] != report["instance"]:
             raise ValueError("Candidate and calibration target different instances")
