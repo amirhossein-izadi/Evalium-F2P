@@ -15,11 +15,11 @@ def _runnable(row):
     return evidence is not None and evidence["kind"] == "passes_both"
 
 
-def _body_hits(row):
+def _body_hits(row, *, status="passed"):
     heads = [obs for obs in row["observations"] if obs["revision"] == "head"]
     if not all(obs.get("test_body_coverage_measured") is True for obs in heads):
         return None
-    coverage = stable_coverage(heads, "test_body_changed_lines")
+    coverage = stable_coverage(heads, "test_body_changed_lines", status=status)
     if not coverage:
         return None
     return tuple({(path, line) for path, counts in coverage.items() for line in counts[key]}
@@ -85,7 +85,21 @@ def checkpoint(anchor, candidate, *, stage=None):
     return anchor
 
 
-def progress_note(attempts, anchor, *, stage=None):
+def _new_reach(anchor, latest):
+    """Keep a promising trigger as a repair input only, never as the selected test."""
+    evidence = repair_evidence(latest)
+    if not evidence or evidence["kind"] not in {"call_contract", "assertion", "assertion_types"}:
+        return None
+    if evidence.get("revision") != "head" or not evidence.get("test_line"):
+        return None
+    before, after = _body_hits(anchor), _body_hits(latest, status=evidence["status"])
+    if not before or not after or before[0] != after[0] or not before[1] < after[1] <= after[0]:
+        return None
+    return {"source": latest["sha256"], "prior_lines": len(before[1]), "current_lines": len(after[1]),
+            "eligible_lines": len(after[0])}
+
+
+def progress_note(attempts, anchor, *, stage=None, retain_trigger=False):
     """Only use repeatable execution evidence. Never forward exception text."""
     latest = attempts[-1]
     recent = []
@@ -99,6 +113,8 @@ def progress_note(attempts, anchor, *, stage=None):
     if _runnable(anchor) and not _placeholder(anchor, stage):
         note["runnable"] = anchor["sha256"]
         note["restore"] = latest["sha256"] != anchor["sha256"]
+        if retain_trigger and note["restore"] and (gain := _new_reach(anchor, latest)):
+            note.update(restore=False, retain_trigger=gain)
     if len(recent) > 1 and recent[-1] in recent[:-1] and recent[-1] != "passes_both":
         note["recurring_category"] = recent[-1]
     return note

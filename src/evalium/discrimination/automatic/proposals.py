@@ -109,9 +109,32 @@ def _witness_hits(observation):
             for path, row in observation.get("test_body_changed_lines", {}).items() if row["hit"]}
 
 
+def offset_omissions(sandbox, hits):
+    """Omit an offset in a changed index. Avoid re-evaluating effectful operands."""
+    for name, changed in sorted(sandbox.changed.items()):
+        if not name.endswith(".py"):
+            continue
+        tree = read_module(sandbox.case.head, Path(name))
+        if tree is None:
+            continue
+        before = (sandbox.case.head / name).read_bytes()
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Subscript) or not isinstance(node.ctx, ast.Load):
+                continue
+            index = node.slice
+            if (not isinstance(index, ast.BinOp) or not isinstance(index.op, (ast.Add, ast.Sub))
+                    or index.lineno not in changed or index.lineno != index.end_lineno
+                    or hits and index.lineno not in hits.get(name, ())
+                    or not isinstance(index.left, ast.Name) or not isinstance(index.right, (ast.Name, ast.Constant))):
+                continue
+            yield name, before, replace_expression(before, index, index.left.id.encode()), "partial_fix", "omit_index_offset"
+
+
 def build_panel(sandbox, directory, witness, *, partial_limit=4, control_limit=2,
-                training_edits=frozenset(), witness_observation=None):
+                training_edits=frozenset(), witness_observation=None, reserve_partials=0):
     """Freeze deterministic recipes and checksums without looking at candidate or manual outcomes."""
+    if type(reserve_partials) is not int or reserve_partials < 0:
+        raise ValueError("reserve_partials must be a nonnegative integer")
     hits = _witness_hits(witness_observation)
     task = sandbox.case.instance
     directory.mkdir()
@@ -188,6 +211,27 @@ def build_panel(sandbox, directory, witness, *, partial_limit=4, control_limit=2
             break
         before = (sandbox.case.head / rival.path).read_bytes()
         add(rival.path, before, rival.content, 'partial_fix', 'restore_patch_edit')
+    if reserve_partials:
+        # Preserve the exact legacy prefix. Only calibration failures can open slots.
+        primary = len(panel["variants"])
+        panel["reserve_policy"] = {"primary_count": primary, "partial_target": partial_limit,
+                                   "control_target": control_limit, "limit": reserve_partials}
+        limits["partial_fix"] = counts["partial_fix"] + reserve_partials
+        for recipe in offset_omissions(sandbox, hits):
+            add(*recipe)
+            if counts["partial_fix"] >= limits["partial_fix"]:
+                break
+        extras = public_rivals(sandbox, limit=32, filter_equivalent=True).values()
+        for rival in sorted(extras, key=lambda r: r.line not in hits.get(r.path, ())):
+            if counts["partial_fix"] >= limits["partial_fix"]:
+                break
+            before = (sandbox.case.head / rival.path).read_bytes()
+            add(rival.path, before, rival.content, "partial_fix", "restore_patch_edit")
+        for recipe in procedural_variants(sandbox):
+            if counts["partial_fix"] >= limits["partial_fix"]:
+                break
+            if recipe[3] == "partial_fix":
+                add(*recipe)
     path = directory / 'panel.json'
     write_json(path, panel)
     return path, counts

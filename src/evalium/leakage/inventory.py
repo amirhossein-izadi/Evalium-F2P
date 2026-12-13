@@ -4,6 +4,7 @@ import json
 import re
 from hashlib import sha256
 
+from .adaptive import verify_adaptive
 from .recoveries import verify_recoveries
 from .selection import verify_selection_replays
 
@@ -222,7 +223,8 @@ def _inventory(root):
                 protocol = _json(case / arm / "protocol.json")
                 if (protocol.get("writer_interventions", []) != interventions
                         or (protocol.get("revision_context") == "focused") != (
-                            "focused_refinement" in interventions or arm == "guided_focused")):
+                            ("focused_refinement" in interventions or arm == "guided_focused")
+                            and protocol.get("adaptive_decision") not in {"all_detected", "no_rivals", "no_confirmed_gap"})):
                     problems.append(f"{case.name}/{arm}: inconsistent writer interventions")
                 if manifest.get("feedback_policy") and protocol.get("feedback_policy") != manifest["feedback_policy"]:
                     problems.append(f"{case.name}/{arm}: inconsistent feedback policy")
@@ -233,6 +235,7 @@ def _inventory(root):
                     case, stages[1:], cohort["review_protocol"]["draft_call_limit"],
                     failure_repair="failure_repair" in interventions,
                     iterative="iterative_repair" in interventions,
+                    retain_trigger="retain_trigger" in interventions,
                     progress="progress_repair" in interventions,
                     teardown="restore_teardown" in interventions,
                     prerequisites="prerequisite_checks" in interventions,
@@ -265,6 +268,8 @@ def _hardening_errors(stage):
         expected = offered if any(row["reference_eligible"] for row in rows) else set()
         protocol = report["generation"].get("protocol", {})
         v2 = "hardening_v2" in protocol.get("writer_interventions", [])
+        if "adaptive_hardening" in protocol.get("writer_interventions", []):
+            verify_adaptive(stage, protocol, _json(stage / "usage.json"), ledger)
         if v2 and sha((stage / "behavior-review.json").read_bytes()) != protocol["review_sha256"]:
             raise ValueError("Review identity mismatch")
         version = "public-rivals-no-loss-v2" if v2 else "public-rivals-no-loss-v1"
@@ -395,6 +400,15 @@ def _stage_errors(root, case, stages, no_draft, *, instance=None, refinement_pro
         try:
             usage = _json(stage / "usage.json")
             protocol = _json(stage / "protocol.json") if name != "draft" else {}
+            if name == "judge" and "adaptive_hardening" in writer_flags:
+                if (refinement_protocol != "hardening" or "adaptive_hardening" not in protocol["writer_interventions"]
+                        or _json(stage / "report.json")["generation"]["protocol"] != protocol):
+                    raise ValueError("Unexpected adaptive protocol")
+                verify_adaptive(stage, protocol, usage, _json(stage / "hardening.json"))
+                if not usage["dispatch_count"]:
+                    if "public_surface" in writer_flags:
+                        _verify_public_history(stage, _json(stage / "screening.json"))
+                    continue
             if "skip_reason" in protocol:
                 from .saturation import verify_skipped_stage
 
@@ -497,7 +511,8 @@ def _matches_failure_repair(stage, usage, evidence, mechanical, revision):
     )
 
 
-def _draft_quality_errors(case, arms, limit, *, failure_repair=False, iterative=False, prerequisites=False, progress=False, teardown=False):
+def _draft_quality_errors(case, arms, limit, *, failure_repair=False, iterative=False, prerequisites=False,
+                          progress=False, teardown=False, retain_trigger=False):
     """Reconcile both mechanical and model-produced repairs with each fork."""
     from ..evaluation import screening_verdict
     from ..generation.draft_quality import body_reach, missing_unittest
@@ -542,7 +557,8 @@ def _draft_quality_errors(case, arms, limit, *, failure_repair=False, iterative=
             if len(set(record["attempts"])) != len(rows):
                 raise ValueError("duplicate draft")
             anchor = verify_iterations(record, rows, anchor, usage, limit, _verify_trace(stage, usage),
-                                       prerequisites=prerequisites, progress=progress, stage=stage, teardown=teardown)
+                                       prerequisites=prerequisites, progress=progress, stage=stage, teardown=teardown,
+                                       retain_trigger=retain_trigger)
         except (ValueError, TypeError, KeyError, IndexError) as exc:
             return [f"{case.name}: inconsistent iterative repair ({type(exc).__name__})"]
         return _recovered_fork_errors(case, arms, raw, anchor)

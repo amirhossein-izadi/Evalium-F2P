@@ -254,3 +254,25 @@ def test_placeholder_does_not_displace_or_restore_real_setup(tmp_path):
     (tmp_path / "empty.py").write_text("pass")
     with pytest.raises(ValueError, match="digest mismatch"):
         checkpoint(empty, real, stage=tmp_path)
+
+
+def test_unfinished_trigger_is_not_promoted_but_can_be_repaired_in_place():
+    from evalium.generation.repair_progress import progress_note
+    from evalium.generation.repair_loop import repair_prompt
+    from evalium.generation.failure_repair import repair_evidence
+
+    old, latest = example("old"), example("new", (1,))
+    for ob in latest["observations"]:
+        ob.update(status="error", exception="AttributeError", failure_fingerprint="a", test_line=13)
+    assert checkpoint(old, latest) is old
+    assert progress_note([old, latest], old)["restore"]
+    enabled = progress_note([old, latest], old, retain_trigger=True)
+    assert not enabled["restore"]
+    assert enabled["retain_trigger"]["current_lines"] == 1
+    step = dict(progress=enabled, evidence=repair_evidence(latest), after_import=False)
+    assert "Repair that test in place" in repair_prompt(step)
+    assert progress_note([example("lost", (2,)), latest], example("lost", (2,)), retain_trigger=True)["restore"]
+    latest["observations"][-1]["test_body_changed_lines"]["lib.py"]["hit"] = ()
+    assert progress_note([old, latest], old, retain_trigger=True)["restore"]
+    latest["observations"][-1]["test_body_coverage_measured"] = False
+    assert progress_note([old, latest], old, retain_trigger=True)["restore"]

@@ -86,6 +86,29 @@ def feedback_edit_keys(report, sandbox=None):
     return edits
 
 
+def calibration_order(panel, report):
+    """Use only independent calibration outcomes to open replacement slots."""
+    variants = panel["variants"]
+    policy = panel.get("reserve_policy")
+    if not policy:
+        yield from variants
+        return
+    prefix = policy["primary_count"]
+    target = policy["partial_target"]
+    if (not 0 < prefix <= len(variants) or not 0 <= len(variants) - prefix <= policy["limit"]
+            or target < 1 or policy["control_target"] < 1
+            or any(v["role"] != "partial_fix" for v in variants[prefix:])):
+        raise ValueError("Invalid reserve policy")
+    report["reserve_policy"] = policy
+    yield from variants[:prefix]
+    for variant in variants[prefix:]:
+        if sum(v["role"] == "partial_fix" and v["status"] == "calibrated"
+               for v in report["variants"]) >= target:
+            break
+        yield variant
+    report["unused_reserve_ids"] = [v["id"] for v in variants[len(report["variants"]):]]
+
+
 def measure(sandbox, panel_path, frozen, entries, developer=None):
     from ..evaluation import final_score
 
@@ -134,7 +157,7 @@ def measure(sandbox, panel_path, frozen, entries, developer=None):
         comparison = compare_instance(frozen, entries, developer, sandbox, native)
         selectors = comparison.get("developer_relevant_tests", [])
         report["developer_reference"] = comparison
-    for variant in panel["variants"]:
+    for variant in calibration_order(panel, report):
         delta = panel_file(panel_path.parent, variant["patch"], variant["sha256"])
         result = {**variant}
         report["variants"].append(result)

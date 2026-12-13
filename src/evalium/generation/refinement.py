@@ -4,6 +4,7 @@ import json
 from contextlib import closing
 from dataclasses import dataclass
 
+from ..artifacts import write_json
 from ..case import sha
 from ..contrast import changed_predicates, disagreement_examples
 from ..observability import span
@@ -96,6 +97,36 @@ def refine_arm(source, sandbox, provider, output, arm, draft, settings):
     reviewer.attempts.append(anchor)
     reviewer.save_screening()
 
+    hardening = None
+    decision = None
+    if arm == "judge" and settings.protocol == "hardening":
+        from .hardening import Hardening, review_policy
+        from .training_edits import training_rivals
+
+        rivals = training_rivals(sandbox, diverse=True) if v2 else training_rivals(sandbox)
+        hardening = Hardening(sandbox, output, rivals=rivals, isolated="isolated_assertions" in interventions)
+        if "adaptive_hardening" in interventions:
+            first = hardening.measure(anchor)
+            hardening.rows.append(first)
+            decision = review_policy(first, hardening.controls)
+            if decision != "review_gap":
+                review = {"status": "skipped", "reason": decision, "dispatches": 0, "model": provider.model}
+                write_json(output / "behavior-review.json", review)
+                hardening.review_sha = sha((output / "behavior-review.json").read_bytes())
+                if decision != "repair_reference":
+                    from .saturation import skipped_usage
+
+                    hardening.save(first)
+                    write_json(output / "usage.json", {**skipped_usage(provider.model), "skip_reason": decision,
+                                                       "dispatch_limit": settings.dispatch_limit})
+                    write_json(output / "protocol.json", {
+                        **draft.provenance, "arm": arm, "draft_sha256": anchor["sha256"],
+                        "review_sha256": hardening.review_sha, "adaptive_decision": decision,
+                        "common_coverage_targets": draft.targets, "uncovered_changed_lines_shown": [],
+                        "uncovered_changed_branches_shown": [],
+                    })
+                    return reviewer.attempts
+
     guided = arm in {"guided", "guided_context", "guided_focused", "contrast", "judge", "repair", "review"}
     holes = draft.targets["lines"]["targets"] if guided else []
     missing_arcs = draft.targets["branches"]["targets"] if guided else []
@@ -160,7 +191,7 @@ def refine_arm(source, sandbox, provider, output, arm, draft, settings):
         branch.agent.llm._call_limit = settings.dispatch_limit
         branch.agent._candidate_reviewer = reviewer
         try:
-            if arm in {"judge", "review"}:
+            if arm in {"judge", "review"} and decision != "repair_reference":
                 prompt += _review_feedback(branch, sandbox, provider, draft, arm, output, settings)
             if "final_submission" in draft.provenance.get("writer_interventions", ()):
                 writer = branch.agent.llm
@@ -172,6 +203,7 @@ def refine_arm(source, sandbox, provider, output, arm, draft, settings):
                 prompt += "\n" + deduplication_guidance()
             review_sha = sha((output / "behavior-review.json").read_bytes()) if v2 else None
             protocol = {
+                **({"adaptive_decision": decision} if decision else {}),
                 **({"review_sha256": review_sha} if v2 else {}),
                 "draft_sha256": draft.candidate["sha256"],
                 **draft.provenance,
@@ -190,16 +222,9 @@ def refine_arm(source, sandbox, provider, output, arm, draft, settings):
             }
             (output / "protocol.json").write_text(json.dumps(protocol, indent=2))
             with span("agent.refine", arm=arm):
-                if arm == "judge" and settings.protocol == "hardening":
-                    from .hardening import Hardening
-
-                    from .training_edits import training_rivals
-
-                    isolated = "isolated_assertions" in draft.provenance.get("writer_interventions", ())
-                    rivals = training_rivals(sandbox, diverse=True) if v2 else training_rivals(sandbox)
-                    Hardening(sandbox, output, rivals=rivals, isolated=isolated, review_sha=review_sha).run(
-                        branch, reviewer, prompt
-                    )
+                if hardening is not None:
+                    hardening.review_sha = review_sha
+                    hardening.run(branch, reviewer, prompt, repair_reference=decision == "repair_reference")
                 else:
                     branch.send_message(prompt)
                     run_turn(branch)

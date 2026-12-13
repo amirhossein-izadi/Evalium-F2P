@@ -83,12 +83,16 @@ def _paired(root, pr, model, matched, ceiling, variants):
         usage = _read(stage / "usage.json")
         reviewer = stage / "reviewer/usage.json"
         debit = _read(reviewer)["dispatch_count"] if reviewer.exists() else 0
-        if arm == "judge":
+        adaptive = arm == "judge" and "adaptive_hardening" in protocol.get("writer_interventions", [])
+        if adaptive:
+            from ..leakage.adaptive import verify_adaptive
+            verify_adaptive(stage, protocol, usage, second[1]["hardening"])
+        if arm == "judge" and (not adaptive or protocol["adaptive_decision"] == "review_gap"):
             review = _read(stage / "behavior-review.json")
             if review["dispatches"] != 1 or (not debit and review["model"] != model.model):
                 raise ValueError("Missing or mismatched hardening review")
         if (usage.get("usage_complete") is not True or len(usage["calls"]) != usage["dispatch_count"]
-                or (debit and arm != "judge") or usage["dispatch_count"] < 1):
+                or (debit and arm != "judge") or (not adaptive and usage["dispatch_count"] < 1)):
             raise ValueError("Missing or mismatched dispatch evidence")
         calls[arm] = usage["dispatch_count"] + debit
         if (protocol["arm"] != arm or _read(stage / "protocol.json") != protocol

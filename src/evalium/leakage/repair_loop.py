@@ -7,7 +7,7 @@ from ..generation.repair_loop import repair_prompt
 from ..generation.repair_progress import blocked_access, checkpoint, progress_note
 
 
-def verify_iterations(record, rows, anchor, usage, limit, traces, *, prerequisites, progress=False, stage=None, teardown=False):
+def verify_iterations(record, rows, anchor, usage, limit, traces, *, prerequisites, progress=False, stage=None, teardown=False, retain_trigger=False):
     steps = record["steps"]
     before = record["draft_dispatches"]
     extra = record["extra_dispatches"]
@@ -45,7 +45,7 @@ def verify_iterations(record, rows, anchor, usage, limit, traces, *, prerequisit
         restore = None
         if progress:
             anchor = checkpoint(anchor, row, stage=stage)
-            expected = progress_note(rows[:cursor + 1], anchor, stage=stage)
+            expected = progress_note(rows[:cursor + 1], anchor, stage=stage, retain_trigger=retain_trigger)
             if evidence.get("exception") == "AttributeError":
                 if blocked := blocked_access(row, (stage / row["artifact"]).read_bytes()):
                     expected["blocked_access"] = blocked

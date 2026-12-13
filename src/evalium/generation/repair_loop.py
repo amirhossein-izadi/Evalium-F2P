@@ -32,7 +32,9 @@ def repair_prompt(step, *, restore=None):
             parts.append(policy["empty_test"])
         if progress.get("retry_duplicate"):
             parts.append(policy["duplicate"])
-        if "runnable" in progress:
+        if progress.get("retain_trigger"):
+            parts.append(assets.joinpath("retain_trigger.md").read_text().strip())
+        elif "runnable" in progress:
             parts.append(policy["runnable"])
         if progress.get("restore"):
             if restore is None or sha(restore) != progress["runnable"]:
@@ -80,7 +82,8 @@ def _step(reviewer, row, evidence, *, after_import, prerequisites, api_contracts
     return step
 
 
-def repair_loop(conversation, reviewer, anchor, *, mechanical, prerequisites, api_contracts, progress=False, teardown=False):
+def repair_loop(conversation, reviewer, anchor, *, mechanical, prerequisites, api_contracts,
+                progress=False, teardown=False, retain_trigger=False):
     """The next input may change on failure. Checkpoints never receive behavioral credit."""
     llm = conversation.agent.llm
     start = len(llm._dispatches)
@@ -101,7 +104,7 @@ def repair_loop(conversation, reviewer, anchor, *, mechanical, prerequisites, ap
         if len(llm._dispatches) >= llm._call_limit:
             stop = "budget_exhausted"
             break
-        note = progress_note(attempts, anchor, stage=reviewer.output) if progress else {}
+        note = progress_note(attempts, anchor, stage=reviewer.output, retain_trigger=retain_trigger) if progress else {}
         if progress and evidence.get("exception") == "AttributeError":
             if blocked := blocked_access(row, (reviewer.output / row["artifact"]).read_bytes()):
                 note["blocked_access"] = blocked

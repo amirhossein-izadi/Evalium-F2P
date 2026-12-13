@@ -135,6 +135,9 @@ def generate_pair(
         # The draft has two SDK turns (explore, then a forced resubmit). Sharing one
         # turn's dispatch budget across both lets exploration starve submission.
         draft_dispatch_limit = TURNS * ITERATIONS_PER_TURN
+    if "adaptive_hardening" in writer_interventions and (
+            refinement_protocol != "hardening" or "hardening_v2" not in writer_interventions or "judge" not in arms):
+        raise ValueError("adaptive_hardening requires a hardening_v2 judge")
     shared_repair = refinement_protocol == "repair_probe"
     if "explore_draft" in writer_interventions and "iterative_repair" not in writer_interventions:
         raise ValueError("explore_draft requires iterative_repair")
@@ -143,6 +146,8 @@ def generate_pair(
     if "single_submission" in writer_interventions and "recover_submissions" not in writer_interventions:
         raise ValueError("single_submission requires recover_submissions")
     quality = "draft_quality" in writer_interventions
+    if "retain_trigger" in writer_interventions and "progress_repair" not in writer_interventions:
+        raise ValueError("retain_trigger requires progress_repair")
     if "restore_teardown" in writer_interventions and "progress_repair" not in writer_interventions:
         raise ValueError("restore_teardown requires progress_repair")
     if "progress_repair" in writer_interventions and "iterative_repair" not in writer_interventions:
@@ -239,6 +244,7 @@ def generate_pair(
                     source, initial, api_contracts="api_contracts" in writer_interventions,
                     failure_repair="failure_repair" in writer_interventions,
                     iterative="iterative_repair" in writer_interventions,
+                    retain_trigger="retain_trigger" in writer_interventions,
                     progress="progress_repair" in writer_interventions,
                     teardown="restore_teardown" in writer_interventions,
                     prerequisites="prerequisite_checks" in writer_interventions,

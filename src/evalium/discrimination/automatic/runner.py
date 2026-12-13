@@ -8,13 +8,14 @@ from .agreement import comparison
 from .proposals import build_panel
 
 
-def plan_for_frozen(sandbox, directory, witness, frozen, entries):
+def plan_for_frozen(sandbox, directory, witness, frozen, entries, *, reserve_partials=0):
     edits = set()
     for entry in entries:
         report = json.loads((frozen / entry['report']).read_bytes())
         edits.update(feedback_edit_keys(report, sandbox))
     observation = sandbox.observe("head", witness)
-    return build_panel(sandbox, directory, witness, training_edits=edits, witness_observation=observation)
+    return build_panel(sandbox, directory, witness, training_edits=edits, witness_observation=observation,
+                       reserve_partials=reserve_partials)
 
 
 def validate_automatic_panel(args):
@@ -47,6 +48,7 @@ def measure_automatic(sandbox, path, frozen, entries, developer, output):
     if {variant['role'] for variant in usable} == {'partial_fix', 'accepted_control'}:
         plan = json.loads(path.read_bytes())
         ids = {variant['id'] for variant in usable}
+        plan.pop("reserve_policy", None)
         plan['variants'] = [variant for variant in plan['variants'] if variant['id'] in ids]
         plan['proposal_panel_sha256'] = report['panel_sha256']
         write_json(path.with_name('calibrated-panel.json'), plan)
@@ -58,7 +60,8 @@ def automatic_panel(args):
 
     def evaluate(sandbox, _, frozen, entries, developer):
         args.output.mkdir(parents=True, exist_ok=False)
-        path, counts = plan_for_frozen(sandbox, args.output / 'automatic', witness, frozen, entries)
+        path, counts = plan_for_frozen(sandbox, args.output / 'automatic', witness, frozen, entries,
+                                       reserve_partials=getattr(args, "reserve_partials", 0))
         if not all(counts.values()):
             write_json(args.output / 'automatic.json', {'instance': args.instance_id,
                        'status': 'insufficient_proposals', 'proposals': counts})

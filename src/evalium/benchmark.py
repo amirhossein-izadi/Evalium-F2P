@@ -23,6 +23,8 @@ def generation_arms(*, contrast=False, judge=False, refinement_protocol="legacy"
         raise ValueError("native_single_call requires single_submission")
     if "single_submission" in writer_interventions and "recover_submissions" not in writer_interventions:
         raise ValueError("single_submission requires recover_submissions")
+    if "retain_trigger" in writer_interventions and "progress_repair" not in writer_interventions:
+        raise ValueError("retain_trigger requires progress_repair")
     if "restore_teardown" in writer_interventions and "progress_repair" not in writer_interventions:
         raise ValueError("restore_teardown requires progress_repair")
     if "progress_repair" in writer_interventions and "iterative_repair" not in writer_interventions:
@@ -37,6 +39,8 @@ def generation_arms(*, contrast=False, judge=False, refinement_protocol="legacy"
         raise ValueError("api_contracts requires draft_quality")
     if "draft_quality" in writer_interventions and refinement_protocol in {"legacy", "repair_probe"}:
         raise ValueError("draft_quality requires a matched draft budget without another shared repair")
+    if "adaptive_hardening" in writer_interventions and "hardening_v2" not in writer_interventions:
+        raise ValueError("adaptive_hardening requires hardening_v2")
     if "hardening_v2" in writer_interventions and (not judge or refinement_protocol != "hardening"):
         raise ValueError("hardening_v2 requires a hardening judge")
     if "isolated_assertions" in writer_interventions and (not judge or refinement_protocol != "hardening"):
@@ -229,6 +233,8 @@ def report_row(run: Path, instance: str, arm: str) -> dict:
         row["hardening"] = {"trials": len(hardening["attempts"]) - 1,
                             "promotions": sum(bool(a.get("promotion", {}).get("promoted")) for a in hardening["attempts"]),
                             "selected_sha256": hardening["selected_sha256"]}
+        if decision := report["generation"]["protocol"].get("adaptive_decision"):
+            row["hardening"]["adaptive_decision"] = decision
     row["coverage_scopes"] = {
         metric: {"hit": sum(len(x["hit"]) for x in files.values()),
                  "eligible": sum(len(x["eligible"]) for x in files.values()),

@@ -13,6 +13,21 @@ from .review_probes import observe_twice, public_rivals, variant_worker
 from .runtime import run_turn
 
 
+def review_policy(first, controls):
+    """A surviving public edit warrants review, but is not a held-out kill."""
+    if not first["reference_eligible"]:
+        return "repair_reference"
+    outcomes = first["outcomes"]
+    if "accepted" in outcomes.values():
+        return "review_gap"
+    if not controls:
+        return "no_rivals"
+    if (set(outcomes) == set(controls) and all(x == "rejected" for x in outcomes.values())
+            and all(c["status"] == "passed" for c in controls.values())):
+        return "all_detected"
+    return "no_confirmed_gap"
+
+
 def promotion(incumbent, trial):
     """An inconclusive replay cannot establish retention or a new detection."""
     before = incumbent['outcomes']
@@ -119,9 +134,10 @@ class Hardening:
             reviewer.limit += 1  # Synthetic rows are not model submissions.
             reviewer.save_screening()
 
-    def run(self, branch, reviewer, first_prompt):
-        incumbent = self.measure(reviewer.attempts[0])
-        self.rows.append(incumbent)
+    def run(self, branch, reviewer, first_prompt, *, repair_reference=False):
+        if not self.rows:
+            self.rows.append(self.measure(reviewer.attempts[0]))
+        incumbent = self.rows[0]
         writer = branch.agent.llm
         reviewer.limit = writer._call_limit + 1
         guidance = isolated_guidance() if self.isolated else hardening_guidance()
@@ -129,14 +145,21 @@ class Hardening:
             guidance = hardening_v2_guidance()
         prompt = first_prompt
         while len(writer._dispatches) < writer._call_limit:
-            source = (self.directory / incumbent['artifact']).read_text()
             gaps = {key: value for key, value in incumbent['outcomes'].items() if value == 'accepted'}
             if incumbent['reference_eligible'] and not gaps and len(self.rows) > 1:
                 break
-            feedback = [{'rival': self.rivals[key].describe(), 'incumbent': result}
-                        for key, result in incumbent['outcomes'].items()]
-            branch.send_message(guidance + '\n' + prompt + '\nIncumbent:\n' + source
-                                + '\nTraining observations:\n' + json.dumps(feedback))
+            if repair_reference and not incumbent["reference_eligible"]:
+                # The initial revision already carries the draft and its execution feedback.
+                # No assertion-preservation instruction until the test actually runs.
+                from .prompts.rendering import reference_repair_guidance
+
+                branch.send_message(first_prompt if len(self.rows) == 1 else reference_repair_guidance())
+            else:
+                source = (self.directory / incumbent['artifact']).read_text()
+                feedback = [{'rival': self.rivals[key].describe(), 'incumbent': result}
+                            for key, result in incumbent['outcomes'].items()]
+                branch.send_message(guidance + '\n' + prompt + '\nIncumbent:\n' + source
+                                    + '\nTraining observations:\n' + json.dumps(feedback))
             prompt = ''
             previous = len(reviewer.attempts)
             completed = run_turn(branch)
@@ -148,6 +171,9 @@ class Hardening:
                                      "automatic_repairs_used": self.repairs})
             if not completed:
                 break
+        self.save(incumbent)
+
+    def save(self, incumbent):
         write_json(self.directory / 'hardening.json', {
             **({"automatic_repairs": self.repairs} if self.isolated else {}),
             "protocol": "public-rivals-no-loss-v2" if self.review_sha else "public-rivals-no-loss-v1",

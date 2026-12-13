@@ -76,6 +76,10 @@ def deduplication_guidance():
     return _assets("deduplicate_submissions.md").decode().strip()
 
 
+def reference_repair_guidance():
+    return _assets("repair_reference.md").decode().strip()
+
+
 def hardening_v2_guidance():
     return _assets("hardening_v2.md").decode().strip()
 
@@ -146,6 +150,8 @@ def prompt_manifest(profile: PromptProfile, refinement_protocol="legacy", judge=
         names.append("final_submission.md")
     if "hardening_v2" in writer_interventions:
         names.append("hardening_v2.md")
+    if "adaptive_hardening" in writer_interventions:
+        names.append("repair_reference.md")
     if "deduplicate_submissions" in writer_interventions:
         names.append("deduplicate_submissions.md")
     if "draft_quality" in writer_interventions:
@@ -154,6 +160,8 @@ def prompt_manifest(profile: PromptProfile, refinement_protocol="legacy", judge=
         names.append("failure_repair.toml")
     if "iterative_repair" in writer_interventions:
         names.append("iterative_repair.toml")
+    if "retain_trigger" in writer_interventions:
+        names.append("retain_trigger.md")
     if "explore_draft" in writer_interventions:
         names.append("explore_draft.md")
     if "progress_repair" in writer_interventions:

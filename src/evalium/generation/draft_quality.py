@@ -157,7 +157,7 @@ def _retry_once(conversation, reviewer, prompt):
 
 
 def improve_draft(conversation, reviewer, *, api_contracts=False, failure_repair=False,
-                  iterative=False, prerequisites=False, progress=False, teardown=False):
+                  iterative=False, prerequisites=False, progress=False, teardown=False, retain_trigger=False):
     llm = conversation.agent.llm
     start = len(llm._dispatches)
     attempts = reviewer.attempts
@@ -180,7 +180,7 @@ def improve_draft(conversation, reviewer, *, api_contracts=False, failure_repair
 
         return repair_loop(conversation, reviewer, anchor, mechanical=action == "import_unittest",
                            prerequisites=prerequisites, api_contracts=api_contracts,
-                           progress=progress, teardown=teardown)
+                           progress=progress, teardown=teardown, retain_trigger=retain_trigger)
     if action == "keep" and route["status"] == "miss" and screening_verdict(anchor) == "passes_on_both":
         action = "budget_exhausted"
         if start < llm._call_limit:

@@ -181,4 +181,14 @@ def score_panel(report):
             }
     calibrated = all(v.get("status") == "calibrated" for v in variants.values())
     report["status"] = "complete" if calibrated else "incomplete_panel"
+    if policy := report.get("reserve_policy"):
+        valid = [v for v in variants.values() if v.get("status") == "calibrated"]
+        partials = sum(v["role"] == "partial_fix" for v in valid)
+        controls = len(valid) - partials
+        report["calibration_yield"] = {
+            "attempted": len(variants), "partials": partials, "controls": controls,
+            "quota_met": partials >= policy["partial_target"] and controls >= policy["control_target"],
+        }
+        if not report["calibration_yield"]["quota_met"]:
+            report["status"] = "incomplete_panel"
     return report
