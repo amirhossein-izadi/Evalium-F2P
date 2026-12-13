@@ -138,12 +138,15 @@ def generate_pair(
     from .generation.interventions import validate_hardening
 
     validate_hardening(writer_interventions)
-    if ("hardening_control" in arms) != ("paired_hardening" in writer_interventions):
+    standalone = "writer_hardening" in writer_interventions
+    if standalone and ("judge" in arms or judge_provider is not None):
+        raise ValueError("No reviewer allowed for writer_hardening")
+    if ("hardening_control" in arms) != (standalone or "paired_hardening" in writer_interventions):
         raise ValueError("paired_hardening requires the hardening_control arm")
     if "contract_hardening" in writer_interventions and "adaptive_hardening" not in writer_interventions:
         raise ValueError("contract_hardening requires adaptive_hardening")
     if "adaptive_hardening" in writer_interventions and (
-            refinement_protocol != "hardening" or "hardening_v2" not in writer_interventions or "judge" not in arms):
+            refinement_protocol != "hardening" or "hardening_v2" not in writer_interventions or not (standalone or "judge" in arms)):
         raise ValueError("adaptive_hardening requires a hardening_v2 judge")
     shared_repair = refinement_protocol == "repair_probe"
     if "explore_draft" in writer_interventions and "iterative_repair" not in writer_interventions:

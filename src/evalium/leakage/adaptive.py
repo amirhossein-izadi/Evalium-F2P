@@ -15,7 +15,7 @@ def verify_adaptive(stage, protocol, usage, ledger):
     first = ledger["attempts"][0]
     screens = _json(stage / "screening.json")
     flags = protocol["writer_interventions"]
-    control = stage.name == "hardening_control" and "paired_hardening" in flags
+    control = stage.name == "hardening_control" and bool({"paired_hardening", "writer_hardening"}.intersection(flags))
     if ((stage.name != "judge" and not control) or protocol["arm"] != stage.name
             or not {"adaptive_hardening", "hardening_v2"} <= set(protocol["writer_interventions"])
             or type(usage["dispatch_limit"]) is not int or usage["dispatch_limit"] < 1
@@ -29,7 +29,7 @@ def verify_adaptive(stage, protocol, usage, ledger):
     verify_measurement(first, screens[0], ledger["controls"])
     measured = review_policy(first, ledger["controls"])
     decision = route_review(measured, stage.name, flags)
-    if ({"paired_hardening", "guided_fallback", "compact_review"}.intersection(flags)
+    if ({"paired_hardening", "writer_hardening", "guided_fallback", "compact_review"}.intersection(flags)
             and decision not in {"no_rivals", "all_detected", "no_confirmed_gap"}
             and protocol["measured_opportunity"] != measured):
         raise ValueError("Incorrect measured opportunity")

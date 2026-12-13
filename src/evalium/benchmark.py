@@ -43,13 +43,16 @@ def generation_arms(*, contrast=False, judge=False, refinement_protocol="legacy"
     from .generation.interventions import validate_hardening
 
     validate_hardening(writer_interventions)
+    standalone = "writer_hardening" in writer_interventions
+    if standalone and judge:
+        raise ValueError("writer_hardening requires judge = false")
     if "contract_hardening" in writer_interventions and "adaptive_hardening" not in writer_interventions:
         raise ValueError("contract_hardening requires adaptive_hardening")
     if "adaptive_hardening" in writer_interventions and "hardening_v2" not in writer_interventions:
         raise ValueError("adaptive_hardening requires hardening_v2")
-    if "hardening_v2" in writer_interventions and (not judge or refinement_protocol != "hardening"):
+    if "hardening_v2" in writer_interventions and (not (judge or standalone) or refinement_protocol != "hardening"):
         raise ValueError("hardening_v2 requires a hardening judge")
-    if "isolated_assertions" in writer_interventions and (not judge or refinement_protocol != "hardening"):
+    if "isolated_assertions" in writer_interventions and (not (judge or standalone) or refinement_protocol != "hardening"):
         raise ValueError("isolated_assertions requires a hardening judge")
     if "skip_saturated" in writer_interventions and (
         len(writer_interventions) != 1 or judge or contrast or refinement_protocol != "legacy"
@@ -69,6 +72,8 @@ def generation_arms(*, contrast=False, judge=False, refinement_protocol="legacy"
         arms.extend(("repair", "review"))
     if contrast:
         arms.append("contrast")
+    if standalone:
+        arms.append("hardening_control")
     if judge:
         arms.append("judge")
         if "paired_hardening" in writer_interventions:
@@ -102,7 +107,7 @@ def run_paired(sandbox, provider, output, provenance, *, contrast=False, contras
         standard, treatment = order.index("guided"), order.index(paired_arm)
         order[standard], order[treatment] = order[treatment], order[standard]
     if "hardening_control" in arms and reverse_guided:
-        a, b = order.index("judge"), order.index("hardening_control")
+        a, b = order.index("judge" if judge else "guided"), order.index("hardening_control")
         order[a], order[b] = order[b], order[a]
     histories = generate_pair(sandbox, provider, output, order, contrast_mode, preflight_head=preflight_head,
                               base_examples=base_examples, prompt_profile=prompt_profile, evidence_router=evidence_router,

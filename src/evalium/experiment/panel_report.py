@@ -65,8 +65,10 @@ def _disagreements(variants, guided, hardening, labels_by_arm=("guided", "harden
     return {"by_role": {k: dict(v) for k, v in counts.items()}, "differences": differences}
 
 
-def _paired(root, pr, model, matched, ceiling, variants, *, ablation=False):
+def _paired(root, pr, model, matched, ceiling, variants, *, ablation=False, writer_only=False):
     arms = ("hardening_control" if ablation else "guided", "judge")
+    if writer_only:
+        arms = ("guided", "hardening_control")
     rows = [matched.get((model.model, arm)) for arm in arms]
     if not all(rows):
         return {"status": "missing_arm"}
@@ -181,7 +183,8 @@ def build_report(root, output):
                     profile["includes_own_model"] = profile["candidate_sha256"] in own
                 details["ratings"][judge.label] = audit
         if plan.refinement_protocol == "hardening":
-            details["pairs"] = {m.label: _paired(root, pr, m, matched, plan.calls_per_stage or MATCHED_CALLS, panel["variants"])
+            details["pairs"] = {m.label: _paired(root, pr, m, matched, plan.calls_per_stage or MATCHED_CALLS, panel["variants"],
+                                                writer_only="writer_hardening" in plan.writer_interventions)
                                 for m in plan.models}
             if "paired_hardening" in plan.writer_interventions:
                 details["review_ablation"] = {

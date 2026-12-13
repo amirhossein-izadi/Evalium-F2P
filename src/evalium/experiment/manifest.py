@@ -109,7 +109,8 @@ class Experiment(BaseModel):
             raise ValueError("explore_draft requires at least three calls per stage")
         if self.calls_per_stage is not None and self.refinement_protocol == "legacy" and not self.judge:
             raise ValueError("calls_per_stage applies to matched runs with a reviewer or refinement protocol")
-        if self.refinement_protocol in {"probe", "repair_probe", "contract", "historical", "hardening"} and not self.judge:
+        requires_judge = self.refinement_protocol in {"probe", "repair_probe", "contract", "historical", "hardening"}
+        if requires_judge and not self.judge and "writer_hardening" not in self.writer_interventions:
             raise ValueError("Reviewer protocols require judge = true")
         if self.draft_access_context and not self.base_examples:
             raise ValueError("Draft access context requires base examples")

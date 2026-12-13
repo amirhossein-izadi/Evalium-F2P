@@ -55,7 +55,7 @@ def _boundary_edits(name, source, tree, changed):
                         b"".join([*lines[:index], modified, *lines[index + 1:]]))
 
 
-def _local_edits(sandbox, recipes=(_limits, _boundary_edits)):
+def _local_edits(sandbox, recipes=(_limits, _boundary_edits), *, targeted=False):
     base, head = sandbox.case.base.resolve(), sandbox.case.head.resolve()
     for name, changed in sorted(sandbox.changed.items()):
         path = Path(name)
@@ -69,6 +69,10 @@ def _local_edits(sandbox, recipes=(_limits, _boundary_edits)):
             source.decode("utf-8")
         except UnicodeDecodeError:
             continue
+        if targeted:
+            from .gap_edits import substantive_lines
+
+            changed = substantive_lines((base / path).read_bytes(), source, changed)
         excluded = {ast.dump(tree), ast.dump(original)}
         for recipe in recipes:
             for rival in recipe(name, source, tree, set(changed)):
@@ -80,12 +84,17 @@ def _local_edits(sandbox, recipes=(_limits, _boundary_edits)):
                     continue
 
 
-def training_rivals(sandbox, *, exclusions=None, diverse=False):
+def training_rivals(sandbox, *, exclusions=None, diverse=False, targeted=False):
     """Cap before execution, independent of the candidate, witness, and panel."""
     result, seen = {}, set()
     checks = EditChecks(sandbox)
     undos = public_rivals(sandbox, filter_equivalent=True).values()
-    if diverse:
+    if targeted:
+        from .gap_edits import partition_edits, structural_only
+
+        streams = [_local_edits(sandbox, (f,), targeted=True) for f in (_boundary_edits, partition_edits, _limits)]
+        batches = zip_longest(*streams, undos)
+    elif diverse:
         # Round-robin across mechanisms before consuming the common execution cap.
         streams = [_local_edits(sandbox, (f,)) for f in (_limits, _boundary_edits, guard_edits)]
         batches = zip_longest(*streams, undos)
@@ -94,6 +103,10 @@ def training_rivals(sandbox, *, exclusions=None, diverse=False):
     for proposals in batches:
         for rival in proposals:
             if rival is None:
+                continue
+            if targeted and structural_only((sandbox.case.head / rival.path).read_bytes(), rival):
+                if exclusions is not None:
+                    exclusions.append({**rival.describe(), "risks": [{"reason": "branch_relink_only"}]})
                 continue
             identity = tree_id(rival.path, rival.content)
             if identity in seen:

@@ -278,6 +278,9 @@ def prompt_manifest(profile: PromptProfile, refinement_protocol="legacy", judge=
             for name in ("generation/behavior_judge.py", "generation/contract_review.py",
                          "generation/contract_probe.py", "discrimination/outcomes.py")
         }
+    for flag, module in (("targeted_rivals", "gap_edits.py"), ("gap_assertions", "gap_assertions.py")):
+        if flag in writer_interventions:
+            manifest[flag + "_sha256"] = sha256(files("evalium.generation").joinpath(module).read_bytes()).hexdigest()
     return manifest
 
 

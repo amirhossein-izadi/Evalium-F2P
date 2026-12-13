@@ -242,8 +242,9 @@ def _inventory(root):
                 ))
             if manifest.get("refinement_protocol") == "repair_probe":
                 problems.extend(_shared_repair_errors(case, stages[1:], cohort["review_protocol"]["draft_call_limit"]))
-            if manifest.get("refinement_protocol") == "hardening" and "judge" in stages:
-                problems.extend(_hardening_errors(case / "judge"))
+            if manifest.get("refinement_protocol") == "hardening":
+                if "judge" in stages:
+                    problems.extend(_hardening_errors(case / "judge"))
                 if "hardening_control" in stages:
                     problems.extend(_hardening_errors(case / "hardening_control"))
             problems.extend(_stage_errors(
@@ -305,6 +306,10 @@ def _hardening_errors(stage):
 
                     decision = saturated_decision(decision, stage, incumbent, row, screened,
                                                   ledger["controls"], protocol["review_sha256"])
+                if ("gap_assertions" in protocol.get("writer_interventions", [])
+                        and protocol.get("adaptive_decision") != "guided_fallback"):
+                    from ..generation.gap_assertions import verify_gain
+                    decision = verify_gain(decision, stage, incumbent, row)
                 if row["promotion"] != decision:
                     raise ValueError("hardening promotion mismatch")
                 if decision["promoted"]:

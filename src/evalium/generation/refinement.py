@@ -118,8 +118,12 @@ def refine_arm(source, sandbox, provider, output, arm, draft, settings):
         from .hardening import Hardening, review_policy, route_review
         from .training_edits import training_rivals
 
-        rivals = training_rivals(sandbox, diverse=True) if v2 else training_rivals(sandbox)
+        if "targeted_rivals" in interventions:
+            rivals = training_rivals(sandbox, targeted=True)
+        else:
+            rivals = training_rivals(sandbox, diverse=True) if v2 else training_rivals(sandbox)
         hardening = Hardening(sandbox, output, rivals=rivals, isolated="isolated_assertions" in interventions)
+        hardening.gap_assertions = "gap_assertions" in interventions
         if "adaptive_hardening" in interventions:
             first = hardening.measure(anchor)
             hardening.rows.append(first)

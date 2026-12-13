@@ -95,6 +95,7 @@ class Hardening:
     def __init__(self, sandbox, directory, *, rivals=None, isolated=False, review_sha=None):
         self.review_sha = review_sha
         self.isolated = isolated
+        self.gap_assertions = False
         self.repairs = 0
         self.sandbox = sandbox
         self.directory = directory
@@ -138,6 +139,10 @@ class Hardening:
                 trial["promotion"] = saturated_decision(
                     trial["promotion"], self.directory, incumbent, trial, reviewer.attempts, self.controls, self.review_sha
                 )
+            if self.gap_assertions:
+                from .gap_assertions import verify_gain
+
+                trial["promotion"] = verify_gain(trial["promotion"], self.directory, incumbent, trial)
             self.rows.append(trial)
             if trial['promotion']['promoted']:
                 return trial
@@ -195,6 +200,14 @@ class Hardening:
                 source = (self.directory / incumbent['artifact']).read_text()
                 feedback = [{'rival': self.rivals[key].describe(), 'incumbent': result}
                             for key, result in incumbent['outcomes'].items()]
+                if self.gap_assertions and gaps:
+                    from .gap_assertions import GUIDANCE, edit_contrast
+
+                    guidance = GUIDANCE
+                    for item, key in zip(feedback, incumbent["outcomes"], strict=True):
+                        if key in gaps:
+                            edit = self.rivals[key]
+                            item.update(edit_contrast((self.sandbox.case.head / edit.path).read_bytes(), edit))
                 branch.send_message(guidance + '\n' + prompt + '\nIncumbent:\n' + source
                                     + '\nTraining observations:\n' + json.dumps(feedback))
             prompt = ''
