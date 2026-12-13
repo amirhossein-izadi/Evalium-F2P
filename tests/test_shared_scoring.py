@@ -47,6 +47,22 @@ class SharedScoringTests(unittest.TestCase):
                             "variants": {"partial": {"observations": [self.fail_record]*3},
                                          "equiv": {"observations": [self.pass_record]*3}}}]}
 
+    def test_confirmation_regrade_rejects_missing_disagreeing_and_mixed_evidence(self):
+        report = self.panel()
+        report["confirmation_sha256"] = "a" * 64
+        report["confirmation_reference"] = {**self.eligible, "observations": [{"test": "other"}]}
+        for row in report["variants"]:
+            row["confirmation"] = [dict(ob, test="other") for ob in row["witness"]]
+        self.assertEqual(score_panel(report)["status"], "complete")
+        for extra in ([], [self.witness] * 3, [{"test": "other", "status": "passed"}] * 3):
+            damaged = deepcopy(report)
+            damaged["variants"][0]["confirmation"] = extra
+            self.assertEqual(score_panel(damaged)["status"], "incomplete_panel")
+        del report["confirmation_sha256"], report["confirmation_reference"]
+        for row in report["variants"]:
+            del row["confirmation"]
+        self.assertEqual(score_panel(report)["status"], "incomplete_panel")
+
     def test_multiline_assertion_diffs_keep_the_whole_message(self):
         from evalium.discrimination.outcomes import outcome
         event = {"test": self.test_id, "exception": "AssertionError", "in_test_body": True,

@@ -1,1 +1,2 @@
 Remaining writer requests including this one: $remaining. Only submit_test is available on your last request. If one remains, use the evidence already available and submit the complete revised test now. Preserve existing checks. If no change is justified, leave the incumbent in place without inventing an expectation.
+When submitting, include a complete test with an assertion on the actual result and a behavior description of 10–1500 characters. Do not use submit_test to print exploratory values or assert a constant.

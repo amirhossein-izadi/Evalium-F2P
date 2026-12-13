@@ -29,6 +29,19 @@ def verify_recoveries(usage, traces, *, single=False):
         if not raw:
             raise ValueError("unmatched recovered submission")
         actions[raw] -= 1
+        if record.get("kind") == "source_index":
+            from ..generation.submission_recovery import recover_description
+
+            args = json.loads(raw)
+            if record["original_behavior"] is None:
+                args.pop("behavior")
+            else:
+                args["behavior"] = record["original_behavior"]
+            rebuilt = recover_description(json.dumps(args))
+            if (not rebuilt or rebuilt[0] != raw or record != {"dispatch": dispatch, **rebuilt[1]}
+                    or chat_only and chats[dispatch - 1].get("returned_tools") != ["submit_test"]):
+                raise ValueError("Invalid source index recovery")
+            continue
         if record.get("kind") == "single_submission":
             selected, returned = record["selected"], record["returned"]
             if (not single or not isinstance(returned, list) or len(returned) < 2
@@ -57,6 +70,11 @@ def verify_recoveries(usage, traces, *, single=False):
         if (sorted(fields) != sorted(args) or not set(args) <= {"source", "behavior", "summary", "security_risk"}
                 or any(sha256(args[k].encode()).hexdigest() != record[k + "_sha256"] for k in ("source", "behavior"))):
             raise ValueError("recovered submission fields disagree with SDK action")
+    for raw, count in actions.items():
+        if count and "Automatic source index, no writer rationale" in raw:
+            args = json.loads(raw)
+            if str(args.get("behavior", "")).startswith("[Automatic source index, no writer rationale, "):
+                raise ValueError("Unaccounted source index recovery")
     if chat_only and all(isinstance(chat.get("returned_tools"), list) for chat in chats):
         expected = sum(chat["returned_tools"].count("submit_test") for chat in chats)
         if expected != actions.total() + len(records) + removed:

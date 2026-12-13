@@ -170,3 +170,83 @@ def test_writer_recovery_real_sdk_fork_and_budget(tmp_path, enabled):
         assert (tmp_path / arm / "candidate-1.py").read_bytes() == b"fixed"
         assert not json.loads((tmp_path / arm / "usage.json").read_text()).get("submission_recoveries")
     assert not _draft_quality_errors(tmp_path, arms, 2)
+
+
+@pytest.mark.parametrize("metadata", [{}, {"behavior": "probe"}])
+def test_description_recovery_preserves_source_and_requires_evidence(metadata):
+    from evalium.generation.submission_recovery import recover_single_description
+
+    code = "class T(unittest.TestCase):\n def test_x(self): self.assertEqual(f(), 2)\n"
+    message = reply({"source": code, **metadata})
+    fixed, record = recover_single_description(message)
+    raw = fixed.tool_calls[0].arguments
+    assert json.loads(raw)["source"] == code
+    assert "self.assertEqual" in json.loads(raw)["behavior"]
+    assert message.tool_calls[0].arguments != raw
+    usage = dict(submission_recoveries=[dict(record, dispatch=1)], dispatch_count=1,
+                 sdk_turns=[dict(start_event_index=0, event_count=1, conversation_id="c")],
+                 chat_dispatches=[dict(returned_tools=["submit_test"])])
+    traces = {"c": [dict(kind="ActionEvent", tool_name="submit_test", tool_call=dict(arguments=raw))]}
+    verify_recoveries(usage, traces)
+    with pytest.raises(ValueError):
+        verify_recoveries(dict(usage, submission_recoveries=[]), traces)
+    usage["submission_recoveries"][0]["original_behavior"] = "other"
+    with pytest.raises(ValueError):
+        verify_recoveries(usage, traces)
+
+
+@pytest.mark.parametrize("args", [
+    {"source": "pass"}, {"source": "def test_x(: assert 1"},
+    {"source": "def test_x(): pass"}, {"source": "def test_x(): assert 1", "behavior": None},
+    {"source": "def test_x(): assert 1", "behavior": "a" * 1501},
+    {"source": "def test_x(): assert 1", "extra": "a"},
+    {"source": "def test_x(): assert 1\ndef test_y(): assert 2"},
+    '{"source":"pass","source":"def test_x(): assert 1"}',
+])
+def test_bad_test_or_ambiguous_description_stays_invalid(args):
+    from evalium.generation.submission_recovery import recover_single_description
+
+    message = reply(args)
+    assert recover_single_description(message) == (message, None)
+
+
+@pytest.mark.parametrize("check", [
+    "self.assertTrue(True)", "self.assertFalse(False, msg)",
+    "self.assertEqual(2, 2, str(actual))", "assert True", "assert 42 == 42",
+])
+def test_probe_with_only_a_constant_check_is_not_salvaged(check):
+    from evalium.generation.submission_recovery import recover_single_description
+
+    source = "class T(unittest.TestCase):\n def test_x(self):\n  print(actual)\n  " + check
+    message = reply({"source": source, "behavior": "probe"})
+    assert recover_single_description(message) == (message, None)
+
+
+def test_short_description_through_sdk_keeps_bytes_and_cost(tmp_path):
+    code = "import unittest\nclass T(unittest.TestCase):\n def test_x(self): self.assertEqual(f(), 7)\n"
+    submitted = []
+
+    def respond(**_):
+        call = dict(id="submit1", type="function", function=dict(name="submit_test",
+                    arguments=json.dumps({"source": code, "behavior": "probe"})))
+        return ModelResponse(id="reply", choices=[dict(finish_reason="tool_calls",
+                             message=dict(role="assistant", content=None, tool_calls=[call]))],
+                             usage=dict(prompt_tokens=1, completion_tokens=9))
+
+    def verify(data, repeats):
+        submitted.append(data)
+        return dict(behavioral_candidate=False, stable_flip=False,
+                    observations=[dict(revision=s, status="passed", test="x")
+                                  for s in ["base", "head"]] * repeats)
+
+    case = SimpleNamespace(instance=SimpleNamespace(issue=ISSUE, context=[]), base=tmp_path, head=tmp_path, patch="x")
+    with patch("openhands.sdk.llm.llm.litellm_completion", side_effect=respond):
+        generate_pair(SimpleNamespace(case=case, changed={}, verify=verify),
+                      Provider("gpt-4o-mini", SecretStr("fixture"), {}), tmp_path,
+                      arms=(), refinement_protocol="matched", direct_draft=True, dispatch_limit=2,
+                      draft_dispatch_limit=2, writer_interventions=["recover_submissions"])
+    assert submitted == [code.encode()]
+    usage = json.loads((tmp_path / "draft/usage.json").read_text())
+    assert usage["dispatch_count"] == 1
+    assert usage["submission_recoveries"][0]["kind"] == "source_index"
+    verify_recoveries(usage, _verify_trace(tmp_path / "draft", usage))

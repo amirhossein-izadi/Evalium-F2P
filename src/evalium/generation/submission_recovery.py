@@ -77,3 +77,52 @@ def limit_submissions(message):
         "kind": "single_submission", "selected": selected,
         "returned": digests, "arguments_sha256": digests[selected],
     }
+
+
+def recover_description(arguments):
+    """Salvage a single test file only when its description is absent or short.
+
+    The annotation identifies a syntax site, without claiming an oracle or
+    attributing an explanation to the writer. The SDK still validates the action.
+    """
+    from ..assertion_profile import assertion_profile
+
+    try:
+        fields = json.loads(arguments, object_pairs_hook=_unique_fields)
+        if not isinstance(fields, dict) or not fields.keys() <= _FIELDS:
+            return None
+        source, original = fields["source"], fields.get("behavior", "")
+        if (not isinstance(original, str) or len(original) >= 10
+                or not isinstance(source, str) or not 0 < len(source) <= 10000):
+            return None
+        compile(source, "<submission>", "exec", dont_inherit=True)
+        profile = assertion_profile(source, require_operand=True)
+        sites = profile.get("recognized_sites")
+        if not sites:
+            return None
+        first = sites[0]
+        metadata = sha(json.dumps(fields.get("behavior")).encode())
+        label = (f"[Automatic source index, no writer rationale, {metadata}] {first['form']} "
+                 f"at line {first['line_in_excerpt']}")
+        action = SubmitTest(source=source, behavior=label)
+        normalized = json.dumps({**fields, "behavior": label}, ensure_ascii=False)
+        return normalized, {
+            "kind": "source_index",
+            "original_behavior": fields.get("behavior"),
+            "source_sha256": sha(action.source.encode()),
+            "arguments_sha256": sha(normalized.encode()),
+        }
+    except (KeyError, SyntaxError, ValueError, RecursionError, OverflowError):
+        return None
+
+
+def recover_single_description(message):
+    calls = message.tool_calls or []
+    if len(calls) != 1 or calls[0].name != "submit_test" or not calls[0].id:
+        return message, None
+    result = recover_description(calls[0].arguments)
+    if not result:
+        return message, None
+    arguments, record = result
+    call = calls[0].model_copy(update={"arguments": arguments})
+    return message.model_copy(update={"tool_calls": [call]}), record

@@ -77,9 +77,11 @@ class BudgetedLLM(LLM):
 
     def _writer_response(self, result, tools):
         if self.evalium_recover_submissions and any(t.name == "submit_test" for t in tools or ()):
-            from .submission_recovery import limit_submissions, recover_submission
+            from .submission_recovery import limit_submissions, recover_single_description, recover_submission
 
             message, record = recover_submission(result.message)
+            if record is None:
+                message, record = recover_single_description(message)
             if self.evalium_single_submission and record is None:
                 message, record = limit_submissions(message)
             if record is not None:

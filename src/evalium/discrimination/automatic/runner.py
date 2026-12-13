@@ -8,14 +8,23 @@ from .agreement import comparison
 from .proposals import build_panel
 
 
-def plan_for_frozen(sandbox, directory, witness, frozen, entries, *, reserve_partials=0):
+def plan_for_frozen(sandbox, directory, witness, frozen, entries, *, reserve_partials=0,
+                    witness_ranked=False, confirmation=None):
     edits = set()
     for entry in entries:
         report = json.loads((frozen / entry['report']).read_bytes())
         edits.update(feedback_edit_keys(report, sandbox))
     observation = sandbox.observe("head", witness)
-    return build_panel(sandbox, directory, witness, training_edits=edits, witness_observation=observation,
-                       reserve_partials=reserve_partials)
+    path, counts = build_panel(sandbox, directory, witness, training_edits=edits, witness_observation=observation,
+                               reserve_partials=reserve_partials, witness_ranked=witness_ranked)
+    if confirmation is not None:
+        from ...case import sha
+
+        plan = json.loads(path.read_bytes())
+        (directory / 'confirmation.py').write_bytes(confirmation)
+        plan.update(confirmation="confirmation.py", confirmation_sha256=sha(confirmation))
+        write_json(path, plan)
+    return path, counts
 
 
 def validate_automatic_panel(args):
@@ -61,7 +70,9 @@ def automatic_panel(args):
     def evaluate(sandbox, _, frozen, entries, developer):
         args.output.mkdir(parents=True, exist_ok=False)
         path, counts = plan_for_frozen(sandbox, args.output / 'automatic', witness, frozen, entries,
-                                       reserve_partials=getattr(args, "reserve_partials", 0))
+                                       reserve_partials=getattr(args, "reserve_partials", 0),
+                                       witness_ranked=getattr(args, "witness_ranked", False),
+                                       confirmation=args.confirmation.read_bytes() if getattr(args, "confirmation", None) else None)
         if not all(counts.values()):
             write_json(args.output / 'automatic.json', {'instance': args.instance_id,
                        'status': 'insufficient_proposals', 'proposals': counts})

@@ -1,5 +1,6 @@
 """Execute frozen tests against independent, calibrated panel variants."""
 
+import ast
 import json
 import shutil
 import subprocess
@@ -135,6 +136,28 @@ def measure(sandbox, panel_path, frozen, entries, developer=None):
     if not witness_reference["behavioral_candidate"] or not witness_reference["p2p"]["passed"]:
         report["status"] = "reference_control_failed"
         return score_panel(report)
+    confirmation = None
+    if "confirmation" in panel or "confirmation_sha256" in panel:
+        confirmation = panel_file(panel_path.parent, panel["confirmation"], panel["confirmation_sha256"])
+        witness_trees = {ast.dump(ast.parse(code)) for code in (confirmation, witness)}
+        if len(witness_trees) != 2:
+            raise ValueError("Confirmation must differ from the witness")
+        for entry in entries:
+            source = (frozen / entry["candidate"]).read_bytes()
+            if sha(source) != entry["candidate_sha256"]:
+                raise ValueError("Frozen candidate changed")
+            try:
+                candidate_tree = ast.dump(ast.parse(source))
+            except (ValueError, SyntaxError, RecursionError):
+                continue  # Invalid Python cannot be an eligible witness.
+            if candidate_tree in witness_trees:
+                raise ValueError("Witness duplicates a candidate")
+        report["confirmation_sha256"] = sha(confirmation)
+        check = final_score(sandbox, confirmation)
+        report["confirmation_reference"] = check
+        if not check["behavioral_candidate"] or not check["p2p"]["passed"]:
+            report["status"] = "reference_control_failed"
+            return score_panel(report)
     candidates = []
     feedback_edits = set()
     for entry in entries:
@@ -196,6 +219,14 @@ def measure(sandbox, panel_path, frozen, entries, developer=None):
                 else:
                     result["calibration_reason"] = "control_rejected_by_witness"
                 continue
+            if confirmation is not None:
+                observations = [replay.observe("head", confirmation) for _ in range(PANEL_REPEATS)]
+                confirmation_test = report["confirmation_reference"]["observations"][0]["test"]
+                confirmed = outcome(observations, confirmation_test)
+                result.update(confirmation=observations, confirmation_outcome=confirmed)
+                if confirmed != expected:
+                    result.update(status="calibration_failed", calibration_reason="confirmation_" + confirmed)
+                    continue
             result["status"] = "calibrated"
             for source, row in candidates:
                 obs = [replay.observe("head", source) for _ in range(PANEL_REPEATS)]

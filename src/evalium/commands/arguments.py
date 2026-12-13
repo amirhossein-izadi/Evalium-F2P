@@ -35,6 +35,8 @@ def build_parser():
     audit = sub.add_parser("discriminate", help="Replay frozen tests against a calibrated panel of partial fixes")
     auto = sub.add_parser("validate-auto-panel", help="Compare automatic panel recipes against a sealed manual panel")
     propose = sub.add_parser("auto-panel", help="Generate and calibrate a panel for frozen candidates using an independent witness")
+    propose.add_argument("--witness-ranked", action="store_true", help="Prioritize executed changes and distinct edit families")
+    propose.add_argument("--confirmation", type=Path, help="Require a second independent behavioral witness")
     propose.add_argument("--reserve-partials", type=int, default=0,
                          help="Precommit extra proposals to replace failed partial-fix calibrations")
     batch = sub.add_parser("panel-batch", help="Replay sealed candidates on independent witnesses, without model calls")

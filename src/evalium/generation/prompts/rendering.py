@@ -236,6 +236,9 @@ def prompt_manifest(profile: PromptProfile, refinement_protocol="legacy", judge=
             name: sha256(files("evalium.generation").joinpath(name).read_bytes()).hexdigest()
             for name in ("model.py", "submission_recovery.py", "usage.py")
         }
+        manifest["submission_recovery_sha256"]["assertion_profile.py"] = sha256(
+            files("evalium").joinpath("assertion_profile.py").read_bytes()
+        ).hexdigest()
     if "draft_quality" in writer_interventions:
         manifest["draft_quality_sha256"] = {
             name: sha256(files("evalium").joinpath(name).read_bytes()).hexdigest()

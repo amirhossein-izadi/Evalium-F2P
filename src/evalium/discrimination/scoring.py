@@ -145,7 +145,10 @@ def _score_developer(report, variants):
 
 def score_panel(report):
     """Regrade both origins from raw observations. Never promote missing evidence to a kill."""
-    report["scoring_protocol"] = "shared-origin-witness-v5"
+    dual = (report.get("scoring_protocol") == "shared-origin-two-witness-v1"
+            or "confirmation_sha256" in report or "confirmation_reference" in report
+            or any("confirmation" in v for v in report.get("variants", ())))
+    report["scoring_protocol"] = "shared-origin-two-witness-v1" if dual else "shared-origin-witness-v5"
     if report.get("status") == "reference_control_failed":
         return report
     variants = {v["id"]: v for v in report["variants"]}
@@ -156,10 +159,18 @@ def score_panel(report):
     witness = report.get("witness_reference", {})
     reference_obs = witness.get("observations", [])
     witness_id = reference_obs[0].get("test") if reference_obs else None
+    if dual:
+        confirmation_test, valid = candidate_reference(report.get("confirmation_reference") or {})
     for variant in variants.values():
         if variant.get("status") != "calibrated":
             continue
         expected = "rejected" if variant["role"] == "partial_fix" else "accepted"
+        if dual:
+            extra = variant.get("confirmation", [])
+            if (not report.get("confirmation_sha256") or not valid or len(extra) != PANEL_REPEATS
+                    or outcome(extra, confirmation_test) != expected):
+                variant["status"] = "calibration_evidence_failed"
+                continue
         evidence = variant.get("witness", [])
         if (not witness.get("behavioral_candidate") or not witness.get("p2p", {}).get("passed")
                 or variant.get("preexisting_panel", {}).get("status") != "passed"

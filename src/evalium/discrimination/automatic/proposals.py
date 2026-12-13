@@ -131,7 +131,8 @@ def offset_omissions(sandbox, hits):
 
 
 def build_panel(sandbox, directory, witness, *, partial_limit=4, control_limit=2,
-                training_edits=frozenset(), witness_observation=None, reserve_partials=0):
+                training_edits=frozenset(), witness_observation=None, reserve_partials=0,
+                witness_ranked=False):
     """Freeze deterministic recipes and checksums without looking at candidate or manual outcomes."""
     if type(reserve_partials) is not int or reserve_partials < 0:
         raise ValueError("reserve_partials must be a nonnegative integer")
@@ -166,6 +167,8 @@ def build_panel(sandbox, directory, witness, *, partial_limit=4, control_limit=2
             return
         try:
             compile(after, path, 'exec', dont_inherit=True)
+            if recipe == "ast_equivalent_parentheses" and ast.dump(ast.parse(before)) != ast.dump(ast.parse(after)):
+                return
             if (path, tree_id(path, after)) in training_edits:
                 panel['excluded_training_edits'].append({'path': path, 'id': edit_key[1], 'recipe': recipe,
                                                          'reason': 'same_ast'})
@@ -197,25 +200,40 @@ def build_panel(sandbox, directory, witness, *, partial_limit=4, control_limit=2
 
     rivals = list(public_rivals(sandbox, filter_equivalent=True).values())
     rivals.sort(key=lambda r: r.line not in hits.get(r.path, ()))
-    for rival in rivals:
-        before = (sandbox.case.head / rival.path).read_bytes()
-        add(rival.path, before, rival.content, 'partial_fix', 'restore_patch_edit')
-        if counts['partial_fix'] >= max(1, partial_limit - 1):
-            break
-    for recipe in procedural_variants(sandbox):
-        add(*recipe)
-        if counts == limits:
-            break
-    for rival in rivals:
-        if counts['partial_fix'] >= partial_limit:
-            break
-        before = (sandbox.case.head / rival.path).read_bytes()
-        add(rival.path, before, rival.content, 'partial_fix', 'restore_patch_edit')
-    if reserve_partials:
+    if witness_ranked:
+        from itertools import chain
+        from .ranking import guard_recipes, ranked
+
+        panel.update(generator="public-patch-recipes-v9", ranking="executed_span_then_family" if hits else "patch_order")
+        restores = ((r.path, (sandbox.case.head / r.path).read_bytes(), r.content,
+                     "partial_fix", "restore_patch_edit") for r in rivals)
+        pool = chain(restores, guard_recipes(sandbox, hits, replace_expression),
+                     offset_omissions(sandbox, hits), procedural_variants(sandbox))
+        for recipe in ranked(pool, hits):
+            add(*recipe)
+            if counts == limits:
+                break
+    if not witness_ranked or counts != limits:
+        for rival in rivals:
+            before = (sandbox.case.head / rival.path).read_bytes()
+            add(rival.path, before, rival.content, 'partial_fix', 'restore_patch_edit')
+            if counts['partial_fix'] >= max(1, partial_limit - 1):
+                break
+        for recipe in procedural_variants(sandbox):
+            add(*recipe)
+            if counts == limits:
+                break
+        for rival in rivals:
+            if counts['partial_fix'] >= partial_limit:
+                break
+            before = (sandbox.case.head / rival.path).read_bytes()
+            add(rival.path, before, rival.content, 'partial_fix', 'restore_patch_edit')
+    if reserve_partials or witness_ranked:
         # Preserve the exact legacy prefix. Only calibration failures can open slots.
         primary = len(panel["variants"])
         panel["reserve_policy"] = {"primary_count": primary, "partial_target": partial_limit,
                                    "control_target": control_limit, "limit": reserve_partials}
+    if reserve_partials:
         limits["partial_fix"] = counts["partial_fix"] + reserve_partials
         for recipe in offset_omissions(sandbox, hits):
             add(*recipe)

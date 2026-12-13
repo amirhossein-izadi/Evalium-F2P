@@ -5,7 +5,17 @@ from textwrap import dedent
 from unittest import TestCase
 
 
-def assertion_profile(source):
+def _uses_value(node):
+    """A source index needs a check on a value, not just a literal or message."""
+    if isinstance(node, ast.Assert):
+        operands = [node.test]
+    else:
+        one_operand = {"assertTrue", "assertFalse", "assertIsNone", "assertIsNotNone"}
+        operands = node.args[:1 if node.func.attr in one_operand else 2]
+    return any(isinstance(n, (ast.Name, ast.Call)) for expr in operands for n in ast.walk(expr))
+
+
+def assertion_profile(source, *, require_operand=False):
     try:
         module = ast.parse(dedent(source))
     except (SyntaxError, ValueError):
@@ -35,6 +45,8 @@ def assertion_profile(source):
             else:
                 continue
         else:
+            continue
+        if require_operand and not _uses_value(node):
             continue
         checks.append({"line_in_excerpt": node.lineno, "form": kind})
     checks.sort(key=lambda row: (row["line_in_excerpt"], row["form"]))
