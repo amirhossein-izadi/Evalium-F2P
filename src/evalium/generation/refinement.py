@@ -11,6 +11,7 @@ from ..observability import span
 from ..provider import Provider
 from .behavior_judge import feedback, review_draft
 from .coverage_context import coverage_context
+from .interventions import HARDENING_ARMS
 from .prompts import refinement
 from .prompts.rendering import (
     annotated_coverage_guidance, deduplication_guidance, final_submission_guidance,
@@ -60,7 +61,13 @@ def _review_feedback(branch, sandbox, provider, draft, arm, output, settings, tr
         if training is not None:
             from .contract_probe import review_training
 
-            review = review_training(judge, training, draft)
+            compact = "compact_review" in draft.provenance["writer_interventions"]
+            if compact:
+                from .contract_probe import economical_review
+
+                review = economical_review(judge, judge_provider or provider, training, draft)
+            else:
+                review = review_training(judge, training, draft)
         elif protocol in {"probe", "repair_probe"}:
             from .review_probes import review_with_probe
 
@@ -97,7 +104,7 @@ def refine_arm(source, sandbox, provider, output, arm, draft, settings):
     interventions = draft.provenance.get("writer_interventions", ())
     reviewer.public_only = "public_surface" in interventions
     reviewer.deduplicate = "deduplicate_submissions" in interventions
-    v2 = arm == "judge" and "hardening_v2" in interventions
+    v2 = arm in HARDENING_ARMS and "hardening_v2" in interventions
     anchor = draft.candidate
     if draft.anchor_name != anchor["artifact"]:
         anchor = {**anchor, "artifact": draft.anchor_name}
@@ -107,8 +114,8 @@ def refine_arm(source, sandbox, provider, output, arm, draft, settings):
 
     hardening = None
     decision = None
-    if arm == "judge" and settings.protocol == "hardening":
-        from .hardening import Hardening, review_policy
+    if arm in HARDENING_ARMS and settings.protocol == "hardening":
+        from .hardening import Hardening, review_policy, route_review
         from .training_edits import training_rivals
 
         rivals = training_rivals(sandbox, diverse=True) if v2 else training_rivals(sandbox)
@@ -116,12 +123,13 @@ def refine_arm(source, sandbox, provider, output, arm, draft, settings):
         if "adaptive_hardening" in interventions:
             first = hardening.measure(anchor)
             hardening.rows.append(first)
-            decision = review_policy(first, hardening.controls)
+            measured = review_policy(first, hardening.controls)
+            decision = route_review(measured, arm, interventions)
             if decision != "review_gap":
                 review = {"status": "skipped", "reason": decision, "dispatches": 0, "model": provider.model}
                 write_json(output / "behavior-review.json", review)
                 hardening.review_sha = sha((output / "behavior-review.json").read_bytes())
-                if decision != "repair_reference":
+                if decision in {"no_rivals", "no_confirmed_gap", "all_detected"}:
                     from .saturation import skipped_usage
 
                     hardening.save(first)
@@ -130,17 +138,18 @@ def refine_arm(source, sandbox, provider, output, arm, draft, settings):
                     write_json(output / "protocol.json", {
                         **draft.provenance, "arm": arm, "draft_sha256": anchor["sha256"],
                         "review_sha256": hardening.review_sha, "adaptive_decision": decision,
+                        "measured_opportunity": measured,
                         "common_coverage_targets": draft.targets, "uncovered_changed_lines_shown": [],
                         "uncovered_changed_branches_shown": [],
                     })
                     return reviewer.attempts
 
-    guided = arm in {"guided", "guided_context", "guided_focused", "contrast", "judge", "repair", "review"}
+    guided = arm in {"guided", "guided_context", "guided_focused", "contrast", "judge", "hardening_control", "repair", "review"}
     holes = draft.targets["lines"]["targets"] if guided else []
     missing_arcs = draft.targets["branches"]["targets"] if guided else []
     predicates = changed_predicates(sandbox.case.head, sandbox.changed) if arm == "contrast" else []
     examples = disagreement_examples(predicates) if arm == "contrast" and settings.contrast_mode == "disagreement" else []
-    prompt = refinement(arm, holes, missing_arcs, predicates, examples)
+    prompt = refinement("guided" if decision == "guided_fallback" else arm, holes, missing_arcs, predicates, examples)
     excerpt = ""
     if arm == "guided_context":
         excerpt = coverage_context(sandbox.case.head, sandbox.changed, holes, missing_arcs)
@@ -154,7 +163,7 @@ def refine_arm(source, sandbox, provider, output, arm, draft, settings):
             triage = writer_triage(anchor, coverage_visible=guided)
             if triage:
                 prompt += "\nDraft repair evidence:\n" + json.dumps(triage)
-    if draft.repair is not None and arm in {"repair", "review", "judge"}:
+    if draft.repair is not None and arm in {"repair", "review", "judge", "hardening_control"} and decision != "guided_fallback":
         prompt += "\nBase-revision usage and draft diagnosis:\n" + json.dumps(draft.repair, ensure_ascii=False)
 
     focused = settings.focused_context or arm == "guided_focused"
@@ -199,7 +208,7 @@ def refine_arm(source, sandbox, provider, output, arm, draft, settings):
         branch.agent.llm._call_limit = settings.dispatch_limit
         branch.agent._candidate_reviewer = reviewer
         try:
-            if arm in {"judge", "review"} and decision != "repair_reference":
+            if arm in {"judge", "review"} and decision in {None, "review_gap"}:
                 training = hardening if "contract_hardening" in interventions else None
                 prompt += _review_feedback(branch, sandbox, provider, draft, arm, output, settings, training)
             if "final_submission" in draft.provenance.get("writer_interventions", ()):
@@ -212,7 +221,7 @@ def refine_arm(source, sandbox, provider, output, arm, draft, settings):
                 prompt += "\n" + deduplication_guidance()
             review_sha = sha((output / "behavior-review.json").read_bytes()) if v2 else None
             protocol = {
-                **({"adaptive_decision": decision} if decision else {}),
+                **({"adaptive_decision": decision, "measured_opportunity": measured} if decision else {}),
                 **({"review_sha256": review_sha} if v2 else {}),
                 "draft_sha256": draft.candidate["sha256"],
                 **draft.provenance,
@@ -233,7 +242,10 @@ def refine_arm(source, sandbox, provider, output, arm, draft, settings):
             with span("agent.refine", arm=arm):
                 if hardening is not None:
                     hardening.review_sha = review_sha
-                    hardening.run(branch, reviewer, prompt, repair_reference=decision == "repair_reference")
+                    if decision == "guided_fallback":
+                        hardening.run_guided(branch, reviewer, prompt)
+                    else:
+                        hardening.run(branch, reviewer, prompt, repair_reference=decision == "repair_reference")
                 else:
                     branch.send_message(prompt)
                     run_turn(branch)

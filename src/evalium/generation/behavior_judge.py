@@ -71,17 +71,23 @@ def parse_gap(arguments, issue_lines, gap_type=Gap):
     }
 
 
-def review_draft(llm, issue, patch, candidate, *, rivals=None, contract=False, challenges=()):
+def review_draft(llm, issue, patch, candidate, *, rivals=None, contract=False, challenges=(), compact=False):
     if contract:
         from .contract_review import ContractGap, RecordContractTool, draft_signals, parse_contract
     challenge = contract and rivals is not None
     if challenge:
-        from .contract_probe import RecordChallengeTool, TrainingGap
+        from .contract_probe import CompactGap, RecordChallengeTool, TrainingGap
 
     if contract:
         filename = "contract_challenge.md" if challenge else "contract_review.md"
     else:
         filename = "behavior_judge.md" if rivals is None else "executable_review.md"
+    if compact:
+        if not challenge:
+            raise ValueError("Compact review requires a training challenge")
+        filename = "compact_challenge.md"
+        # Opaque IDs stay in the local ledger. The model selects by 1-based index.
+        rivals = [{k: v for k, v in edit.items() if k != "id"} for edit in rivals]
     instructions = files("evalium.generation.prompts").joinpath(filename).read_text()
     issue_lines = issue.splitlines()
     state = json.dumps(
@@ -90,10 +96,10 @@ def review_draft(llm, issue, patch, candidate, *, rivals=None, contract=False, c
             "production_diff": patch,
             **({"historical_hypotheses_to_check_against_issue": challenges} if challenges else {}),
             **({"draft_lines": dict(enumerate(candidate.splitlines(), 1))} if contract else {"draft": candidate}),
-            **({"review_hints": draft_signals(patch, candidate)} if contract else {}),
+            **({"review_hints": draft_signals(patch, candidate)} if contract and not compact else {}),
             **({"possible_edits": rivals} if rivals is not None else {}),
         },
-        ensure_ascii=False,
+        ensure_ascii=False, separators=(",", ":") if compact else None,
     )
     before = len(llm._dispatches)
     with span("agent.behavior_judge", arm="judge") as fields:
@@ -101,7 +107,7 @@ def review_draft(llm, issue, patch, candidate, *, rivals=None, contract=False, c
             definition = RecordChallengeTool if challenge else RecordContractTool
         else:
             definition = RecordReviewTool if rivals is None else RecordProbeTool
-        tool, = definition.create()
+        tool, = definition.create(compact=True) if compact else definition.create()
         response = llm.generate(
             messages=[
                 Message(role="system", content=instructions),
@@ -114,10 +120,15 @@ def review_draft(llm, issue, patch, candidate, *, rivals=None, contract=False, c
         result = {"status": "invalid_response"}
         if len(calls) == 1 and calls[0].name == tool.name:
             if contract:
-                schema = TrainingGap if challenge else ContractGap
+                schema = CompactGap if compact else TrainingGap if challenge else ContractGap
                 result = parse_contract(calls[0].arguments, issue_lines, candidate, schema)
             else:
                 result = parse_gap(calls[0].arguments, issue_lines, Gap if rivals is None else ProbeGap)
+        if compact and result["status"] == "invalid_response":
+            result["invalid_reason"] = (
+                "wrong_call_count" if len(calls) != 1 else
+                "wrong_tool" if calls[0].name != tool.name else "invalid_arguments"
+            )
         fields["outcome"] = result["status"]
     return {
         **result,

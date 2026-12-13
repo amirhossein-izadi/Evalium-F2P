@@ -9,12 +9,14 @@ def _json(path):
 
 
 def verify_adaptive(stage, protocol, usage, ledger):
-    from ..generation.hardening import review_policy, verify_measurement
+    from ..generation.hardening import review_policy, route_review, verify_measurement
     from ..generation.saturation import skipped_usage
 
     first = ledger["attempts"][0]
     screens = _json(stage / "screening.json")
-    if (stage.name != "judge" or protocol["arm"] != "judge"
+    flags = protocol["writer_interventions"]
+    control = stage.name == "hardening_control" and "paired_hardening" in flags
+    if ((stage.name != "judge" and not control) or protocol["arm"] != stage.name
             or not {"adaptive_hardening", "hardening_v2"} <= set(protocol["writer_interventions"])
             or type(usage["dispatch_limit"]) is not int or usage["dispatch_limit"] < 1
             or type(usage["dispatch_count"]) is not int
@@ -25,7 +27,12 @@ def verify_adaptive(stage, protocol, usage, ledger):
         if len(set(offered)) != len(offered) or set(offered) != set(ledger["controls"]):
             raise ValueError("Missing adaptive training controls")
     verify_measurement(first, screens[0], ledger["controls"])
-    decision = review_policy(first, ledger["controls"])
+    measured = review_policy(first, ledger["controls"])
+    decision = route_review(measured, stage.name, flags)
+    if ({"paired_hardening", "guided_fallback", "compact_review"}.intersection(flags)
+            and decision not in {"no_rivals", "all_detected", "no_confirmed_gap"}
+            and protocol["measured_opportunity"] != measured):
+        raise ValueError("Incorrect measured opportunity")
     review = _json(stage / "behavior-review.json")
     if (protocol["adaptive_decision"] != decision or protocol["draft_sha256"] != first["sha256"]
             or sha((stage / "behavior-review.json").read_bytes()) != protocol["review_sha256"]):
@@ -49,6 +56,9 @@ def verify_adaptive(stage, protocol, usage, ledger):
                 raise ValueError("Missing verified contract feedback")
         separate = stage / "reviewer/usage.json"
         reviewer_usage = _json(separate) if separate.exists() else usage
+        if "compact_review" in flags and (review.get("review_mode") != "compact"
+                or review.get("dispatch_index") != 0 or "effort" not in review):
+            raise ValueError("Missing compact review accounting")
         if (review["dispatches"] != 1 or review["status"] == "skipped"
                 or review["model"] != reviewer_usage["model"] or reviewer_usage["dispatch_count"] < 1
                 or (separate.exists() and reviewer_usage["dispatch_count"] != 1)):
@@ -57,6 +67,13 @@ def verify_adaptive(stage, protocol, usage, ledger):
     if (review != {"status": "skipped", "reason": decision, "dispatches": 0, "model": usage["model"]}
             or (stage / "reviewer").exists()):
         raise ValueError("Unexpected reviewer dispatch")
+    if decision in {"guided_fallback", "unreviewed_gap"}:
+        targets = protocol["common_coverage_targets"]
+        if (not usage["dispatch_count"] or not protocol["revision_prompt"]
+                or protocol["uncovered_changed_lines_shown"] != targets["lines"]["targets"]
+                or protocol["uncovered_changed_branches_shown"] != targets["branches"]["targets"]):
+            raise ValueError("Missing writer-only revision evidence")
+        return
     if decision == "repair_reference":
         if not usage["dispatch_count"]:
             raise ValueError("Missing repair dispatch")

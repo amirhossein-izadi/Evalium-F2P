@@ -121,6 +121,7 @@ class Provider:
     writer_thinking: str = "default"
     request_timeout_seconds: int = DEFAULT_REQUEST_TIMEOUT_SECONDS
     single_tool_choice: str | None = None
+    supports_low_effort: bool = False
 
     def __post_init__(self):
         if self.single_tool_choice not in {None, "auto"}:
@@ -247,7 +248,7 @@ class Provider:
             supported = item.get("capabilities", {}).get("reasoning", {}).get("effort")
             check_effort_supported(model, effort, supported,
                                    thinking_off_translation=model == "opencode-go/deepseek-v4.1-flash")
-        options = dict(input_cap=input_cap, output_cap=output_cap, catalog_input=catalog_input,
+        options = dict(supports_low_effort="low" in (supported or ()), input_cap=input_cap, output_cap=output_cap, catalog_input=catalog_input,
                        catalog_output=catalog_output, effort=effort, writer_thinking=thinking)
         if writer_settings and "single_tool_choice" in writer_settings:
             options["single_tool_choice"] = writer_settings["single_tool_choice"]

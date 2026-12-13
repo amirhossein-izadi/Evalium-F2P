@@ -7,6 +7,7 @@ from typing import Literal
 
 from openhands.sdk import Action, ToolDefinition
 from pydantic import Field
+from pydantic.json_schema import SkipJsonSchema
 
 from ..case import sha
 from ..discrimination.outcomes import outcome, witness_relation
@@ -29,11 +30,20 @@ class ChallengeAction(Action):
     gap: TrainingGap | None
 
 
-class RecordChallengeTool(ToolDefinition[ChallengeAction, Feedback]):
+class CompactGap(TrainingGap):
+    # There is no edit-type decision in this tool. Never coerce a contrary request.
+    change: SkipJsonSchema[Literal["add_case"]] = "add_case"
+
+
+class CompactAction(Action):
+    gap: CompactGap | None
+
+
+class RecordChallengeTool(ToolDefinition[ChallengeAction | CompactAction, Feedback]):
     @classmethod
-    def create(cls, conv_state=None):
+    def create(cls, conv_state=None, *, compact=False):
         return [cls(description="Test one issue-backed public contract or abstain.",
-                    action_type=ChallengeAction, observation_type=Feedback)]
+                    action_type=CompactAction if compact else ChallengeAction, observation_type=Feedback)]
 
 
 def executable_predicate(probe, predicate):
@@ -102,7 +112,22 @@ def probe_status(review, first):
     return "confirmed" if relation == "disputed" else relation
 
 
-def review_training(llm, hardening, draft):
+def economical_review(llm, provider, training, draft):
+    """Scope effort to a single request and keep explicit writer settings intact."""
+    previous = llm.evalium_effort
+    if (provider.supports_low_effort and previous is None and not llm._no_provider_reasoning
+            and provider.writer_thinking == "default"):
+        llm.evalium_effort = "low"
+    try:
+        slot = len(llm._dispatches)
+        review = review_training(llm, training, draft, compact=True)
+        return {**review, "review_mode": "compact", "effort": llm.evalium_effort,
+                "dispatch_index": slot}
+    finally:
+        llm.evalium_effort = previous
+
+
+def review_training(llm, hardening, draft, *, compact=False):
     box = hardening.sandbox
     first = hardening.rows[0]
     edits = []
@@ -118,7 +143,7 @@ def review_training(llm, hardening, draft):
             item["diff_omitted_chars"] = len(diff)
         edits.append(item)
     review = review_draft(llm, box.case.instance.issue, box.case.patch, draft.source.decode(),
-                          contract=True, rivals=edits)
+                          contract=True, rivals=edits, compact=compact)
     review["survivors"] = [e["id"] for e in edits]
     if review["status"] != "gap":
         return review

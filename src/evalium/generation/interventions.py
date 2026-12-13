@@ -2,7 +2,18 @@
 
 from typing import Literal
 
+HARDENING_ARMS = {"judge", "hardening_control"}
+
+
+def validate_hardening(flags):
+    if "guided_fallback" in flags and "adaptive_hardening" not in flags:
+        raise ValueError("guided_fallback requires adaptive_hardening")
+    if {"paired_hardening", "compact_review"}.intersection(flags) and "contract_hardening" not in flags:
+        raise ValueError("paired_hardening and compact_review require contract_hardening")
+
+
 WriterIntervention = Literal[
+    "paired_hardening", "guided_fallback", "compact_review",
     "contract_hardening", "adaptive_hardening", "explore_draft", "native_single_call", "single_submission", "public_surface",
     "recover_submissions", "api_contracts",
     "iterative_repair", "progress_repair", "retain_trigger", "restore_teardown", "prerequisite_checks",

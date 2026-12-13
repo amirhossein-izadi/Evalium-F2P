@@ -28,6 +28,30 @@ def review_policy(first, controls):
     return "no_confirmed_gap"
 
 
+def route_review(decision, arm, flags):
+    """Choose a writer path after measuring the shared draft, before any review."""
+    if decision == "review_gap" and arm == "hardening_control":
+        return "unreviewed_gap"
+    if decision in {"no_rivals", "no_confirmed_gap", "all_detected"} and "guided_fallback" in flags:
+        return "guided_fallback"
+    return decision
+
+
+def guided_promotion(incumbent, trial, screens):
+    """Allow a Guided tie-break only after retaining all known detections and P2P."""
+    from .selection import select_candidate
+
+    result = promotion(incumbent, trial)
+    if result["reason"] != "no_demonstrated_gain":
+        return result
+    by_file = {s["artifact"]: s for s in screens}
+    before, after = (by_file[r["artifact"]] for r in (incumbent, trial))
+    selected, reason = select_candidate([before, after], prefer_revision_on_tie=True)
+    if selected is after and after["sha256"] != before["sha256"]:
+        return {**result, "reason": "guided_" + reason, "promoted": True}
+    return result
+
+
 def promotion(incumbent, trial):
     """An inconclusive replay cannot establish retention or a new detection."""
     before = incumbent['outcomes']
@@ -133,6 +157,19 @@ class Hardening:
             })
             reviewer.limit += 1  # Synthetic rows are not model submissions.
             reviewer.save_screening()
+
+    def run_guided(self, branch, reviewer, prompt):
+        """Use the ordinary Guided turn. Recheck each revision on the original rivals."""
+        incumbent = self.rows[0]
+        branch.send_message(prompt)
+        run_turn(branch)
+        for attempt in reviewer.attempts[1:]:
+            trial = self.measure(attempt)
+            trial["promotion"] = guided_promotion(incumbent, trial, reviewer.attempts)
+            self.rows.append(trial)
+            if trial["promotion"]["promoted"]:
+                incumbent = trial
+        self.save(incumbent)
 
     def run(self, branch, reviewer, first_prompt, *, repair_reference=False):
         if not self.rows:

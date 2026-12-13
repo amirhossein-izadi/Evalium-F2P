@@ -244,6 +244,8 @@ def _inventory(root):
                 problems.extend(_shared_repair_errors(case, stages[1:], cohort["review_protocol"]["draft_call_limit"]))
             if manifest.get("refinement_protocol") == "hardening" and "judge" in stages:
                 problems.extend(_hardening_errors(case / "judge"))
+                if "hardening_control" in stages:
+                    problems.extend(_hardening_errors(case / "hardening_control"))
             problems.extend(_stage_errors(
                 root, case, stages, all(v == "no_shared_draft" for v in statuses.values()),
                 refinement_protocol=refinement, expected_preference=prefer_revision,
@@ -294,7 +296,11 @@ def _hardening_errors(stage):
             verify_measurement(row, screen, ledger["controls"])
             if index:
                 decision = promotion(incumbent, row)
-                if v2:
+                if protocol.get("adaptive_decision") == "guided_fallback":
+                    from ..generation.hardening import guided_promotion
+
+                    decision = guided_promotion(incumbent, row, screened)
+                elif v2:
                     from ..generation.saturated import saturated_decision
 
                     decision = saturated_decision(decision, stage, incumbent, row, screened,
@@ -311,7 +317,7 @@ def _hardening_errors(stage):
                 or sha((stage / "selected.py").read_bytes()) != incumbent["sha256"]):
             raise ValueError("hardening selection mismatch")
     except (OSError, KeyError, TypeError, ValueError, IndexError, AttributeError) as exc:
-        return [f"{stage.parent.name}/judge: invalid hardening evidence ({type(exc).__name__})"]
+        return [f"{stage.parent.name}/{stage.name}: invalid hardening evidence ({type(exc).__name__})"]
     return []
 
 
@@ -400,7 +406,7 @@ def _stage_errors(root, case, stages, no_draft, *, instance=None, refinement_pro
         try:
             usage = _json(stage / "usage.json")
             protocol = _json(stage / "protocol.json") if name != "draft" else {}
-            if name == "judge" and "adaptive_hardening" in writer_flags:
+            if name in {"judge", "hardening_control"} and "adaptive_hardening" in writer_flags:
                 if (refinement_protocol != "hardening" or "adaptive_hardening" not in protocol["writer_interventions"]
                         or ("contract_hardening" in writer_flags) != ("contract_hardening" in protocol["writer_interventions"])
                         or _json(stage / "report.json")["generation"]["protocol"] != protocol):
@@ -447,7 +453,7 @@ def _stage_errors(root, case, stages, no_draft, *, instance=None, refinement_pro
                 if name != "draft":
                     behavioral = "behavioral_selection" in protocol.get("writer_interventions", [])
                     enabled = (behavioral or "qualified_fallback" in protocol.get("writer_interventions", [])
-                               and (name != "judge" or refinement_protocol != "hardening"))
+                               and (name not in {"judge", "hardening_control"} or refinement_protocol != "hardening"))
                     try:
                         verify_selection_replays(stage, entries, enabled=enabled, behavioral=behavioral,
                                                  expected_preference=expected_preference, instance=instance)

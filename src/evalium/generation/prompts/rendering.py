@@ -152,6 +152,8 @@ def prompt_manifest(profile: PromptProfile, refinement_protocol="legacy", judge=
         names.append("hardening_v2.md")
     if "contract_hardening" in writer_interventions:
         names.extend(["contract_challenge.md", "verified_gap.md"])
+        if "compact_review" in writer_interventions:
+            names.append("compact_challenge.md")
     if "adaptive_hardening" in writer_interventions:
         names.append("repair_reference.md")
     if "deduplicate_submissions" in writer_interventions:

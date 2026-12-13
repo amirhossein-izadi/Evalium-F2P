@@ -46,7 +46,7 @@ def _check_panel(report, entries, frozen):
     return matched
 
 
-def _disagreements(variants, guided, hardening):
+def _disagreements(variants, guided, hardening, labels_by_arm=("guided", "hardening")):
     """Only call a differential detection when both tests have conclusive outcomes."""
     labels = {"partial_fix": "rejected", "accepted_control": "accepted"}
     counts = {role: Counter() for role in labels}
@@ -59,14 +59,15 @@ def _disagreements(variants, guided, hardening):
         elif outcomes[0] == outcomes[1]:
             counts[role]["both" if outcomes[0] == labels[role] else "neither"] += 1
         else:
-            winner = "guided" if outcomes[0] == labels[role] else "hardening"
+            winner = labels_by_arm[0] if outcomes[0] == labels[role] else labels_by_arm[1]
             counts[role][winner + "_only"] += 1
             differences.append({"variant": key, "role": role, "correct_arm": winner})
     return {"by_role": {k: dict(v) for k, v in counts.items()}, "differences": differences}
 
 
-def _paired(root, pr, model, matched, ceiling, variants):
-    rows = [matched.get((model.model, arm)) for arm in ("guided", "judge")]
+def _paired(root, pr, model, matched, ceiling, variants, *, ablation=False):
+    arms = ("hardening_control" if ablation else "guided", "judge")
+    rows = [matched.get((model.model, arm)) for arm in arms]
     if not all(rows):
         return {"status": "missing_arm"}
     first, second = rows
@@ -78,15 +79,15 @@ def _paired(root, pr, model, matched, ceiling, variants):
     if any(protocols[0][key] != protocols[1][key] for key in keys) or not second[1].get("hardening"):
         raise ValueError("Inconsistent draft, targets, prompts or missing hardening ledger")
     calls = {}
-    for arm, protocol in zip(("guided", "judge"), protocols, strict=True):
+    for arm, protocol in zip(arms, protocols, strict=True):
         stage = case / arm
         usage = _read(stage / "usage.json")
         reviewer = stage / "reviewer/usage.json"
         debit = _read(reviewer)["dispatch_count"] if reviewer.exists() else 0
-        adaptive = arm == "judge" and "adaptive_hardening" in protocol.get("writer_interventions", [])
+        adaptive = arm != "guided" and "adaptive_hardening" in protocol.get("writer_interventions", [])
         if adaptive:
             from ..leakage.adaptive import verify_adaptive
-            verify_adaptive(stage, protocol, usage, second[1]["hardening"])
+            verify_adaptive(stage, protocol, usage, matched[model.model, arm][1]["hardening"])
         if arm == "judge" and (not adaptive or protocol["adaptive_decision"] == "review_gap"):
             review = _read(stage / "behavior-review.json")
             if review["dispatches"] != 1 or (not debit and review["model"] != model.model):
@@ -99,7 +100,14 @@ def _paired(root, pr, model, matched, ceiling, variants):
                 or usage["model"] != model.model or usage["dispatch_limit"] + debit != ceiling
                 or not 0 <= debit <= 1 or not 0 <= usage["dispatch_count"] <= usage["dispatch_limit"]):
             raise ValueError("Inconsistent arm identity or dispatch budget")
-    effects = _disagreements(variants, first[0], second[0])
+    if ablation:
+        ledgers = [r[1]["hardening"] for r in rows]
+        if (ledgers[0]["offered_edits"] != ledgers[1]["offered_edits"]
+                or ledgers[0]["attempts"][0]["outcomes"] != ledgers[1]["attempts"][0]["outcomes"]
+                or protocols[0]["measured_opportunity"] != protocols[1]["measured_opportunity"]):
+            return {"status": "different_training_evidence"}
+    labels = ("without_review", "with_review") if ablation else ("guided", "hardening")
+    effects = _disagreements(variants, first[0], second[0], labels)
     left, right = [row[0]["validation_profile"] for row in rows]
     a, b = [v["balanced_accuracy_bounds"] for v in (left, right)]
     # Conservative interval over ALL proposals, including calibration failures.
@@ -107,7 +115,8 @@ def _paired(root, pr, model, matched, ceiling, variants):
     usable = all(any(k != "unmeasured" for k in group) for group in effects["by_role"].values())
     return {"status": "paired" if usable else "inconclusive", "dispatches": calls, "ceiling": ceiling,
             "observed": effects,
-            "guided": left, "hardening": right, "hardening_minus_guided_ba_bounds": delta}
+            labels[0]: left, labels[1]: right, f"{labels[1]}_minus_{labels[0]}_ba_bounds": delta,
+            **({"opportunity": protocols[1]["measured_opportunity"]} if ablation else {})}
 
 
 def build_report(root, output):
@@ -174,6 +183,11 @@ def build_report(root, output):
         if plan.refinement_protocol == "hardening":
             details["pairs"] = {m.label: _paired(root, pr, m, matched, plan.calls_per_stage or MATCHED_CALLS, panel["variants"])
                                 for m in plan.models}
+            if "paired_hardening" in plan.writer_interventions:
+                details["review_ablation"] = {
+                    m.label: _paired(root, pr, m, matched, plan.calls_per_stage or MATCHED_CALLS,
+                                     panel["variants"], ablation=True) for m in plan.models
+                }
     ratings = {}
     for judge in plan.semantic_judges:
         profiles = [p for item in records.values()

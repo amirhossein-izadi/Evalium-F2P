@@ -11,7 +11,7 @@ def chat_purpose(request):
     names = {tool.get("function", {}).get("name") for tool in request.get("tools") or []}
     if "submit_test" in names:
         return "writer"
-    if len(names) == 1 and names <= {"record_review", "record_probe", "record_contract"}:
+    if len(names) == 1 and names <= {"record_review", "record_probe", "record_contract", "record_challenge"}:
         return "reviewer"
     return "other"
 

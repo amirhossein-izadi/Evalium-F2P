@@ -11,6 +11,7 @@ from .coverage import denominator_digest
 from .evaluation import reproduction_evidence
 from .sandbox import Sandbox
 from .artifacts import write_json
+from .generation.interventions import HARDENING_ARMS
 
 ARMS = ("baseline", "guided")
 MATCHED_CALLS = 6
@@ -39,6 +40,9 @@ def generation_arms(*, contrast=False, judge=False, refinement_protocol="legacy"
         raise ValueError("api_contracts requires draft_quality")
     if "draft_quality" in writer_interventions and refinement_protocol in {"legacy", "repair_probe"}:
         raise ValueError("draft_quality requires a matched draft budget without another shared repair")
+    from .generation.interventions import validate_hardening
+
+    validate_hardening(writer_interventions)
     if "contract_hardening" in writer_interventions and "adaptive_hardening" not in writer_interventions:
         raise ValueError("contract_hardening requires adaptive_hardening")
     if "adaptive_hardening" in writer_interventions and "hardening_v2" not in writer_interventions:
@@ -67,6 +71,8 @@ def generation_arms(*, contrast=False, judge=False, refinement_protocol="legacy"
         arms.append("contrast")
     if judge:
         arms.append("judge")
+        if "paired_hardening" in writer_interventions:
+            arms.append("hardening_control")
     if "coverage_context" in writer_interventions:
         arms.append("guided_context")
     if "paired_focus" in writer_interventions:
@@ -95,13 +101,16 @@ def run_paired(sandbox, provider, output, provenance, *, contrast=False, contras
     if reverse_guided and paired_arm:
         standard, treatment = order.index("guided"), order.index(paired_arm)
         order[standard], order[treatment] = order[treatment], order[standard]
+    if "hardening_control" in arms and reverse_guided:
+        a, b = order.index("judge"), order.index("hardening_control")
+        order[a], order[b] = order[b], order[a]
     histories = generate_pair(sandbox, provider, output, order, contrast_mode, preflight_head=preflight_head,
                               base_examples=base_examples, prompt_profile=prompt_profile, evidence_router=evidence_router,
                               draft_access_context=draft_access_context, **study)
     return score_forks(sandbox, provider.model if histories else None, output, provenance, arms, histories, matched=matched,
                        base_examples=base_examples, evidence_router=evidence_router,
                        contrast=contrast, refinement_protocol=refinement_protocol,
-                       writer_interventions=writer_interventions, refinement_order=order if paired_arm else None)
+                       writer_interventions=writer_interventions, refinement_order=order if paired_arm or "hardening_control" in arms else None)
 
 
 def score_forks(sandbox, model, output, provenance, arms, histories, *, matched, contrast,
@@ -132,7 +141,7 @@ def score_forks(sandbox, model, output, provenance, arms, histories, *, matched,
             with span("candidate.behavioral_selection", arm=arm):
                 fallback_pool, reason, selection = select_with_evidence(sandbox, run, histories[arm])
             selected = fallback_pool[-1]
-        elif arm == "judge" and refinement_protocol == "hardening":
+        elif arm in HARDENING_ARMS and refinement_protocol == "hardening":
             hardening = json.loads((run / "hardening.json").read_bytes())
             selected, = [row for row in histories[arm]
                          if (row["artifact"], row["sha256"]) == (hardening["selected"], hardening["selected_sha256"])]
@@ -190,6 +199,7 @@ def score_forks(sandbox, model, output, provenance, arms, histories, *, matched,
         summary["shared_repair"] = json.loads((output / "draft" / "shared-repair.json").read_bytes())
     if draft:
         summary["draft"].update(sha256=draft["sha256"], screened_behavioral_flip=draft["behavioral_candidate"])
+    if draft and list(arms[:2]) == list(ARMS):
         baseline, guided = rows[:2]
         if (baseline["status"] == guided["status"] == "evaluated"
                 and baseline["behavioral_candidate"] and baseline["p2p"]
