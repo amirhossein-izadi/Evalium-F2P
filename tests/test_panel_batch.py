@@ -203,7 +203,21 @@ def test_post_freeze_marker_scan_needs_verified_input_and_all_assignments(tmp_pa
     (root / "models").mkdir()
     (root / "models/selected.py").write_text(private)
     report = audit_experiment(root, developer_dataset=dataset)
-    assert report["status"] == "findings" and report["developer_markers_checked"]
+    assert report["status"] == "findings" and not report["developer_markers_checked"]
+    assert any("unassigned generator evidence" in gap for gap in report["evidence_gaps"])
+    for pr in ("a", "b"):
+        stage = root / "models/model" / pr / "draft"
+        stage.mkdir(parents=True)
+        (stage / "candidate-1.py").write_text(private if pr == "a" else "pass")
+    report = audit_experiment(root, developer_dataset=dataset)
+    assert report["developer_markers_checked"]
+    assert report["developer_scope"]["a"]["status"] == "findings"
+    assert report["developer_scope"]["b"]["status"] == "checked"
+    write_json(root / "experiment.json", {**manifest, "instances": ["a", "b", "c"]})
+    partial = audit_experiment(root, developer_dataset=dataset)
+    assert not partial["developer_markers_checked"]
+    assert partial["developer_scope"]["a"]["sealed"]
+    assert partial["developer_scope"]["c"]["status"] == "insufficient_evidence"
     assert not (root / "developer").exists()
 
 

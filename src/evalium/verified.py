@@ -11,6 +11,7 @@ from copy import copy
 
 from .artifacts import write_json
 from .generation.diagnostics import INTERRUPTED_FORKS
+from .generation.interventions import validate_draft_policy
 from .cache import digest, file_lock
 from .case import sha
 from .sandbox import configure_deadline, execution_timeout
@@ -199,6 +200,7 @@ def verified(args, output, *, schedule=None):
     draft_access = args.generate and getattr(args, "draft_access_context", False)
     feedback_policy = getattr(args, "feedback_policy", None) if args.generate else None
     interventions = list(getattr(args, "writer_interventions", ())) if args.generate else []
+    validate_draft_policy(interventions, draft_access, getattr(args, "calls_per_stage", None))
     spec = {"protocol_revision": revision, "evidence_schema": EVIDENCE_SCHEMA, "instances": args.instances, "dataset_revision": DATASET_REVISION, "arms": arms,
             "base_examples": args.base_examples if args.generate else None,
             **({"evidence_router": args.evidence_router} if args.generate and getattr(args, "evidence_router", None) else {}),
@@ -217,7 +219,8 @@ def verified(args, output, *, schedule=None):
     if "judge" in arms or refinement != "legacy":
         calls = getattr(args, "calls_per_stage", None) or MATCHED_CALLS
         spec["review_protocol"] = {"stage_call_limit": calls, "draft_call_limit": calls,
-                                   "direct_draft": "explore_draft" not in interventions,
+                                   "direct_draft": not {"explore_draft", "phased_draft"}.intersection(interventions),
+                                   **({"investigation_call_limit": calls - 2} if "phased_draft" in interventions else {}),
                                    **({"draft_lookup_calls": calls - 2} if "explore_draft" in interventions else {}),
                                    "reviewer_shares_writer_budget": "judge" in arms}
     if refinement == "repair_probe":

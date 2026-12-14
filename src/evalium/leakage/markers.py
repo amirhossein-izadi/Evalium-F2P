@@ -7,7 +7,7 @@ from pathlib import Path
 from ..developer_selectors import django_label
 
 
-def _tokens(experiment_dir, study_panels=(), extra=()):
+def _tokens(experiment_dir, study_panels=(), extra=(), *, instance=None, comparisons=None):
     tokens = {}
     developer_lines = {}
 
@@ -20,19 +20,27 @@ def _tokens(experiment_dir, study_panels=(), extra=()):
         add("generic_marker", marker)
 
     comparison_path = experiment_dir / "developer" / "comparison.json"
-    comparisons = json.loads(comparison_path.read_text()) if comparison_path.is_file() else []
+    if comparisons is None:
+        comparisons = json.loads(comparison_path.read_text()) if comparison_path.is_file() else []
     for group, include_names in ((comparisons, False), (extra, True)):
         for row in group:
-            for selector in row.get("developer_tests", []):
-                if not isinstance(selector, str):
-                    continue
+            if instance is not None and row.get("instance") != instance:
+                continue
+            selectors = row.get("developer_tests", [])
+            if not isinstance(selectors, list) or not all(isinstance(s, str) and s.strip() for s in selectors):
+                raise ValueError("Invalid developer selectors")
+            for selector in selectors:
                 native_label = django_label(selector)
                 if include_names or "::" in selector or native_label:
                     add("developer_selector", selector)
                 if native_label:
                     add("developer_selector", native_label)
             for source in (row.get("review_sources") or {}).values():
-                for line in str(source).splitlines():
+                if source is None:  # A developer selector can lack an extractable method.
+                    continue
+                if not isinstance(source, str):
+                    raise ValueError("Invalid developer source")
+                for line in source.splitlines():
                     line = line.strip()
                     if len(line) >= 50:
                         add("developer_source_line", line[:100])
@@ -41,6 +49,8 @@ def _tokens(experiment_dir, study_panels=(), extra=()):
     panels = [*(experiment_dir / "panels").rglob("discrimination.json"), *study_panels]
     for path in panels:
         doc = json.loads(path.read_text())
+        if instance is not None and doc.get("instance", path.parent.name) != instance:
+            continue
         for variant in doc.get("variants", []):
             add("panel_variant_id", variant.get("id", ""))
             add("panel_patch", variant.get("patch", ""))
@@ -56,7 +66,7 @@ def _tokens(experiment_dir, study_panels=(), extra=()):
 def _scan_files(experiment_dir):
     patterns = ("trajectory/**/event-*.json", "trajectory/**/base_state.json",
                 "screening.json", "candidate-*.py", "repair-*.py", "selected.py", "protocol.json", "behavior-review.json",
-                "base-usage.json", "draft-quality.json", "shared-repair.json", "hardening.json", "previews.json")
+                "handoff.json", "base-usage.json", "draft-quality.json", "shared-repair.json", "hardening.json", "previews.json")
     files = []
     seen = set()
     for pattern in patterns:

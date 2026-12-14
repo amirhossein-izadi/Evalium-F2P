@@ -63,7 +63,7 @@ def test_leakage_adjudicates_only_full_base_lines_in_the_same_case(tmp_path):
     base.write_text(source + "\n" + ambiguous_public + "\n")
     (root / "developer").mkdir(parents=True)
     (root / "developer/comparison.json").write_text(json.dumps([
-        {"review_sources": {"test": "\n".join([source, hidden, ambiguous_hidden])}},
+        {"instance": "pr", "review_sources": {"test": "\n".join([source, hidden, ambiguous_hidden])}},
     ]))
     key = sha(b"image/revision/tree")
 
@@ -74,18 +74,29 @@ def test_leakage_adjudicates_only_full_base_lines_in_the_same_case(tmp_path):
     materialize(cache / "sources" / f"{key}.tar", archive)
     event = case / "draft/trajectory/cid/events/event-00001-observation.json"
     event.parent.mkdir(parents=True)
-    event.write_text(json.dumps({"kind": "ObservationEvent", "tool_name": "read_source", "observation": {
+    (event.parent / "event-00000-action.json").write_text(json.dumps({
+        "kind": "ActionEvent", "tool_name": "read_source", "id": "read", "tool_call_id": "call",
+        "action": {"kind": "InspectSource", "path": "api.py", "revision": "base"},
+    }))
+    event.write_text(json.dumps({"kind": "ObservationEvent", "action_id": "read", "tool_call_id": "call",
+                                 "tool_name": "read_source", "observation": {
         "payload": f"base api.py\n1: {source}\n2: {ambiguous_public}", "is_error": False,
     }}))
     (case / "result.json").write_text(json.dumps({"instance": "pr", "image_id": "image", "base_commit": "revision",
                                                   "provisioning": {"source_tree": "tree"}}))
     candidate = case / "draft/candidate-1.py"
     candidate.write_text(source + "\n" + hidden + "\n" + ambiguous_hidden + "\nFAIL_TO_PASS\n")
+    (event.parent / "event-00002-submit.json").write_text(json.dumps({
+        "kind": "ActionEvent", "tool_name": "submit_test", "action": {"source": candidate.read_text()},
+    }))
+    (candidate.parent / "usage.json").write_text(json.dumps({
+        "sdk_turns": [{"conversation_id": "cid", "start_event_index": 0, "event_count": 3}],
+    }))
     with patch("evalium.leakage.audit._inventory", return_value=[]):
         report = audit_experiment(root, cache)
         assert report["status"] == "findings"
         assert {h["token"] for h in report["hits"]} == {hidden, ambiguous_hidden[:100], "FAIL_TO_PASS"}
-        assert len(report["public_source_matches"]) == 2
+        assert len(report["public_source_matches"]) == 3
         assert report["public_source_matches"][0]["sources"] == [{"revision": "base", "path": "api.py", "line": 1}]
         (cache / "sources" / f"{key}.tar.sha256").write_text("incorrect\n")
         assert not audit_experiment(root, cache)["public_source_matches"]
@@ -99,7 +110,7 @@ def test_leakage_binds_legacy_numbered_source_to_same_trace_action(tmp_path):
     base = tmp_path / "api.py"
     base.write_text(line + "\n")
     (root / "developer").mkdir(parents=True)
-    (root / "developer/comparison.json").write_text(json.dumps([{"review_sources": {"test": line}}]))
+    (root / "developer/comparison.json").write_text(json.dumps([{"instance": "pr", "review_sources": {"test": line}}]))
 
     def archive(stream):
         with tarfile.open(fileobj=stream, mode="w") as snapshot:

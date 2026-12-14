@@ -11,7 +11,7 @@ from ..case import sha
 from ..cohort import EVIDENCE_SCHEMA, protocol_revision
 from ..environments.verified import DATASET_REVISION
 from ..generation.access_context import DraftAccess
-from ..generation.interventions import WriterIntervention
+from ..generation.interventions import WriterIntervention, validate_draft_policy
 from ..generation.prompts import PromptProfile, prompt_manifest
 
 TokenCeiling = Annotated[int, Field(strict=True, gt=0)] | Literal["catalog"]
@@ -100,6 +100,7 @@ class Experiment(BaseModel):
 
     @model_validator(mode="after")
     def check_inputs(self):
+        validate_draft_policy(self.writer_interventions, self.draft_access_context, self.calls_per_stage)
         if self.writer_interventions:
             from ..benchmark import generation_arms
 

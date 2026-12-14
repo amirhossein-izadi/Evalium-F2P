@@ -1,0 +1,153 @@
+import os
+import json
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import pytest
+from litellm import ModelResponse
+from pydantic import SecretStr
+
+from evalium.agent import generate_pair
+from evalium.generation.interventions import validate_draft_policy
+from evalium.generation.prompts import prompt_manifest
+from evalium.leakage.inventory import _draft_quality_errors
+from evalium.provider import Provider
+
+FLAGS = ["draft_quality", "failure_repair", "iterative_repair", "phased_draft"]
+PLAN = dict(location="lib.py", cause="entry misses the boundary", behavior="Allow equality per issue",
+            trigger="entry(1)", references=["tests/test_lib.py"], assertions="Check the return value")
+
+
+def run(tmp_path, actions, arms=()):
+    (tmp_path / "lib.py").write_text("def entry(x): return x >= 1")
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests/test_lib.py").write_text("def test_example(): pass")
+    requests = []
+
+    def answer(**request):
+        requests.append(request)
+        name, fields = actions[len(requests)-1]
+        action = dict(id=f"call{len(requests)}", type="function",
+                      function=dict(name=name, arguments=json.dumps(fields)))
+        return ModelResponse(id=f"fixture{len(requests)}", choices=[dict(message=dict(role="assistant", content=None,
+            tool_calls=[action]), finish_reason="tool_calls")], usage=dict(prompt_tokens=55, completion_tokens=12))
+
+    def verify(data, repeats):
+        ok = data == b"fixed"
+        rows = [dict(revision=side, test="t", status="assertion_failure" if ok and side=="base" else "passed")
+                for side in ("base", "head") for _ in range(repeats)]
+        return dict(behavioral_candidate=ok, stable_flip=ok, observations=rows)
+
+    case = SimpleNamespace(base=tmp_path, head=tmp_path, patch="diff",
+                           instance=SimpleNamespace(issue="Allow equality", context=["lib.py"]))
+    with patch("openhands.sdk.llm.llm.litellm_completion", side_effect=answer):
+        generate_pair(SimpleNamespace(case=case, changed={}, verify=verify),
+                      Provider("gpt-4o-mini", SecretStr("fixture"), {}), tmp_path, arms=arms,
+                      refinement_protocol="matched", direct_draft=True, dispatch_limit=4,
+                      draft_dispatch_limit=4, writer_interventions=FLAGS)
+    tools = [{t["function"]["name"] for t in req["tools"]} for req in requests]
+    record = json.loads((tmp_path / "draft/handoff.json").read_bytes())
+    return tools, requests, record
+
+
+def test_phased_writer_keeps_evidence_and_repair(tmp_path):
+    tools, requests, record = run(tmp_path, [
+        ("read_source", {"path": "lib.py"}),
+        ("ready_to_write_test", PLAN),
+        ("submit_test", {"behavior": "Check equality", "source": "draft"}),
+        ("submit_test", {"behavior": "Check equality", "source": "fixed"}),
+    ])
+    assert "read_source" in tools[0] and "submit_test" not in tools[0] and "finish" not in tools[0]
+    assert tools[1:] == [{"ready_to_write_test"}, {"submit_test"}, {"submit_test"}]
+    assert record["plan"] == PLAN and record["dispatches"] == 2
+    assert "x >= 1" in str(requests[2]["messages"])
+    assert PLAN["cause"] in str(requests[2]["messages"])
+    assert not _draft_quality_errors(tmp_path, [], 4, iterative=True)
+
+
+def test_unverified_handoff_cannot_submit(tmp_path):
+    tools, _, record = run(tmp_path, [
+        ("ready_to_write_test", dict(PLAN, location="../hidden.py")),
+        ("ready_to_write_test", dict(PLAN, references=["tests/secret.py"])),
+    ])
+    assert len(tools) == 2
+    assert record["status"] == "no_valid_plan"
+    assert not (tmp_path / "draft/screening.json").exists()
+
+
+def test_interventions_are_separately_pinned():
+    basic = prompt_manifest("testing", "matched")
+    both = prompt_manifest("testing", "matched", writer_interventions=[*FLAGS, "traced_setup"])
+    for key in ("handoff_sha256", "traced_setup_sha256"):
+        assert key not in basic and both[key]
+    with pytest.raises(ValueError):
+        validate_draft_policy(FLAGS, False, 3)
+    with pytest.raises(ValueError):
+        validate_draft_policy([*FLAGS, "explore_draft"], False, 4)
+    with pytest.raises(ValueError):
+        validate_draft_policy(["traced_setup"], "routes", 4)
+
+
+def test_investigation_audit_rejects_changed_plan(tmp_path):
+    from evalium.leakage.handoff import verify_handoff
+    from evalium.leakage.inventory import _verify_trace
+
+    _, _, record = run(tmp_path, [
+        ("ready_to_write_test", PLAN), ("submit_test", {"behavior": "Check equality", "source": "fixed"})
+    ])
+    stage = tmp_path / "draft"
+    usage = json.loads((stage / "usage.json").read_bytes())
+    traces = _verify_trace(stage, usage)
+    verify_handoff(stage, usage, traces, enabled=True)
+    with pytest.raises(ValueError):
+        verify_handoff(stage, usage, traces, enabled=False)
+    record["plan"]["cause"] = "different"
+    (stage / "handoff.json").write_text(json.dumps(record))
+    with pytest.raises(ValueError):
+        verify_handoff(stage, usage, traces, enabled=True)
+
+
+@pytest.mark.skipif(os.getenv("EVALIUM_DOCKER_TESTS") != "1", reason="Opt-in Docker integration")
+def test_phased_writer_and_traced_setup_share_draft_with_real_execution(tmp_path):
+    from pathlib import Path
+
+    from evalium.case import Instance, prepare
+    from evalium.leakage.handoff import verify_handoff, verify_traced_setup
+    from evalium.leakage.inventory import _verify_trace
+    from evalium.sandbox import Sandbox
+
+    root = Path(__file__).resolve().parents[1]
+    instance = Instance.load("psf__requests-1142")
+    source = (root / "examples/requests-1142/test_bodyless_get.py").read_text()
+    calls = []
+
+    def answer(**request):
+        names = {t["function"]["name"] for t in request["tools"]}
+        if not calls:
+            assert "ready_to_write_test" in names and "submit_test" not in names
+            assert "traced_setup" in str(request["messages"])
+            name = "ready_to_write_test"
+            args = dict(location="requests/models.py", cause="Length set unconditionally",
+                        trigger="Prepare a bodyless GET", references=[],
+                        behavior="Per the issue, omit Content-Length", assertions="Header absent")
+        else:
+            assert "ready_to_write_test" not in names
+            name, args = "submit_test", {"behavior": "Omit Content-Length for GET", "source": source}
+        calls.append(name)
+        action = dict(id=f"call{len(calls)}", type="function", function=dict(name=name, arguments=json.dumps(args)))
+        return ModelResponse(id=f"fixture{len(calls)}", choices=[dict(message=dict(role="assistant", content=None,
+            tool_calls=[action]), finish_reason="tool_calls")], usage=dict(prompt_tokens=55, completion_tokens=12))
+
+    with prepare(root / ".evalium-cache", instance) as case:
+        with patch("openhands.sdk.llm.llm.litellm_completion", side_effect=answer):
+            forks = generate_pair(Sandbox(case, "evalium-dev:py39-pytest835"),
+                                  Provider("gpt-4o-mini", SecretStr("fixture"), {}),
+                                  tmp_path, direct_draft=True, refinement_protocol="matched",
+                                  dispatch_limit=4, draft_dispatch_limit=4, draft_access_context="grounded_v3",
+                                  writer_interventions=FLAGS + ["traced_setup"])
+    stage = tmp_path / "draft"
+    usage = json.loads((stage / "usage.json").read_bytes())
+    verify_handoff(stage, usage, _verify_trace(stage, usage), enabled=True)
+    verify_traced_setup(json.loads((stage / "base-usage.json").read_bytes()), True)
+    assert usage["dispatch_count"] == 2
+    assert all(forks[a][0]["behavioral_candidate"] for a in ("baseline", "guided"))

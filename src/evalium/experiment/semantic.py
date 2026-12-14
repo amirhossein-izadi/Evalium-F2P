@@ -20,6 +20,8 @@ def review_frozen(plan, output, secrets_file):
         reservation(provider, calls, judge.budget_usd)
         providers[judge.label] = provider
 
+    if not (output / "results.json").is_file():
+        raise ValueError("Integrated semantic scoring requires experiment results.json")
     ballots, summaries = [], {}
     directory = output / "review" / "judges"
     for judge in plan.semantic_judges:
@@ -32,6 +34,8 @@ def review_frozen(plan, output, secrets_file):
         summaries[judge.label] = {k: v for k, v in result.items() if k != "details"}
         ballots.append(destination / "judge-ballot.json")
     scores = score_reviews(output, ballots, aggregation=plan.semantic_aggregation)
+    if scores["scope"] != "experiment":
+        raise ValueError("Integrated semantic scoring requires experiment results.json")
     counts = Counter(row["decision"] for row in scores["items"].values())
     scores["evidence_origin"] = "model_review"
     write_json(directory / "scores.json", scores)

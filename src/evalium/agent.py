@@ -135,10 +135,10 @@ def generate_pair(
         # The draft has two SDK turns (explore, then a forced resubmit). Sharing one
         # turn's dispatch budget across both lets exploration starve submission.
         draft_dispatch_limit = TURNS * ITERATIONS_PER_TURN
-    from .generation.interventions import validate_hardening
-
+    from .generation.interventions import validate_draft_policy, validate_hardening
     from .generation.refinement_trial import validate_trial
 
+    validate_draft_policy(writer_interventions, draft_access_context, draft_dispatch_limit)
     validate_trial(writer_interventions, refinement_protocol, arms)
     validate_hardening(writer_interventions)
     standalone = "writer_hardening" in writer_interventions
@@ -235,14 +235,21 @@ def generate_pair(
                                                   sandbox.case.patch, sandbox.changed,
                                                   head=sandbox.case.head if draft_access_context else None,
                                                   access_mode=draft_access_context,
-                                                  sandbox=sandbox)
+                                                  sandbox=sandbox,
+                                                  traced_setup="traced_setup" in writer_interventions)
                             payload = (json.dumps(usage, indent=2, ensure_ascii=False) + "\n").encode()
                             (draft_dir / "base-usage.json").write_bytes(payload)
                             draft_usage_digest = sha(payload)
                             draft_options["usage_context"] = usage
                         if explore:
                             draft_options["lookup_calls"] = draft_dispatch_limit - 2
-                        propose_draft(source, sandbox, initial, direct=direct_draft and not explore, **draft_options)
+                        if "phased_draft" in writer_interventions:
+                            from .generation.handoff import investigate
+
+                            source.agent.llm._submit_only = False
+                            investigate(source, sandbox, draft_options.get("usage_context"), draft_dir)
+                        else:
+                            propose_draft(source, sandbox, initial, direct=direct_draft and not explore, **draft_options)
                     else:
                         source.send_message(render("draft", issue=sandbox.case.instance.issue, patch=sandbox.case.patch)
                                             + "\nFixed calibration draft:\n" + calibration_draft.source)

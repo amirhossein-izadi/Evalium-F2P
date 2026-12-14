@@ -31,6 +31,7 @@ def fallback_run(tmp_path):
         path.write_text(json.dumps(data))
         return path
 
+    write("developer/comparison.json", [{"instance": "pr", "developer_tests": ["test.py::test_hidden"]}])
     prefix = "models/m/pr"
     flags = ["qualified_fallback"]
     settings = {"writer_interventions": flags, "evidence_schema": 4, "instances": ["pr"]}

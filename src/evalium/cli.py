@@ -67,7 +67,10 @@ def run_command(args, parser):
             parser.error("Use separate paths for the review report and the Promptfoo cases")
         if args.output and args.output.exists():
             parser.error("Review report output already exists")
-        report = score_reviews(args.experiment_dir, args.ratings, promptfoo_tests=args.promptfoo_tests)
+        try:
+            report = score_reviews(args.experiment_dir, args.ratings, promptfoo_tests=args.promptfoo_tests)
+        except (ValueError, OSError, KeyError, TypeError) as exc:
+            parser.error(f"Invalid review evidence: {exc}")
         if args.output:
             with args.output.open("x") as stream:
                 json.dump(report, stream, indent=2)

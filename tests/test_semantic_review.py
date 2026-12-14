@@ -6,7 +6,7 @@ import unittest
 
 from evalium.case import sha
 from evalium.results import marginal_credit, write_json
-from evalium.review import prepare_packet, score_reviews, test_excerpt as excerpt
+from evalium.review import fingerprint, prepare_packet, score_reviews, test_excerpt as excerpt, validated_packet
 from evalium.review_calibration import calibrate
 
 
@@ -33,8 +33,9 @@ class SemanticReviewTests(unittest.TestCase):
                       "review_sources": {"suite.py::test_other": "def test_other():\n    assert value() == 7"},
                       "developer": {"base": [{"call_failures": {"suite.py::test_other": {
                           "exception": "AssertionError", "message": "6 != 7"}}}]}}
-        prepare_packet(frozen, [{"instance_id": "toy", "problem_statement": "Return seven.",
-                                 "patch": "delta"}], [comparison], self.root / "review")
+        self.public = [{"instance_id": "toy", "problem_statement": "Return seven.", "patch": "delta"}]
+        self.comparison = comparison
+        prepare_packet(frozen, self.public, [comparison], self.root / "review")
         self.form = json.loads((self.root / "review/ratings-template.json").read_text())
         self.packet = json.loads((self.root / "review/packet.json").read_text())
         self.summary = {"cohort": {"model": "secret-label", "arms": ["guided"]}, "instances": [
@@ -201,6 +202,105 @@ budget_usd = 1
         write_json(path, key)
         with self.assertRaisesRegex(ValueError, "attribution"):
             score_reviews(self.root, [self.ballot("alice", "direct")])
+
+    def test_per_item_attribution_cannot_be_swapped_removed_or_duplicated(self):
+        path = self.root / "review/operator-key.json"
+        original = path.read_text()
+        for edit in ("swap", "remove", "duplicate", "replace_selector"):
+            with self.subTest(edit=edit):
+                key = json.loads(original)
+                owners = key["owners"]
+                a, b = owners
+                if edit == "swap":
+                    owners[a], owners[b] = owners[b], owners[a]
+                elif edit == "remove":
+                    owners.pop(a)
+                elif edit == "duplicate":
+                    owners[b].append(owners[b][0])
+                else:
+                    next(o for group in owners.values() for o in group
+                         if o["origin"] == "developer")["selector"] = "suite.py::other"
+                write_json(path, key)
+                with self.assertRaisesRegex(ValueError, "attribution"):
+                    validated_packet(self.root)
+
+    def test_frozen_sources_are_rechecked_even_when_packet_is_rehashed(self):
+        item = next(iter(self.packet["items"].values()))
+        item["base_failure"]["message"] = "forged"
+        write_json(self.root / "review/packet.json", self.packet)
+        path = self.root / "review/operator-key.json"
+        key = json.loads(path.read_text())
+        key["packet_id"] = fingerprint(self.packet)
+        write_json(path, key)
+        with self.assertRaisesRegex(ValueError, "attribution"):
+            validated_packet(self.root)
+
+    def test_indistinguishable_sources_keep_both_owners(self):
+        generated = next(item for item in self.packet["items"].values() if "test_value" in item["source"])
+        selector, = self.comparison["developer_relevant_tests"]
+        self.comparison["review_sources"][selector] = generated["source"]
+        self.comparison["developer"]["base"][0]["call_failures"][selector] = generated["base_failure"]
+        dest = self.root / "deduplicated"
+        dest.mkdir()
+        (dest / "frozen").symlink_to(self.root / "frozen")
+        prepare_packet(dest / "frozen", self.public, [self.comparison], dest / "review")
+        packet, key = validated_packet(dest)
+        self.assertEqual(len(packet["items"]), 1)
+        owners, = key["owners"].values()
+        self.assertCountEqual([owner["origin"] for owner in owners], ["generated", "developer"])
+        self.assertNotIn("secret-label", json.dumps(packet))
+        self.assertNotIn(selector, json.dumps(packet))
+
+    def test_legacy_pilot_symlink_validates_owners_and_scores_only_available_evidence(self):
+        (self.root / "developer").mkdir()
+        path = self.root / "developer/comparison.json"
+        write_json(path, [self.comparison])
+        pilot = self.root / "isolated"
+        (pilot / "review").mkdir(parents=True)
+        (pilot / "frozen").symlink_to(self.root / "frozen")
+        write_json(pilot / "review/packet.json", self.packet)
+        key = json.loads((self.root / "review/operator-key.json").read_text())
+        key.pop("developer_evidence_sha256")
+        write_json(pilot / "review/operator-key.json", key)
+        ballot = self.ballot("alice", "direct")
+        report = score_reviews(pilot, [ballot])
+        self.assertEqual(report["scope"], "packet_only")
+        self.assertIsNone(report["summaries"])
+        self.assertIsNone(report["behavior_overlap_for_reviewed_offline_subset"])
+        self.assertEqual(report["generated_screen_calibration"]["screen_positives"], 1)
+        self.assertEqual(report["items"], score_reviews(self.root, [ballot])["items"])
+        self.assertFalse((pilot / "results.json").exists())
+        self.comparison["review_sources"]["suite.py::test_other"] = "changed"
+        write_json(path, [self.comparison])
+        with self.assertRaisesRegex(ValueError, "attribution"):
+            validated_packet(pilot)
+        path.unlink()
+        with self.assertRaisesRegex(ValueError, "attribution"):
+            validated_packet(pilot)
+
+    def test_missing_results_are_distinct_from_invalid_results(self):
+        from evalium.cli import build_parser, run_command
+
+        path = self.root / "results.json"
+        path.unlink()
+        target = self.root / "score.json"
+        parser = build_parser()
+        args = parser.parse_args(["--output", str(target), "review-score", str(self.root),
+                                  str(self.ballot("alice", "direct"))])
+        self.assertEqual(run_command(args, parser), 0)
+        self.assertEqual(json.loads(target.read_text())["scope"], "packet_only")
+        path.write_text("{")
+        with self.assertRaises(json.JSONDecodeError):
+            score_reviews(self.root, [])
+        valid_run = {"models": {"first": self.summary}}
+        self.summary["instances"][0]["arms"]["guided"]["candidate_passed"] = False
+        write_json(path, valid_run)
+        with self.assertRaisesRegex(ValueError, "assignment"):
+            score_reviews(self.root, [])
+        self.summary["instances"].pop(0)
+        write_json(path, valid_run)
+        with self.assertRaisesRegex(ValueError, "assignment"):
+            score_reviews(self.root, [])
 
     def test_excerpt_resolves_decorated_parametrized_methods(self):
         (self.root / "test_file.py").write_text("class TestOne:\n    @decorator\n    def test_a(self):\n        assert 1\n")

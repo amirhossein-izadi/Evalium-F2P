@@ -10,7 +10,8 @@ from .access_context import GROUNDED_WRITER_MODES, ROUTE_MODES, access_hints
 from .tools.base_examples import BaseExamples, FindBaseExamples
 
 
-def draft_context(base, issue, patch, changed_paths, *, head=None, access_mode=True, sandbox=None):
+def draft_context(base, issue, patch, changed_paths, *, head=None, access_mode=True, sandbox=None,
+                  traced_setup=False):
     """Select one cited base-test call before the shared draft's first dispatch."""
     search = BaseExamples(base, changed_paths)
     access = {}
@@ -58,6 +59,14 @@ def draft_context(base, issue, patch, changed_paths, *, head=None, access_mode=T
                 "queries": []}
     if head is not None:
         evidence["access"] = access
+    if traced_setup:
+        from .access_context import executed_access
+        from .trace_context import traced_setup_context
+
+        if sandbox is None or head is None or access_mode not in {"grounded_v3", "dynamic"}:
+            raise ValueError("traced_setup requires grounded_v3 or dynamic base sandbox access")
+        trace = access["trace"] if access_mode == "dynamic" else executed_access(sandbox, access)
+        evidence["traced_setup"] = traced_setup_context(search, trace)
     if access_mode in GROUNDED_WRITER_MODES:
         from .tools.call_examples import call_examples
 

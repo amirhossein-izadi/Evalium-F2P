@@ -7,13 +7,15 @@ from ..case import sha
 from ..study import VERIFIED_PARQUET_SHA256, read_frozen
 
 
-def sealed_markers(root, dataset):
+def sealed_markers(root, dataset, *, allow_subset=False):
     manifest = json.loads((root / "experiment.json").read_bytes())
     frozen = root / "frozen"
     entries = read_frozen(frozen)
     assigned = set(manifest["instances"])
-    if not assigned or {e["instance"] for e in entries} != assigned:
+    sealed = {e["instance"] for e in entries}
+    if not sealed or not sealed <= assigned or (not allow_subset and sealed != assigned):
         raise ValueError("A sealed candidate per PR is required for the independent marker scan")
+    assigned = sealed
     if digest(dataset) != VERIFIED_PARQUET_SHA256:
         raise ValueError("Developer dataset digest mismatch")
 

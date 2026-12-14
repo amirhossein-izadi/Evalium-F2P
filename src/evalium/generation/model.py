@@ -63,6 +63,8 @@ class BudgetedLLM(LLM):
     request_fee: float = 0
 
     _no_provider_reasoning: bool = PrivateAttr(default=False)
+    _handoff_limit: int | None = PrivateAttr(default=None)
+    _validated_plan: dict | None = PrivateAttr(default=None)
     _draft_lookup_calls: int | None = PrivateAttr(default=None)
     _submit_only: bool = PrivateAttr(default=False)
     _final_submission: bool = PrivateAttr(default=False)
@@ -76,6 +78,16 @@ class BudgetedLLM(LLM):
     _submission_recoveries: list[dict] = PrivateAttr(default_factory=list)
 
     def _writer_response(self, result, tools):
+        if self._validated_plan and self._submit_only:
+            if any(call.name != "submit_test" for call in result.message.tool_calls or ()):
+                raise DispatchLimitError("invalid_writing_tool")
+        if self._handoff_limit is not None:
+            calls = result.message.tool_calls or []
+            allowed = {t.name for t in tools}
+            if (any(c.name not in allowed for c in calls)
+                    or len(calls) > 1 and any(c.name == "ready_to_write_test" for c in calls)):
+                raise DispatchLimitError("invalid_investigation_tool_batch")
+            return result
         if self.evalium_recover_submissions and any(t.name == "submit_test" for t in tools or ()):
             from .submission_recovery import limit_submissions, recover_single_description, recover_submission
 
@@ -90,10 +102,16 @@ class BudgetedLLM(LLM):
         return result
 
     def generate(self, messages, tools=None, *args, **kwargs):
+        from .handoff import phase_tools
+
+        tools = phase_tools(tools, self)
         result = super().generate(messages, tools, *args, **kwargs)
         return self._writer_response(result, tools)
 
     async def agenerate(self, messages, tools=None, *args, **kwargs):
+        from .handoff import phase_tools
+
+        tools = phase_tools(tools, self)
         result = await super().agenerate(messages, tools, *args, **kwargs)
         return self._writer_response(result, tools)
 

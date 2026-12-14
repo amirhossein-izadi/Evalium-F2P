@@ -21,7 +21,18 @@ def validate_hardening(flags):
         raise ValueError("paired_hardening and compact_review require contract_hardening")
 
 
+def validate_draft_policy(flags, mode, calls):
+    if "traced_setup" in flags and mode not in {"dynamic", "grounded_v3"}:
+        raise ValueError("traced_setup requires dynamic or grounded_v3")
+    if "phased_draft" in flags:
+        if "iterative_repair" not in flags or "explore_draft" in flags:
+            raise ValueError("phased_draft requires iterative_repair without explore_draft")
+        if calls is not None and calls < 4:
+            raise ValueError("phased_draft needs four calls for lookup, plan, submission and repair")
+
+
 WriterIntervention = Literal[
+    "phased_draft", "traced_setup",
     "behavioral_rivals", "writer_hardening", "targeted_rivals", "gap_assertions",
     "paired_hardening", "guided_fallback", "compact_review",
     "contract_hardening", "adaptive_hardening", "explore_draft", "native_single_call", "single_submission", "public_surface",

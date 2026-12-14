@@ -6,7 +6,7 @@ from hashlib import sha256
 
 from .adaptive import verify_adaptive
 from .recoveries import verify_recoveries
-from .selection import verify_selection_replays
+from .selection import verify_frozen_selections, verify_selection_replays
 
 
 def _json(path):
@@ -217,7 +217,8 @@ def _inventory(root):
                     manifest.get("protocol_revision", 0) >= 8
                     and manifest.get("refinement_protocol") == "historical" and manifest.get("base_examples", True))):
                 problems.extend(_draft_context_errors(case, stages[1:],
-                                                      expect_access=manifest.get("draft_access_context", False)))
+                                                      expect_access=manifest.get("draft_access_context", False),
+                                                      traced_setup="traced_setup" in manifest.get("writer_interventions", [])))
             interventions = manifest.get("writer_interventions", [])
             for arm in stages[1:]:
                 protocol = _json(case / arm / "protocol.json")
@@ -252,6 +253,14 @@ def _inventory(root):
                 refinement_protocol=refinement, expected_preference=prefer_revision,
                 writer_flags=interventions,
             ))
+    frozen = root / "frozen"
+    if frozen.exists():
+        from ..study import read_frozen
+
+        try:
+            verify_frozen_selections(root, read_frozen(frozen))
+        except (OSError, KeyError, ValueError, TypeError, AttributeError, IndexError) as exc:
+            problems.append(f"frozen selection: {exc}")
     return problems
 
 
@@ -328,7 +337,7 @@ def _hardening_errors(stage):
     return []
 
 
-def _draft_context_errors(case, arms, *, expect_access=False):
+def _draft_context_errors(case, arms, *, expect_access=False, traced_setup=False):
     from ..case import sha
 
     path = case / "draft" / "base-usage.json"
@@ -337,6 +346,9 @@ def _draft_context_errors(case, arms, *, expect_access=False):
         evidence = json.loads(raw)
         if evidence.get("revision") != "base" or evidence.get("status") not in {"found", "no_public_api", "no_cited_call"}:
             return [f"{case.name}: invalid base-test context"]
+        from .handoff import verify_traced_setup
+
+        verify_traced_setup(evidence, traced_setup)
         access = evidence.get("access", {})
         kind = "dynamic_base_access" if expect_access == "dynamic" else "static_base_access"
         if expect_access and (access.get("kind") != kind
@@ -431,6 +443,10 @@ def _stage_errors(root, case, stages, no_draft, *, instance=None, refinement_pro
                 verify_skipped_stage(stage, protocol, usage)
                 continue
             traces = _verify_trace(stage, usage)
+            if name == "draft":
+                from .handoff import verify_handoff
+
+                verify_handoff(stage, usage, traces, enabled="phased_draft" in writer_flags)
             if "recover_submissions" in writer_flags:
                 verify_recoveries(usage, traces, single="single_submission" in writer_flags)
             elif "submission_recoveries" in usage:
@@ -465,10 +481,10 @@ def _stage_errors(root, case, stages, no_draft, *, instance=None, refinement_pro
                             raise ValueError("Inconsistent paired refinement protocol")
                         verify_continuation(name, protocol, usage, entries, traces)
                     behavioral = "behavioral_selection" in protocol.get("writer_interventions", [])
-                    enabled = (behavioral or "qualified_fallback" in protocol.get("writer_interventions", [])
-                               and (name not in {"judge", "hardening_control"} or refinement_protocol != "hardening"))
+                    hardening = name in {"judge", "hardening_control"} and refinement_protocol == "hardening"
+                    enabled = behavioral or "qualified_fallback" in protocol.get("writer_interventions", []) and not hardening
                     try:
-                        verify_selection_replays(stage, entries, enabled=enabled, behavioral=behavioral,
+                        verify_selection_replays(stage, entries, enabled=enabled, behavioral=behavioral, hardening=hardening,
                                                  expected_preference=expected_preference, instance=instance)
                     except ValueError as exc:
                         problems.append(f"{stage.relative_to(root)}: {exc}")

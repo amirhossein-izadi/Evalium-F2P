@@ -112,6 +112,10 @@ def run_experiment(path, output, cache, secrets_file, resume, *, schedule=None, 
 
 
 def execute_models(plan, panels, output, cache, secrets_file, *, schedule=None, jobs=1):
+    if (output / "frozen").is_dir():
+        from ..leakage.selection import verify_frozen_selections
+
+        verify_frozen_selections(output, read_frozen(output / "frozen"))
     report = {"models": {}, "panels": {}, "stage": "generation"}
     report_path = output / "results.json"
     write_json(report_path, report)
@@ -267,10 +271,11 @@ def evaluate_frozen(plan, panels, output, cache, report, complete, *, jobs=1, se
         report["behavior_overlap"] = write_behavior_overlap(plan, panels, output, entries)
     from ..leakage import audit_experiment
 
-    leakage = audit_experiment(output, cache=cache)
+    leakage = audit_experiment(output, cache=cache, developer_dataset=dataset if plan.compare_originals else None)
     write_json(output / "leakage-audit.json", leakage)
     report["leakage_audit"] = {"status": leakage["status"], "hits": len(leakage["hits"]),
                               "developer_markers_checked": leakage.get("developer_markers_checked"),
+                              "developer_scope": leakage.get("developer_scope"),
                               "marker_scope": leakage.get("marker_scope"),
                               "possible_public_derivations": len(leakage.get("review_hints", [])),
                               "scanned_files": leakage["scanned_files"],

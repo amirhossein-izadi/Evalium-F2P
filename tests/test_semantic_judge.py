@@ -38,7 +38,7 @@ class LeakageAuditTests(unittest.TestCase):
             trajectory = root / "models" / "m" / "pr" / "draft" / "trajectory"
             for directory in (developer, panel, trajectory):
                 directory.mkdir(parents=True)
-            (developer / "comparison.json").write_text(json.dumps([{"developer_tests": [
+            (developer / "comparison.json").write_text(json.dumps([{"instance": "pr", "developer_tests": [
                 "test_Function", "test_module.py::test_private",
                 "test_hidden (module.tests.HiddenTest)",
             ]}]))
@@ -165,6 +165,11 @@ class TraceInventoryTests(unittest.TestCase):
             write(trace + "/base_state.json", {"id": cid, "leaf_event_id": "two"})
             event = write(trace + "/events/event-00000-one.json", {"id": "one"})
             last = write(trace + "/events/event-00001-two.json", {"id": "two", "parent_id": "one"})
+            trace_only = audit_experiment(root)
+            self.assertEqual(trace_only["status"], "insufficient_evidence")
+            self.assertFalse(trace_only["developer_markers_checked"])
+            self.assertEqual(trace_only["developer_scope"]["pr"]["status"], "insufficient_evidence")
+            write("developer/comparison.json", [{"instance": "pr", "developer_tests": ["test.py::test_hidden"]}])
             self.assertEqual(audit_experiment(root)["status"], "clean")
             event.unlink()
             self.assertEqual(audit_experiment(root)["status"], "insufficient_evidence")

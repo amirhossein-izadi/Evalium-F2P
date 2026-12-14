@@ -34,6 +34,10 @@ def render(name: str, **values: object) -> str:
     return _templates()[name].substitute(values)
 
 
+def handoff_message(name, **values):
+    return Template(tomllib.loads(_assets("handoff.toml").decode())[name]).substitute(values)
+
+
 def writer_policy_guidance(manifest):
     assets = (manifest or {}).get("asset_sha256", {})
     return [_assets(name).decode().strip() for name in ("single_submission.md", "public_surface.md")
@@ -136,6 +140,8 @@ def prompt_manifest(profile: PromptProfile, refinement_protocol="legacy", judge=
     if profile not in {"core", "testing"}:
         raise ValueError(f"Unknown prompt profile: {profile}")
     names = ["messages.toml", "testing.md"] if profile == "testing" else ["messages.toml"]
+    if "phased_draft" in writer_interventions:
+        names.append("handoff.toml")
     if draft_access_context:
         names.append(DRAFT_ACCESS_ASSETS[draft_access_context])
     elif refinement_protocol == "historical":
@@ -203,6 +209,16 @@ def prompt_manifest(profile: PromptProfile, refinement_protocol="legacy", judge=
         "asset_sha256": {name: sha256(_assets(name)).hexdigest() for name in names},
         "writer_tool_sha256": writer_tool_digest(),
     }
+    if "phased_draft" in writer_interventions:
+        manifest["handoff_sha256"] = {
+            name: sha256(files("evalium").joinpath(name).read_bytes()).hexdigest()
+            for name in ("generation/handoff.py", "generation/model.py", "agent.py")
+        }
+    if "traced_setup" in writer_interventions:
+        manifest["traced_setup_sha256"] = {
+            name: sha256(files("evalium").joinpath(name).read_bytes()).hexdigest()
+            for name in ("generation/trace_context.py", "generation/writer_context.py", "worker/trace_access.py")
+        }
     if "paired_refinement" in writer_interventions:
         manifest["refinement_trial_sha256"] = {
             name: sha256(files("evalium.generation").joinpath(name).read_bytes()).hexdigest()

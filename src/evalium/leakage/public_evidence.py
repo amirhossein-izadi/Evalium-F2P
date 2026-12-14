@@ -69,7 +69,7 @@ def _base_archive(cache, case):
     return archive if digest(archive) == receipt else None
 
 
-def corroborated_lines(case, cache, observations):
+def corroborated_lines(case, cache, observations, *, by_path=False):
     """Require both a displayed complete line and an exact line in the pinned base file."""
     if not observations or cache is None:
         return {}
@@ -93,7 +93,8 @@ def corroborated_lines(case, cache, observations):
                     for number, line in enumerate(stream.read().decode("utf-8", errors="replace").splitlines(), 1):
                         text = line.strip()
                         if text in displayed:
-                            sources.setdefault(text, {"revision": "base", "path": path, "line": number})
+                            key = (path, text) if by_path else text
+                            sources.setdefault(key, {"revision": "base", "path": path, "line": number})
         return sources
     except (OSError, ValueError, KeyError, TypeError, tarfile.TarError):
         return {}

@@ -20,6 +20,7 @@ from ..provider import (
 from ..artifacts import write_json
 from ..sandbox import Sandbox
 from .diagnostics import error_citation
+from .handoff import ReadyToWriteTestTool
 from .model import BudgetedAgent, BudgetedLLM, DispatchLimitError
 from .prompts import PromptProfile, prompt_manifest, render, testing_guidance
 from .tools.base_examples import FindBaseExamplesTool
@@ -30,6 +31,7 @@ from .tools.source import ReadSourceTool
 from .prompts.rendering import check_test_guidance, writer_policy_guidance
 from .tools.submission import CheckTestTool, SubmitTestTool
 
+register_tool(ReadyToWriteTestTool.name, ReadyToWriteTestTool)
 register_tool(RouteEvidenceTool.name, RouteEvidenceTool)
 register_tool(ReadSourceTool.name, ReadSourceTool)
 register_tool(FindEntryPointsTool.name, FindEntryPointsTool)
@@ -116,6 +118,10 @@ def create_conversation(
     )
     tools = [reader, Tool(name=SubmitTestTool.name)]
     task = sandbox.case.instance
+    if (study_manifest or {}).get("handoff_sha256"):
+        tools.append(Tool(name=ReadyToWriteTestTool.name, params={
+            "base": base, "allowed": sorted(set(task.context) | set(sandbox.changed)),
+        }))
     issue_full = getattr(task, "issue_full", "")
     if issue_full and issue_full != task.issue:
         tools.append(Tool(name=ReadIssueTool.name, params={"issue": issue_full}))
