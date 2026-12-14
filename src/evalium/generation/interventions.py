@@ -28,5 +28,5 @@ WriterIntervention = Literal[
     "recover_submissions", "api_contracts",
     "iterative_repair", "progress_repair", "retain_trigger", "restore_teardown", "prerequisite_checks",
     "failure_repair", "draft_quality", "check_test", "focused_refinement", "qualified_fallback", "api_change_diagnostics", "coverage_context", "skip_saturated",
-    "behavioral_selection", "paired_focus", "isolated_assertions", "final_submission", "hardening_v2", "deduplicate_submissions",
+    "behavioral_selection", "paired_refinement", "paired_focus", "isolated_assertions", "final_submission", "hardening_v2", "deduplicate_submissions",
 ]

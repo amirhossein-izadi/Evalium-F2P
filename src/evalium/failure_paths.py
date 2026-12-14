@@ -35,6 +35,7 @@ def _without_addresses(message):
     return _ADDRESS.sub(replace, message)
 
 
+_NESTED_TEMP = re.compile(r"tmp[a-z0-9_]{8}", re.ASCII)
 _NAMED_TEMP = re.compile(r"/tmp/([a-zA-Z0-9_.-]+[-_.])[a-z0-9_]{8}", re.ASCII)
 _IN_MESSAGE = re.compile(
     r"(?<![\w/.-])(/tmp/([a-zA-Z0-9_.-]+[-_.])[a-z0-9_]{8})(/[\w./-]*)", re.ASCII,
@@ -47,7 +48,10 @@ def track_temp_directory(event, args):
     if event != "tempfile.mkdtemp" or len(args) != 1 or len(_temp_directories) >= 1024:
         return
     path = args[0]
-    if type(path) is str and len(path) <= 255 and _NAMED_TEMP.fullmatch(path):
+    if type(path) is not str or len(path) > 255:
+        return
+    parent, _, leaf = path.rpartition("/")
+    if _NAMED_TEMP.fullmatch(path) or (parent in _temp_directories and _NESTED_TEMP.fullmatch(leaf)):
         _temp_directories.add(path)
 
 
@@ -55,12 +59,24 @@ def _named_temp_paths(message):
     # Preserve distinct directories in one failure, prefix, filename and suffix.
     aliases = {}
 
+    nested = {}
+
     def replace(match):
         name, prefix, child = match.groups()
         if name not in _temp_directories:
             return match.group()
         slot = aliases.setdefault(name, len(aliases))
         marker = "<dir-%d>" % slot
+        # Normalize a chain only if this worker observed every mkdtemp event.
+        # Unregistered lookalikes and terminal filenames remain literal.
+        parts = child.split("/")
+        parent = name
+        for index in range(1, len(parts) - 1):
+            parent += "/" + parts[index]
+            if parent not in _temp_directories:
+                break
+            parts[index] = "tmp<child-%d>" % nested.setdefault(parent, len(nested))
+        child = "/".join(parts)
         # Python packages sometimes embed the entire parent basename as an
         # identifier. Only replace that exact alias within its own subtree.
         alias = re.sub(r"\W", "_", name.rsplit("/", 1)[1])
@@ -70,6 +86,8 @@ def _named_temp_paths(message):
         return "/tmp/" + prefix + marker + child
 
     result = _IN_MESSAGE.sub(replace, message)
+    if nested:
+        return "nested-temp-v1\0" + result
     return "named-temp-v1\0" + result if aliases else message
 
 
@@ -104,11 +122,40 @@ def _qualified_type(kind):
     return f"{kind.__module__}.{kind.__qualname__}"
 
 
+_UNEXPECTED_KEYWORD = re.compile(
+    r".+\(\) got an unexpected keyword argument '[^'\n]+'"
+)
+
+
+def _wrapped_keyword_failure(error):
+    """Identify a call rejected before entry and re-raised in the same test frame."""
+    if type(error) is not AssertionError:
+        return False
+    cause = error.__cause__
+    if cause is None and not error.__suppress_context__:
+        cause = error.__context__
+    if type(cause) is not TypeError or not _UNEXPECTED_KEYWORD.fullmatch(str(cause)):
+        return False
+    origin = cause.__traceback__
+    if origin is None or origin.tb_next is not None:
+        return False
+    # A real exception inside a callee has another frame. An unrelated
+    # assertion in an except block is insufficient without an explicit
+    # chain or the original diagnostic embedded in the assertion.
+    frames = traceback.walk_tb(error.__traceback__) if error.__traceback__ else ()
+    return (cause is error.__cause__ or str(cause) in str(error)) and any(
+        frame is origin.tb_frame for frame, _ in frames
+    )
+
+
 def exception_fields(error):
     kind = type(error)
-    return {"exception": kind.__name__, "exception_type": _qualified_type(kind),
-            "exception_bases": [cls.__name__ for cls in kind.__mro__],
-            "failure_fingerprint": exception_fingerprint(error)}
+    fields = {"exception": kind.__name__, "exception_type": _qualified_type(kind),
+              "exception_bases": [cls.__name__ for cls in kind.__mro__],
+              "failure_fingerprint": exception_fingerprint(error)}
+    if _wrapped_keyword_failure(error):
+        fields["wrapped_call_error"] = "unexpected_keyword"
+    return fields
 
 
 def traceback_exception_type(name):

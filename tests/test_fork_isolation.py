@@ -2,7 +2,7 @@ import json
 
 import pytest
 from openhands.sdk.conversation.exceptions import ConversationRunError
-from openhands.sdk.llm.exceptions import LLMTimeoutError
+from openhands.sdk.llm.exceptions import LLMServiceUnavailableError, LLMTimeoutError
 
 from evalium import agent
 from evalium.artifacts import write_json
@@ -12,7 +12,9 @@ from evalium.cohort import recovery_record
 
 
 @pytest.mark.parametrize("failed,wrapped", [("baseline", True), ("guided", False), ("judge", False)])
-def test_timeout_spends_only_one_fork_and_keeps_the_others(tmp_path, monkeypatch, failed, wrapped):
+@pytest.mark.parametrize("error,status", [(LLMTimeoutError, "model_timeout"),
+                                          (LLMServiceUnavailableError, "provider_unavailable")])
+def test_outage_spends_only_one_fork_and_keeps_the_others(tmp_path, monkeypatch, failed, wrapped, error, status):
     arms = ["baseline", "guided", "judge"]
     (tmp_path / "draft").mkdir()
     write_json(tmp_path / "draft/usage.json", {"calls": [], "estimated_cost_usd_without_cache_discount": 0})
@@ -23,7 +25,7 @@ def test_timeout_spends_only_one_fork_and_keeps_the_others(tmp_path, monkeypatch
         stage.mkdir()
         write_json(stage / "usage.json", {"dispatch_count": 1})
         if arm == failed:
-            err = LLMTimeoutError("do not serialize provider payloads")
+            err = error("do not serialize provider payloads")
             raise ConversationRunError("id", err) if wrapped else err
         write_json(stage / "protocol.json", {"uncovered_changed_lines_shown": []})
         (stage / "candidate-1.py").write_bytes(b"test")
@@ -38,10 +40,10 @@ def test_timeout_spends_only_one_fork_and_keeps_the_others(tmp_path, monkeypatch
     histories = agent._refine_independently(arms, None, None, None, tmp_path, None, None)
     assert calls == arms
     assert json.loads((tmp_path / failed / "arm-error.json").read_bytes()) == {
-        "arm": failed, "status": "model_timeout", "dispatch_count": 1}
+        "arm": failed, "status": status, "dispatch_count": 1}
     rows = score_forks(None, "fixture", tmp_path, {"instance": tmp_path.name}, arms, histories,
                        matched=True, contrast=False, refinement_protocol="matched")
-    assert [r["status"] for r in rows] == ["model_timeout" if a == failed else "evaluated" for a in arms]
+    assert [r["status"] for r in rows] == [status if a == failed else "evaluated" for a in arms]
     write_json(tmp_path / "result.json", {"instance": tmp_path.name, "phase": "paired_generation",
                                          "dataset_revision": "a", "model_dispatch": "started"})
     result = recovery_record(tmp_path, arms)
@@ -73,3 +75,16 @@ def test_auto_single_tool_does_not_expose_extra_tools_or_change_normal_calls():
     with pytest.raises(DispatchLimitError, match="named_tool_missing"):
         restrict_chat_tools({"tools": tools, "tool_choice": {"function": {"name": "unknown"}}},
                             base_url="stub", model="m", submit_only=False, single_tool_choice="auto")
+
+
+def test_outage_ledger_must_belong_to_this_fork(tmp_path):
+    from evalium.generation.diagnostics import interrupted_fork
+
+    stage = tmp_path / "guided"
+    stage.mkdir()
+    write_json(stage / "usage.json", {"dispatch_count": 1, "dispatch_limit": 3})
+    for arm, count in (("baseline", 1), ("guided", 2), ("guided", True)):
+        write_json(stage / "arm-error.json", {"arm": arm, "status": "provider_unavailable",
+                                               "dispatch_count": count})
+        with pytest.raises(ValueError, match="Inconsistent"):
+            interrupted_fork(stage)

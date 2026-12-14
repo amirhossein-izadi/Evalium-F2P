@@ -10,6 +10,7 @@ import time
 from copy import copy
 
 from .artifacts import write_json
+from .generation.diagnostics import INTERRUPTED_FORKS
 from .cache import digest, file_lock
 from .case import sha
 from .sandbox import configure_deadline, execution_timeout
@@ -133,9 +134,9 @@ def evaluate_instance(args, row, case_dir, provider, control):
                         feedback_policy=getattr(args, "feedback_policy", None),
                         writer_interventions=getattr(args, "writer_interventions", ()),
                         **({"reverse_guided": args.instances.index(row["instance_id"]) % 2 == 1}
-                           if {"paired_focus", "coverage_context"}.intersection(getattr(args, "writer_interventions", ())) else {}),
+                           if {"paired_focus", "coverage_context", "paired_refinement"}.intersection(getattr(args, "writer_interventions", ())) else {}),
                     )
-                if any(run["status"] == "model_timeout" for run in record["runs"]):
+                if any(run["status"] in INTERRUPTED_FORKS for run in record["runs"]):
                     record.update(status="partial_generation", phase="complete")
                 record["solved_by_arm"] = {
                     arm["arm"]: delivered(arm)

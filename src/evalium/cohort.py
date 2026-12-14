@@ -5,10 +5,12 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 
 from .artifacts import write_json
+from .generation.diagnostics import INTERRUPTED_FORKS
 
 _UNPAID_PHASES = {"prepare_environment", "preflight", "control"}
 _RUNNER_FAILURES = {"timeout", "runner_error"}
-EVIDENCE_SCHEMA = 6
+# Nested tempfile identities can change stability verdicts even with no writer interventions.
+EVIDENCE_SCHEMA = 7
 _generation_boundary = ContextVar("evalium_generation_boundary", default=None)
 
 
@@ -124,7 +126,7 @@ def recovery_record(case_dir, arms):
                 runs = [dict(status="evaluated", **r) if "status" not in r
                         and type(r.get("p2p")) is bool and type(r.get("behavioral_candidate")) is bool
                         else r for r in runs]
-            status = "partial_generation" if any(r.get("status") == "model_timeout" for r in runs) else "ready"
+            status = "partial_generation" if any(r.get("status") in INTERRUPTED_FORKS for r in runs) else "ready"
             record.update(phase="complete", status=status, runs=runs,
                           solved_by_arm={r["arm"]: delivered(r) for r in runs})
         elif _never_dispatched(record):

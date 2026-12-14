@@ -3,6 +3,25 @@ import json
 import re
 from uuid import UUID
 
+INTERRUPTED_FORKS = frozenset({"model_timeout", "provider_unavailable"})
+
+
+def interrupted_fork(stage):
+    """Require a matching dispatch ledger before recording an infrastructure miss."""
+    record = json.loads((stage / "arm-error.json").read_bytes())
+    usage = json.loads((stage / "usage.json").read_bytes())
+    count = usage["dispatch_count"]
+    if (record.get("arm") != stage.name or record.get("status") not in INTERRUPTED_FORKS
+            or type(count) is not int or not 0 <= count <= usage.get("dispatch_limit", count)
+            or type(record.get("dispatch_count")) is not int or count != record["dispatch_count"]):
+        raise ValueError("Inconsistent interrupted fork evidence")
+    if count == 0:
+        reviewer = json.loads((stage / "reviewer" / "usage.json").read_bytes())
+        if type(reviewer.get("dispatch_count")) is not int or reviewer["dispatch_count"] != 1:
+            raise ValueError("Missing reviewer dispatch evidence")
+    return record["status"]
+
+
 _CODES = {
     "LLMTimeoutError": "provider_timeout",
     "LLMRateLimitError": "rate_limit",

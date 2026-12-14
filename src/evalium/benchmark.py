@@ -11,6 +11,7 @@ from .coverage import denominator_digest
 from .evaluation import reproduction_evidence
 from .sandbox import Sandbox
 from .artifacts import write_json
+from .generation.diagnostics import interrupted_fork
 from .generation.interventions import HARDENING_ARMS
 
 ARMS = ("baseline", "guided")
@@ -82,6 +83,11 @@ def generation_arms(*, contrast=False, judge=False, refinement_protocol="legacy"
         arms.append("guided_context")
     if "paired_focus" in writer_interventions:
         arms.append("guided_focused")
+    if "paired_refinement" in writer_interventions:
+        from .generation.refinement_trial import EXTRA_ARMS, validate_trial
+
+        arms.extend(EXTRA_ARMS)
+        validate_trial(writer_interventions, refinement_protocol, arms)
     return arms
 
 
@@ -102,6 +108,9 @@ def run_paired(sandbox, provider, output, provenance, *, contrast=False, contras
     if writer_interventions:
         study["writer_interventions"] = writer_interventions
     order = arms.copy()
+    trial = "paired_refinement" in writer_interventions
+    if trial and reverse_guided:
+        order.reverse()
     paired_arm = next((name for name in ("guided_context", "guided_focused") if name in arms), None)
     if reverse_guided and paired_arm:
         standard, treatment = order.index("guided"), order.index(paired_arm)
@@ -115,7 +124,7 @@ def run_paired(sandbox, provider, output, provenance, *, contrast=False, contras
     return score_forks(sandbox, provider.model if histories else None, output, provenance, arms, histories, matched=matched,
                        base_examples=base_examples, evidence_router=evidence_router,
                        contrast=contrast, refinement_protocol=refinement_protocol,
-                       writer_interventions=writer_interventions, refinement_order=order if paired_arm or "hardening_control" in arms else None)
+                       writer_interventions=writer_interventions, refinement_order=order if trial or paired_arm or "hardening_control" in arms else None)
 
 
 def score_forks(sandbox, model, output, provenance, arms, histories, *, matched, contrast,
@@ -133,7 +142,7 @@ def score_forks(sandbox, model, output, provenance, arms, histories, *, matched,
             rows.append({"arm": arm, "status": "no_shared_draft"})
             continue
         if histories[arm] is None:
-            rows.append({"arm": arm, "status": "model_timeout"})
+            rows.append({"arm": arm, "status": interrupted_fork(run)})
             continue
         if not histories[arm] or histories[arm][0]["sha256"] != draft["sha256"]:
             raise ValueError("Missing or inconsistent shared draft across forks")
@@ -192,6 +201,9 @@ def score_forks(sandbox, model, output, provenance, arms, histories, *, matched,
         (run / "report.json").write_text(json.dumps(report, indent=2) + "\n")
         row = report_row(run, provenance["instance"], arm)
         row["coverage_feedback_shown"] = bool(protocol["uncovered_changed_lines_shown"] or protocol.get("uncovered_changed_branches_shown"))
+        followup = protocol.get("continuation", {})
+        if followup.get("lines") or followup.get("branches"):
+            row["coverage_feedback_shown"] = True
         rows.append(row)
     draft_usage = json.loads((output / "draft" / "usage.json").read_text())
     summary = {"instance": provenance["instance"], "draft": {

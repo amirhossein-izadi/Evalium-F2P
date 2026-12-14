@@ -17,6 +17,7 @@ from .prompts.rendering import (
     annotated_coverage_guidance, deduplication_guidance, final_submission_guidance,
     focused_refinement_context, secondary_scenario_guidance,
 )
+from .refinement_trial import EXTRA_ARMS, continuation
 from .runtime import create_conversation, create_model, run_turn
 from .tools.submission import CandidateReviewer
 from .triage import writer_triage
@@ -154,12 +155,16 @@ def refine_arm(source, sandbox, provider, output, arm, draft, settings):
                     })
                     return reviewer.attempts
 
-    guided = arm in {"guided", "guided_context", "guided_focused", "contrast", "judge", "hardening_control", "repair", "review"}
+    guided = arm in {*EXTRA_ARMS, "guided", "guided_context", "guided_focused", "contrast", "judge", "hardening_control", "repair", "review"}
     holes = draft.targets["lines"]["targets"] if guided else []
     missing_arcs = draft.targets["branches"]["targets"] if guided else []
     predicates = changed_predicates(sandbox.case.head, sandbox.changed) if arm == "contrast" else []
     examples = disagreement_examples(predicates) if arm == "contrast" and settings.contrast_mode == "disagreement" else []
     prompt = refinement("guided" if decision == "guided_fallback" else arm, holes, missing_arcs, predicates, examples)
+    if arm == "guided_assertions":
+        from .prompts.rendering import assertion_guidance
+
+        prompt += "\n" + assertion_guidance()
     excerpt = ""
     if arm == "guided_context":
         excerpt = coverage_context(sandbox.case.head, sandbox.changed, holes, missing_arcs)
@@ -260,7 +265,19 @@ def refine_arm(source, sandbox, provider, output, arm, draft, settings):
                         hardening.run(branch, reviewer, prompt, repair_reference=decision == "repair_reference")
                 else:
                     branch.send_message(prompt)
-                    run_turn(branch)
+                    completed = run_turn(branch)
+                    if "paired_refinement" in interventions:
+                        writer = branch.agent.llm
+                        step = continuation(
+                            arm, reviewer.attempts, completed=completed, used=len(writer._dispatches),
+                            ceiling=writer._call_limit, final_submission="final_submission" in interventions,
+                        )
+                        protocol["continuation"] = step
+                        write_json(output / "protocol.json", protocol)
+                        if step["status"] == "requested":
+                            reviewer.limit = 3  # Anchor, first revision and one further submission.
+                            branch.send_message(step["prompt"])
+                            run_turn(branch)
         finally:
             save_usage(branch, provider, output)
     return reviewer.attempts

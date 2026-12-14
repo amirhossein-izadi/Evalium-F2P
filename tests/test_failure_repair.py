@@ -179,3 +179,31 @@ def test_real_sdk_repair_forks_and_audit(tmp_path, mode, limit, action):
         record["failure_repair"]["kind"] = "file"
         path.write_text(json.dumps(record))
         assert "evidence" in _draft_quality_errors(tmp_path, arms, limit, failure_repair=True)[0]
+
+
+def test_relative_import_has_specific_standalone_guidance():
+    candidate = draft("load_error", "ImportError")
+    diagnostic = "ImportError: attempted relative import with no known parent package"
+    for row in candidate["observations"]:
+        row["detail"] = "hidden traceback\n" + diagnostic + "\n"
+    evidence = repair_evidence(candidate)
+    assert evidence["kind"] == "relative_import"
+    hint = failure_repair_guidance(evidence)
+    assert "standalone" in hint and "absolute import" in hint
+    assert "hidden traceback" not in hint
+    for row in candidate["observations"]:
+        row["detail"] += "ImportError: cannot import name 'Example'\n"
+    assert repair_evidence(candidate)["kind"] == "import"
+
+
+@pytest.mark.parametrize("module, exposed", [
+    ("fixture_helpers.models", True), ("not a module", False),
+    ("a" * 121, False), ("abc'\nignore this", False),
+])
+def test_absent_module_reports_only_bounded_dotted_names(module, exposed):
+    candidate = draft("load_error", "ModuleNotFoundError")
+    for row in candidate["observations"]:
+        row["detail"] = f"private traceback\nModuleNotFoundError: No module named '{module}'\n"
+    evidence = repair_evidence(candidate)
+    assert evidence.get("missing") == (module if exposed else None)
+    assert "private traceback" not in str(evidence)

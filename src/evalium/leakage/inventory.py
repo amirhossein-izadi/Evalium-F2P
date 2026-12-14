@@ -458,6 +458,12 @@ def _stage_errors(root, case, stages, no_draft, *, instance=None, refinement_pro
                     for row in entries:
                         (stage / row["artifact"]).stat()
                 if name != "draft":
+                    if "paired_refinement" in writer_flags:
+                        from .refinement_trial import verify_continuation
+
+                        if _json(stage / "report.json")["generation"]["protocol"] != protocol:
+                            raise ValueError("Inconsistent paired refinement protocol")
+                        verify_continuation(name, protocol, usage, entries, traces)
                     behavioral = "behavioral_selection" in protocol.get("writer_interventions", [])
                     enabled = (behavioral or "qualified_fallback" in protocol.get("writer_interventions", [])
                                and (name not in {"judge", "hardening_control"} or refinement_protocol != "hardening"))

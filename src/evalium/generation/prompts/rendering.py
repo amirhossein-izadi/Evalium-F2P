@@ -144,6 +144,8 @@ def prompt_manifest(profile: PromptProfile, refinement_protocol="legacy", judge=
         names.extend(["writer_secondary_scenario.md", "writer_triage.toml"])
     if {"paired_focus", "focused_refinement"}.intersection(writer_interventions):
         names.append("focused_refinement.md")
+    if "paired_refinement" in writer_interventions:
+        names.append("strengthen_assertions.md")
     if "isolated_assertions" in writer_interventions:
         names.append("isolated_assertions.md")
     if "final_submission" in writer_interventions:
@@ -201,6 +203,11 @@ def prompt_manifest(profile: PromptProfile, refinement_protocol="legacy", judge=
         "asset_sha256": {name: sha256(_assets(name)).hexdigest() for name in names},
         "writer_tool_sha256": writer_tool_digest(),
     }
+    if "paired_refinement" in writer_interventions:
+        manifest["refinement_trial_sha256"] = {
+            name: sha256(files("evalium.generation").joinpath(name).read_bytes()).hexdigest()
+            for name in ("refinement_trial.py", "refinement.py", "selection.py", "prompts/rendering.py")
+        }
     if semantic_judge:
         manifest["review_protocol_sha256"] = {
             name: sha256(files("evalium").joinpath(name).read_bytes()).hexdigest()
@@ -300,6 +307,10 @@ def check_test_guidance():
 
 def annotated_coverage_guidance(excerpt):
     return Template(_assets("coverage_context.md").decode()).substitute(excerpt=excerpt).strip()
+
+
+def assertion_guidance():
+    return _assets("strengthen_assertions.md").decode().strip()
 
 
 def refinement(arm: str, lines, arcs, predicates, examples) -> str:

@@ -215,6 +215,8 @@ def classify_base_failure(observation, instance):
         return "outside_test_body"
     status, exception = observation["status"], observation.get("exception")
     if status == "assertion_failure" and exception == "AssertionError":
+        if observation.get("wrapped_call_error") == "unexpected_keyword":
+            return "unattributed_exception"
         return "assertion_in_test"
     if status != "error" or set(observation.get("exception_bases", [])) & {
             "ImportError", "SyntaxError", "MemoryError", "OSError", "RecursionError"} or exception in {

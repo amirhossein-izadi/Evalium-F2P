@@ -35,3 +35,23 @@ with tempfile.TemporaryDirectory(dir='/tmp', prefix='output-test-') as path:
     print(failure_fingerprint('output=' + path + '/module/file.py'))
 """
     assert len({subprocess.check_output([sys.executable, "-c", code]) for _ in range(2)}) == 1
+
+
+def test_nested_temp_paths_require_a_complete_observed_chain(monkeypatch):
+    monkeypatch.setattr(failure_paths, "_temp_directories", set())
+    left = "/tmp/runner_a1234567/tmpb1234567/tmpc1234567"
+    right = "/tmp/runner_d1234567/tmpe1234567/tmpf1234567"
+    fp = failure_paths.failure_fingerprint
+    for path in (left, right):
+        root, middle, _ = path.rsplit("/", 2)
+        failure_paths.track_temp_directory("tempfile.mkdtemp", (root,))
+        failure_paths.track_temp_directory("tempfile.mkdtemp", (root + "/" + middle,))
+    assert fp(left + "/file") != fp(right + "/file")
+    for path in (left, right):
+        failure_paths.track_temp_directory("tempfile.mkdtemp", (path,))
+    assert fp(left + "/file") == fp(right + "/file")
+    assert fp(left + "/file") != fp(right + "/other")
+    assert fp(left) != fp(right)
+    sibling = left[:-1] + "8"
+    failure_paths.track_temp_directory("tempfile.mkdtemp", (sibling,))
+    assert fp(left + "/x " + left + "/y") != fp(left + "/x " + sibling + "/y")

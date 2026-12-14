@@ -5,7 +5,7 @@ from contextlib import closing
 from pathlib import Path
 
 from openhands.sdk.conversation.exceptions import ConversationRunError
-from openhands.sdk.llm.exceptions import LLMTimeoutError
+from openhands.sdk.llm.exceptions import LLMServiceUnavailableError, LLMTimeoutError
 
 from .artifacts import write_json
 from .case import sha
@@ -137,6 +137,9 @@ def generate_pair(
         draft_dispatch_limit = TURNS * ITERATIONS_PER_TURN
     from .generation.interventions import validate_hardening
 
+    from .generation.refinement_trial import validate_trial
+
+    validate_trial(writer_interventions, refinement_protocol, arms)
     validate_hardening(writer_interventions)
     standalone = "writer_hardening" in writer_interventions
     if standalone and ("judge" in arms or judge_provider is not None):
@@ -323,20 +326,24 @@ def generate_pair(
 
 
 def _refine_independently(arms, source, sandbox, provider, output, shared, settings):
-    """A model timeout spends this fork's budget. Keep independent siblings intact."""
+    """Account for failed provider requests once and continue independent siblings."""
     histories = {}
     for arm in arms:
         stage = output / arm
         try:
             histories[arm] = refine_arm(source, sandbox, provider, stage, arm, shared, settings)
-        except (LLMTimeoutError, ConversationRunError) as exc:
+        except (LLMTimeoutError, LLMServiceUnavailableError, ConversationRunError) as exc:
             cause = exc.original_exception if isinstance(exc, ConversationRunError) else exc
-            if not isinstance(cause, LLMTimeoutError):
+            if isinstance(cause, LLMTimeoutError):
+                status = "model_timeout"
+            elif isinstance(cause, LLMServiceUnavailableError):
+                status = "provider_unavailable"
+            else:
                 raise
             # A fork must have closed its usage ledger. Never turn a write failure
             # or an unaccounted provider request into a normal missing candidate.
             usage = json.loads((stage / "usage.json").read_bytes())
-            write_json(stage / "arm-error.json", {"arm": arm, "status": "model_timeout",
+            write_json(stage / "arm-error.json", {"arm": arm, "status": status,
                                                   "dispatch_count": usage["dispatch_count"]})
             histories[arm] = None
     return histories
