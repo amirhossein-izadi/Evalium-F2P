@@ -1,6 +1,7 @@
 """Record stable failure identities and repository frame evidence."""
 
 import builtins
+import os
 from hashlib import sha256
 from itertools import dropwhile
 from pathlib import PurePosixPath
@@ -36,9 +37,12 @@ def _without_addresses(message):
 
 
 _NESTED_TEMP = re.compile(r"tmp[a-z0-9_]{8}", re.ASCII)
-_NAMED_TEMP = re.compile(r"/tmp/([a-zA-Z0-9_.-]+[-_.])[a-z0-9_]{8}", re.ASCII)
+_TEMP_ROOT = r"/tmp/(tmp|[a-zA-Z0-9_.-]+[-_.])[a-z0-9_]{8}"
+_NAMED_TEMP = re.compile(_TEMP_ROOT, re.ASCII)
+# unittest may render a diagnostic as repr(text). A single escaped line break
+# is a boundary only for a directory observed by the current worker.
 _IN_MESSAGE = re.compile(
-    r"(?<![\w/.-])(/tmp/([a-zA-Z0-9_.-]+[-_.])[a-z0-9_]{8})(/[\w./-]*)", re.ASCII,
+    r"(?:(?<![\w/.-])|(?<=(?<!\\)\\[nrt]))(" + _TEMP_ROOT + r")(/[\w./-]*)", re.ASCII,
 )
 _temp_directories = set()
 
@@ -110,7 +114,35 @@ def traceback_fingerprint(header, continuation):
     return failure_fingerprint(message + "\n" + continuation if separator else continuation)
 
 
+_MESSAGE_ID = re.compile(r"<[0-9]{11,13}\.[0-9]+\.[0-9]{1,20}@([^@<>\s]+)>")
+
+
+def _mail_domain_error(error):
+    """Anchor a header encoding failure to its domain, never to a random local id."""
+    if type(error) is not UnicodeEncodeError or type(error.object) is not str:
+        return None
+    match = _MESSAGE_ID.fullmatch(error.object)
+    if not match or not match.start(1) <= error.start < error.end <= match.end(1):
+        return None
+    if match.string.split(".", 2)[1] != str(os.getpid()):
+        return None
+    tb = error.__traceback__
+    if not tb:
+        return None
+    while tb.tb_next:
+        tb = tb.tb_next
+    frame = tb.tb_frame
+    if frame.f_globals.get("__name__") != "email.header" or frame.f_code.co_name != "append":
+        return None
+    # Retain exact codec, offending text, suffix, relative offsets, reason and notes.
+    return ("mail-domain-v1", error.encoding, match[1], error.start - match.start(1),
+            error.end - match.start(1), error.reason, getattr(error, "__notes__", ()))
+
+
 def exception_fingerprint(error):
+    domain_error = _mail_domain_error(error)
+    if domain_error:
+        return sha256(repr(domain_error).encode("utf-8", errors="surrogatepass")).hexdigest()
     lines = traceback.format_exception_only(type(error), error)
     # SyntaxError renders location and source lines before the exception header.
     formatted = dropwhile(lambda line: line[:1].isspace(), lines)
@@ -153,6 +185,9 @@ def exception_fields(error):
     fields = {"exception": kind.__name__, "exception_type": _qualified_type(kind),
               "exception_bases": [cls.__name__ for cls in kind.__mro__],
               "failure_fingerprint": exception_fingerprint(error)}
+    if _mail_domain_error(error):
+        fields["fingerprint_scope"] = "mail-domain-v1"
+        fields["exact_message_sha256"] = failure_fingerprint(str(error))
     if _wrapped_keyword_failure(error):
         fields["wrapped_call_error"] = "unexpected_keyword"
     return fields

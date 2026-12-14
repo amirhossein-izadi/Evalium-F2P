@@ -102,3 +102,28 @@ def test_traced_paths_cannot_escape_the_base_test_corpus(tmp_path):
     (base / "app.py").write_text(external.read_text())
     for source in (external.as_posix(), "../test_private.py", "test_link.py", "app.py"):
         assert setup(base, path=source, line=1)["status"] == "no_test_caller"
+
+
+def test_trace_retries_direct_caller_without_changing_p2p(tmp_path):
+    from evalium.generation.trace_selection import select_traced_setup
+
+    (tmp_path / "lib.py").write_text("def focal(x): return x")
+    (tmp_path / "test_api.py").write_text(
+        "def test_red_herring(): assert 'focal(2)'\ndef test_hit(): assert focal(1)\n")
+    panel = {"pytest": ["test_api.py::test_red_herring"], "target": "test_api.py::test_red_herring"}
+    from evalium.environments.verified import PublicTask
+
+    task = PublicTask("demo__demo-123", "abc", "", ["lib.py"], repo="demo/demo")
+    case = SimpleNamespace(base=tmp_path, head=tmp_path, patch="", instance=task)
+    access = {"entries": [{"path": "lib.py", "focal": {"line": 1, "symbol": "focal"}, "possible_callers": []}]}
+
+    def trace(focus, *, panel):
+        assert panel["pytest"] == ["test_api.py::test_hit"] and focus[0]["symbol"] == "focal"
+        return dict(status="found", routes=[[dict(path="test_api.py", line=2, symbol="test_hit"),
+                                            dict(path="lib.py", line=1, symbol="focal")]])
+
+    box = SimpleNamespace(case=case, native_panel=panel, trace_access=trace)
+    original = dict(status="no_observed_path", focus_scope="changed_base_definition")
+    result = select_traced_setup(BaseExamples(tmp_path), original, box, access)
+    assert result["blocks"][0]["source"] == "def test_hit(): assert focal(1)"
+    assert len(result["attempts"]) == 2 and panel["target"].endswith("red_herring")

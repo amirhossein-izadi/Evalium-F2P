@@ -18,7 +18,7 @@ PLAN = dict(location="lib.py", cause="entry misses the boundary", behavior="Allo
             trigger="entry(1)", references=["tests/test_lib.py"], assertions="Check the return value")
 
 
-def run(tmp_path, actions, arms=()):
+def run(tmp_path, actions, arms=(), flags=FLAGS, calls=4):
     (tmp_path / "lib.py").write_text("def entry(x): return x >= 1")
     (tmp_path / "tests").mkdir()
     (tmp_path / "tests/test_lib.py").write_text("def test_example(): pass")
@@ -43,8 +43,8 @@ def run(tmp_path, actions, arms=()):
     with patch("openhands.sdk.llm.llm.litellm_completion", side_effect=answer):
         generate_pair(SimpleNamespace(case=case, changed={}, verify=verify),
                       Provider("gpt-4o-mini", SecretStr("fixture"), {}), tmp_path, arms=arms,
-                      refinement_protocol="matched", direct_draft=True, dispatch_limit=4,
-                      draft_dispatch_limit=4, writer_interventions=FLAGS)
+                      refinement_protocol="matched", direct_draft=True, dispatch_limit=calls,
+                      draft_dispatch_limit=calls, writer_interventions=flags)
     tools = [{t["function"]["name"] for t in req["tools"]} for req in requests]
     record = json.loads((tmp_path / "draft/handoff.json").read_bytes())
     return tools, requests, record
@@ -65,14 +65,15 @@ def test_phased_writer_keeps_evidence_and_repair(tmp_path):
     assert not _draft_quality_errors(tmp_path, [], 4, iterative=True)
 
 
-def test_unverified_handoff_cannot_submit(tmp_path):
+def test_rejected_plan_leaves_auditable_submission_opportunity(tmp_path):
     tools, _, record = run(tmp_path, [
         ("ready_to_write_test", dict(PLAN, location="../hidden.py")),
         ("ready_to_write_test", dict(PLAN, references=["tests/secret.py"])),
+        ("submit_test", {"behavior": "Check equality", "source": "fixed"}),
     ])
-    assert len(tools) == 2
-    assert record["status"] == "no_valid_plan"
-    assert not (tmp_path / "draft/screening.json").exists()
+    assert len(tools) == 3 and tools[-1] == {"submit_test"}
+    assert record["status"] == "fallback" and record["plan"] is None
+    audit(tmp_path, FLAGS)
 
 
 def test_interventions_are_separately_pinned():
@@ -151,3 +152,62 @@ def test_phased_writer_and_traced_setup_share_draft_with_real_execution(tmp_path
     verify_traced_setup(json.loads((stage / "base-usage.json").read_bytes()), True)
     assert usage["dispatch_count"] == 2
     assert all(forks[a][0]["behavioral_candidate"] for a in ("baseline", "guided"))
+
+
+def audit(tmp_path, flags):
+    from evalium.leakage.handoff import verify_handoff
+    from evalium.leakage.inventory import _verify_trace
+
+    stage = tmp_path / "draft"
+    usage = json.loads((stage / "usage.json").read_bytes())
+    verify_handoff(stage, usage, _verify_trace(stage, usage), enabled=True, flags=flags)
+
+
+def test_normalized_plan_preserves_raw_action(tmp_path):
+    annotated = dict(PLAN, location="lib.py:entry (called by public)", references=["lib.py", *PLAN["references"]])
+    _, requests, record = run(tmp_path, [
+        ("ready_to_write_test", annotated), ("submit_test", {"behavior": "Check equality", "source": "fixed"})
+    ])
+    assert record["plan"] == PLAN and annotated["location"] in str(requests[1]["messages"])
+    audit(tmp_path, FLAGS)
+
+
+@pytest.mark.parametrize("path", ["../lib.py", "lib.py:../hidden", "lib.py:evil()", "/lib.py", "lib.py:", "lib.py:a:b"])
+def test_no_fuzzy_paths(path):
+    from evalium.generation.handoff import canonical_plan
+
+    with pytest.raises(ValueError):
+        canonical_plan(dict(PLAN, location=path))
+
+
+def test_unstructured_boundary(tmp_path):
+    flags = [*FLAGS, "phase_only"]
+    tools, _, record = run(tmp_path, [
+        ("finish_investigation", {}), ("submit_test", {"behavior": "Check equality", "source": "fixed"})
+    ], flags=flags)
+    assert record["status"] == "transition" and record["plan"] == {}
+    assert tools[1] == {"submit_test"} and "ready_to_write_test" not in tools[0]
+    audit(tmp_path, flags)
+
+
+def test_open_after_plan(tmp_path):
+    flags = [*FLAGS, "open_writing"]
+    tools, _, _ = run(tmp_path, [
+        ("ready_to_write_test", PLAN), ("read_source", {"path": "lib.py"}),
+        ("submit_test", {"behavior": "Check equality", "source": "fixed"})
+    ], flags=flags)
+    assert {"read_source", "submit_test"} <= tools[1] and "ready_to_write_test" not in tools[1]
+    assert tools[2] == {"submit_test"}
+    audit(tmp_path, flags)
+    with pytest.raises(ValueError):
+        audit(tmp_path, FLAGS)
+
+
+def test_gating_keeps_instructions_identical(tmp_path):
+    inputs = [("ready_to_write_test", PLAN), ("submit_test", {"behavior": "Check equality", "source": "fixed"})]
+    for folder in ("open", "gated"):
+        (tmp_path / folder).mkdir()
+    gated, a, _ = run(tmp_path / "gated", inputs)
+    opened, b, _ = run(tmp_path / "open", inputs, flags=[*FLAGS, "open_writing"])
+    assert gated[1] == {"submit_test"} < opened[1]
+    assert a[1]["messages"][-1] == b[1]["messages"][-1]

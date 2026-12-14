@@ -36,6 +36,7 @@ class PublicTask:
     context: list[str]
     panel: tuple[str, ...] = ()
     issue_full: str = field(default="", repr=False)
+    repo: str = ""
 
 
 def load_public(cache, ids):
@@ -142,7 +143,7 @@ def prepare_verified(cache, row, pull=False, *, source="published", policy="miss
                 context.add(path)
         issue = re.sub(r"https?://[^\s)>]+", "[link omitted]", row["problem_statement"])
         presented = present_issue(issue)
-        task = PublicTask(row["instance_id"], revision, presented, sorted(context), issue_full=issue)
+        task = PublicTask(row["instance_id"], revision, presented, sorted(context), issue_full=issue, repo=row["repo"])
         case = Case(task, base, head, library, patch, coverage_error)
         sandbox = Sandbox(case, image_id, platform=PLATFORM, python=PYTHON,
                           native_panel=options[0] if options else None)

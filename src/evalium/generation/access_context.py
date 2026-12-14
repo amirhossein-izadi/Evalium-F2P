@@ -193,7 +193,7 @@ def access_hints(base, head, changed_paths, *, mode=True):
     return evidence
 
 
-def executed_access(sandbox, access):
+def executed_access(sandbox, access, *, panel=None):
     """Match code-object starts to base declarations, including decorators."""
     base = Path(sandbox.case.base).resolve()
     head = Path(sandbox.case.head).resolve()
@@ -231,6 +231,6 @@ def executed_access(sandbox, access):
                 break
     if not focus:
         return {"status": "no_base_definition", "routes": []}
-    result = sandbox.trace_access(focus[:24])
+    result = sandbox.trace_access(focus[:24], panel=panel) if panel else sandbox.trace_access(focus[:24])
     return {"status": result["status"], "routes": result.get("routes", []), "focus_scope": scope,
-            "panel_target": (sandbox.native_panel or {}).get("target")}
+            "panel_target": (panel or sandbox.native_panel or {}).get("target")}

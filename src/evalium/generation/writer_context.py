@@ -61,12 +61,12 @@ def draft_context(base, issue, patch, changed_paths, *, head=None, access_mode=T
         evidence["access"] = access
     if traced_setup:
         from .access_context import executed_access
-        from .trace_context import traced_setup_context
+        from .trace_selection import select_traced_setup
 
         if sandbox is None or head is None or access_mode not in {"grounded_v3", "dynamic"}:
             raise ValueError("traced_setup requires grounded_v3 or dynamic base sandbox access")
         trace = access["trace"] if access_mode == "dynamic" else executed_access(sandbox, access)
-        evidence["traced_setup"] = traced_setup_context(search, trace)
+        evidence["traced_setup"] = select_traced_setup(search, trace, sandbox, access)
     if access_mode in GROUNDED_WRITER_MODES:
         from .tools.call_examples import call_examples
 

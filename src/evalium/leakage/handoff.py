@@ -3,8 +3,9 @@
 import json
 from pathlib import Path
 
-from ..generation.handoff import HANDOFF, LOOKUPS, ReadyToWriteTest
-from ..generation.prompts.rendering import handoff_message
+from ..generation.handoff import (
+    BOUNDARIES, HANDOFF, LOOKUPS, TRANSITION, ReadyToWriteTest, canonical_plan, writing_instruction,
+)
 
 
 def verify_traced_setup(evidence, enabled):
@@ -15,6 +16,14 @@ def verify_traced_setup(evidence, enabled):
     setup = evidence["traced_setup"]
     if setup.get("revision") != "base" or not setup.get("status"):
         raise ValueError("Invalid setup provenance")
+    if "attempts" in setup:
+        from ..generation.trace_selection import MAX_TRACES
+        attempts = setup["attempts"]
+        if (not 1 <= len(attempts) <= MAX_TRACES + 1
+                or len({a["target"] for a in attempts}) != len(attempts)
+                or any(not a["status"] or a["status"] == "found" for a in attempts[:-1])
+                or (setup["status"] == "found") != (attempts[-1]["status"] == "found")):
+            raise ValueError("Invalid trace search history")
     if setup["status"] == "found":
         blocks = setup["blocks"]
         first = blocks[0]
@@ -29,10 +38,10 @@ def verify_traced_setup(evidence, enabled):
                 raise ValueError("Invalid trace citation")
 
 
-def verify_handoff(stage, usage, traces, *, enabled):
+def verify_handoff(stage, usage, traces, *, enabled, flags=()):
     path = stage / "handoff.json"
     if not enabled:
-        if path.exists() or any(e.get("tool_name") == HANDOFF for events in traces.values() for e in events):
+        if path.exists() or any(e.get("tool_name") in BOUNDARIES for events in traces.values() for e in events):
             raise ValueError("Unregistered investigation")
         return
     record = json.loads(path.read_bytes())
@@ -42,31 +51,48 @@ def verify_handoff(stage, usage, traces, *, enabled):
     if (set(traces) != {cid} or limit < 2 or record["limit"] != limit or type(before) is not int
             or not 1 <= before <= min(limit, usage["dispatch_count"])):
         raise ValueError("Invalid investigation budget")
+    transition = "phase_only" in flags
+    boundary = TRANSITION if transition else HANDOFF
+    open_tools = "open_writing" in flags
     pending = {}
     plan = None
-    writing = False
+    status = "no_valid_plan"
+    writing = rejected = False
     for event in traces[cid]:
         kind, tool = event.get("kind"), event.get("tool_name")
-        if kind == "MessageEvent" and event.get("source") == "user" and plan:
-            parts = event["llm_message"]["content"]
-            if not writing:
-                if [p.get("text") for p in parts] != [handoff_message("write_from_plan")]:
+        if kind == "MessageEvent" and event.get("source") == "user" and not writing:
+            texts = [p.get("text") for p in event["llm_message"]["content"]]
+            if rejected and before == limit and texts == [writing_instruction("fallback")]:
+                status = "fallback"
+            if status != "no_valid_plan":
+                if pending or texts != [writing_instruction(status)]:
                     raise ValueError("Unverified writing instruction")
                 writing = True
         if kind == "ActionEvent":
-            if tool == HANDOFF and plan is None:
+            rejected = False
+            if writing:
+                if tool != "submit_test" and not (open_tools and status != "fallback" and tool in LOOKUPS):
+                    raise ValueError("Out-of-phase writer action")
+            elif pending or plan is not None:
+                raise ValueError("Unexpected action at phase boundary")
+            elif tool == boundary:
                 pending[event["id"]] = event
-            elif tool not in ({"submit_test"} if writing else LOOKUPS) or (plan and not writing):
-                raise ValueError("Out-of-phase writer action")
-        if kind == "ObservationEvent" and tool == HANDOFF:
+            elif tool not in LOOKUPS:
+                raise ValueError("Out-of-phase investigation action")
+        if kind == "ObservationEvent" and tool in BOUNDARIES:
             action = pending.pop(event["action_id"])
-            if action["tool_call_id"] != event["tool_call_id"]:
+            if tool != boundary or action["tool_call_id"] != event["tool_call_id"]:
                 raise ValueError("Mismatched handoff tool call")
             if event["observation"]["is_error"] is False:
-                fields = {key: action["action"][key] for key in ReadyToWriteTest.__annotations__}
-                ReadyToWriteTest(**fields)
-                plan = fields
-    if (pending or record["plan"] != plan or writing != bool(plan)
-            or record["status"] != ("ready" if plan else "no_valid_plan")
+                if transition:
+                    plan, status = {}, "transition"
+                else:
+                    fields = {key: action["action"][key] for key in ReadyToWriteTest.__annotations__}
+                    ReadyToWriteTest(**fields)
+                    plan, status = canonical_plan(fields), "ready"
+            elif not transition and event["observation"]["is_error"] is True:
+                rejected = True
+    if (pending or record["plan"] != plan or writing != (status != "no_valid_plan")
+            or record["status"] != status
             or (not writing and ((stage / "screening.json").exists() or usage["dispatch_count"] != before))):
         raise ValueError("Invalid investigation evidence")

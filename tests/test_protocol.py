@@ -49,6 +49,21 @@ class ProtocolTest(unittest.TestCase):
 @unittest.skipUnless(os.getenv("EVALIUM_DOCKER_TESTS") == "1" and shutil.which("docker"),
                      "Container integration is enabled with EVALIUM_DOCKER_TESTS=1")
 class FeedbackIntegrationTest(unittest.TestCase):
+    def test_partial_stdout_does_not_hide_the_worker_result(self):
+        source = b"""import unittest
+class OutputTest(unittest.TestCase):
+    def test_write(self):
+        print("partial diagnostic", end="")
+        raise ValueError("unavailable")
+"""
+        with prepare(ROOT / ".evalium-cache", Instance.load("psf__requests-1142")) as case:
+            box = Sandbox(case, IMAGE)
+            result = box.observe("base", source)
+            self.assertEqual(result["status"], "error")
+            self.assertEqual(result["exception"], "ValueError")
+            ambiguous = source.replace(b"partial diagnostic", b"EVALIUM_RESULT={}")
+            self.assertEqual(box.observe("base", ambiguous)["status"], "runner_error")
+
     def test_dynamic_access_context_reaches_openhands_before_a_real_f2p_screen(self):
         from unittest.mock import patch
 

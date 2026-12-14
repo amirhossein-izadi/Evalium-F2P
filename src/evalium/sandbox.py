@@ -83,10 +83,10 @@ class Sandbox:
             fields["outcome"] = result["status"]
             return result
 
-    def trace_access(self, focus):
-        return self._observe("base", b"", "trace_access", focus)
+    def trace_access(self, focus, *, panel=None):
+        return self._observe("base", b"", "trace_access", focus, trace_panel=panel)
 
-    def _observe(self, revision, candidate, mode, focus=None):
+    def _observe(self, revision, candidate, mode, focus=None, *, trace_panel=None):
         snapshot = {"base": self.case.base, "head": self.case.head}[revision]
         name = "evalium-" + uuid.uuid4().hex
         worker = Path(__file__).with_name("worker")
@@ -113,7 +113,7 @@ class Sandbox:
             for source, dest in mounts:
                 args.extend(["--mount", f"type=bind,src={source.resolve()},dst={dest},readonly"])
             args.extend([self.image, self.python, "-I", "-B", "/observe.py", mode,
-                         json.dumps(self.native_panel or self.case.instance.panel),
+                         json.dumps(trace_panel or self.native_panel or self.case.instance.panel),
                          json.dumps(focus if focus is not None else self.changed if revision == "head" else {})])
             start = time.monotonic()
             deadline = execution_timeout(self.case.sandbox_timeout_seconds)

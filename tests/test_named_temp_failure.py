@@ -37,6 +37,24 @@ with tempfile.TemporaryDirectory(dir='/tmp', prefix='output-test-') as path:
     assert len({subprocess.check_output([sys.executable, "-c", code]) for _ in range(2)}) == 1
 
 
+def test_escaped_line_breaks_only_expose_observed_temp_paths(monkeypatch):
+    monkeypatch.setattr(failure_paths, "_temp_directories", set())
+    fp = failure_paths.failure_fingerprint
+    for prefix in ("tmp", "out-"):
+        a, b = ("/tmp/" + prefix + token for token in ("z1at0a89", "8i01vq0_"))
+        left, right = (repr("module\n" + path + "/a.py:3:0: W0611\n") for path in (a, b))
+        assert fp(left) != fp(right)
+        for path in (a, b):
+            failure_paths.track_temp_directory("tempfile.mkdtemp", (path,))
+        assert fp(left) == fp(right)
+        assert fp(left) != fp(right.replace("a.py", "b.py"))
+        assert fp(left) != fp(right.replace("3:0", "4:0"))
+        assert fp(left) != fp(right.replace("W0611", "W0612"))
+        assert fp(left + left) != fp(left + right)
+        for preceding in ("n", r"\\n", "/repo", "foo."):
+            assert fp(preceding + a + "/x") != fp(preceding + b + "/x")
+
+
 def test_nested_temp_paths_require_a_complete_observed_chain(monkeypatch):
     monkeypatch.setattr(failure_paths, "_temp_directories", set())
     left = "/tmp/runner_a1234567/tmpb1234567/tmpc1234567"

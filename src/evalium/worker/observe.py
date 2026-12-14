@@ -95,4 +95,5 @@ if __name__ == "__main__":
     if hasattr(sys, "addaudithook"):
         sys.addaudithook(track_temp_directory)
     result = observe(sys.argv[1], json.loads(sys.argv[2]), json.loads(sys.argv[3]))
-    print("EVALIUM_RESULT=" + json.dumps(result))
+    # A test may write a partial line before raising. Keep the one-record protocol.
+    print("\nEVALIUM_RESULT=" + json.dumps(result))

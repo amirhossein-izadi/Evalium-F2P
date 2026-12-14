@@ -446,7 +446,7 @@ def _stage_errors(root, case, stages, no_draft, *, instance=None, refinement_pro
             if name == "draft":
                 from .handoff import verify_handoff
 
-                verify_handoff(stage, usage, traces, enabled="phased_draft" in writer_flags)
+                verify_handoff(stage, usage, traces, enabled="phased_draft" in writer_flags, flags=writer_flags)
             if "recover_submissions" in writer_flags:
                 verify_recoveries(usage, traces, single="single_submission" in writer_flags)
             elif "submission_recoveries" in usage:

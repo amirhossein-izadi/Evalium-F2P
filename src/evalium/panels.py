@@ -88,6 +88,24 @@ def selectors(path, source, row):
     return [target for *_, target in sorted(targets)]
 
 
+def retarget(panel, target):
+    """Reuse a trusted native runner recipe with a different base test selector."""
+    path, *names = target.split("::")
+    if (not names or not all(n.isidentifier() for n in names)
+            or not re.fullmatch(r"[\w/.-]+\.py", path) or path.startswith(("/", "-"))
+            or any(p.startswith(".") for p in path.split("/"))):
+        raise ValueError("Invalid trace selector")
+    option = {**panel, "target": target}
+    if "pytest" in panel:
+        return {**option, "pytest": [target]}
+    if "django_selectors" in panel and path.startswith("tests/"):
+        label = ".".join([path.removeprefix("tests/")[:-3].replace("/", "."), *names])
+        return {**option, "django_selectors": {target: label}, "command": [*panel["command"][:-1], label]}
+    if panel.get("family") in FUNCTION_RUNNERS and panel["command"][-2] == "-k":
+        return {**option, "command": [*panel["command"][:-3], path, "-k", names[-1]]}
+    return None
+
+
 def proposals(row, base, limit=5):
     paths = (p.relative_to(base).as_posix() for p in base.rglob("*.py") if p.is_file() and not p.is_symlink())
     family, command, env = runner(row)

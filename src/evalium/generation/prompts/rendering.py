@@ -210,14 +210,17 @@ def prompt_manifest(profile: PromptProfile, refinement_protocol="legacy", judge=
         "writer_tool_sha256": writer_tool_digest(),
     }
     if "phased_draft" in writer_interventions:
+        manifest["phase_only"] = "phase_only" in writer_interventions
+        manifest["open_writing"] = "open_writing" in writer_interventions
         manifest["handoff_sha256"] = {
             name: sha256(files("evalium").joinpath(name).read_bytes()).hexdigest()
-            for name in ("generation/handoff.py", "generation/model.py", "agent.py")
+            for name in ("generation/handoff.py", "generation/model.py", "generation/runtime.py", "agent.py")
         }
     if "traced_setup" in writer_interventions:
         manifest["traced_setup_sha256"] = {
             name: sha256(files("evalium").joinpath(name).read_bytes()).hexdigest()
-            for name in ("generation/trace_context.py", "generation/writer_context.py", "worker/trace_access.py")
+            for name in ("generation/trace_context.py", "generation/writer_context.py", "worker/trace_access.py",
+                         "generation/trace_selection.py", "generation/access_context.py", "panels.py", "sandbox.py")
         }
     if "paired_refinement" in writer_interventions:
         manifest["refinement_trial_sha256"] = {
