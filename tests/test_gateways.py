@@ -67,9 +67,31 @@ class GatewayTests(unittest.TestCase):
             with self.assertRaises(DispatchLimitError):
                 model._build_responses_call_kwargs()
         self.assertEqual(first["tools"], [{"name": "submit_test"}])
+        self.assertEqual([row["dispatch"] for row in model._responses_dispatches], [1, 2])
+        self.assertEqual(model._responses_dispatches[0]["tools_sha256"], model._catalog_record(first)["tools_sha256"])
+        self.assertNotEqual(model._responses_dispatches[0]["tools_sha256"], model._catalog_record(request)["tools_sha256"])
         self.assertEqual(first["tool_choice"], "auto")
         self.assertEqual(first["extra_headers"], second["extra_headers"])
         self.assertNotEqual(create_model(provider)._go_session_id, model._go_session_id)
+
+    def test_responses_catalog_hash_spans_plan_and_write_but_not_repair(self):
+        provider = Provider("opencode-go/muse-ember-1.1-free", SecretStr("offline"), {},
+                            GO + "/openai/v1", "responses")
+        model = create_model(provider)
+        tools = [{"name": name} for name in ("read_source", "ready_to_write_test", "submit_test")]
+        with patch.object(LLM, "_build_responses_call_kwargs", side_effect=lambda: {"input": [], "tools": tools}):
+            model._stable_tools = True
+            model._build_responses_call_kwargs()
+            model._submit_only = True
+            model._build_responses_call_kwargs()
+            model._stable_tools = False
+            model._build_responses_call_kwargs()
+        first, writing, repair = model._responses_dispatches
+        self.assertEqual(first["tools_sha256"], writing["tools_sha256"])
+        self.assertNotEqual(first["tools_sha256"], repair["tools_sha256"])
+        self.assertTrue(writing["stable_tools"])
+        self.assertFalse(repair["stable_tools"])
+        self.assertFalse(model._chat_dispatches)
 
     def test_uncapped_transports_remove_sdk_limits_and_forward_reasoning(self):
         provider = Provider("opencode-go/muse-ember-1.1-free", SecretStr("offline"), {},

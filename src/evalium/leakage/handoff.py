@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 
 from ..generation.handoff import (
-    BOUNDARIES, HANDOFF, LOOKUPS, TRANSITION, ReadyToWriteTest, canonical_plan, writing_instruction,
+    BOUNDARIES, HANDOFF, LOOKUPS, TRANSITION, canonical_plan, plan_fields, writing_instruction,
 )
 
 
@@ -65,7 +65,7 @@ def verify_handoff(stage, usage, traces, *, enabled, flags=()):
             if rejected and before == limit and texts == [writing_instruction("fallback")]:
                 status = "fallback"
             if status != "no_valid_plan":
-                if pending or texts != [writing_instruction(status)]:
+                if pending or texts != [writing_instruction(status, flags)]:
                     raise ValueError("Unverified writing instruction")
                 writing = True
         if kind == "ActionEvent":
@@ -87,8 +87,7 @@ def verify_handoff(stage, usage, traces, *, enabled, flags=()):
                 if transition:
                     plan, status = {}, "transition"
                 else:
-                    fields = {key: action["action"][key] for key in ReadyToWriteTest.__annotations__}
-                    ReadyToWriteTest(**fields)
+                    fields = plan_fields(action["action"], "counterexample_plan" in flags)
                     plan, status = canonical_plan(fields), "ready"
             elif not transition and event["observation"]["is_error"] is True:
                 rejected = True

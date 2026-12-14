@@ -75,6 +75,8 @@ def save_model_usage(llm, provider, output, sdk_turns):
         **({"final_submission_dispatch": llm._submission_dispatch} if getattr(llm, "_final_submission", False) else {}),
         "writer_thinking": provider.writer_thinking,
         "chat_dispatches": getattr(llm, "_chat_dispatches", []),
+        **({"responses_dispatches": llm._responses_dispatches}
+           if getattr(llm, "_responses_dispatches", None) else {}),
         "calls": [row.model_dump(mode="json") for row in usage],
         "reported_token_totals": totals, "usage_complete": complete,
         "dispatch_limit": llm._call_limit, "dispatch_count": len(llm._dispatches),

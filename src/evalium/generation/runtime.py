@@ -124,6 +124,7 @@ def create_conversation(
     elif (study_manifest or {}).get("handoff_sha256"):
         tools.append(Tool(name=ReadyToWriteTestTool.name, params={
             "base": base, "allowed": sorted(set(task.context) | set(sandbox.changed)),
+            "counterexample": bool(study_manifest.get("counterexample_plan")),
         }))
     issue_full = getattr(task, "issue_full", "")
     if issue_full and issue_full != task.issue:

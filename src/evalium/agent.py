@@ -247,6 +247,7 @@ def generate_pair(
                             from .generation.handoff import investigate
 
                             source.agent.llm._submit_only = False
+                            source.agent.llm._stable_tools = "stable_tools" in writer_interventions
                             investigate(source, sandbox, draft_options.get("usage_context"), draft_dir, writer_interventions)
                         else:
                             propose_draft(source, sandbox, initial, direct=direct_draft and not explore, **draft_options)
@@ -256,6 +257,7 @@ def generate_pair(
                         initial(calibration_draft)
 
                 finally:
+                    source.agent.llm._stable_tools = False
                     source.agent.llm._submit_only = False
                     source.agent.llm._draft_lookup_calls = None
             if quality and initial.attempts:

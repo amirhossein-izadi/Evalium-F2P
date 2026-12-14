@@ -1,5 +1,6 @@
 """Pinned OpenHands model transport, token budgeting and stage usage ledger."""
 import json
+from hashlib import sha256
 from contextlib import contextmanager
 from contextvars import ContextVar
 from inspect import getfile
@@ -68,17 +69,25 @@ class BudgetedLLM(LLM):
     _validated_plan: dict | None = PrivateAttr(default=None)
     _draft_lookup_calls: int | None = PrivateAttr(default=None)
     _submit_only: bool = PrivateAttr(default=False)
+    _stable_tools: bool = PrivateAttr(default=False)
     _final_submission: bool = PrivateAttr(default=False)
     _submission_dispatch: int | None = PrivateAttr(default=None)
     _call_limit: int = PrivateAttr(default=TURNS * ITERATIONS_PER_TURN)
     _dispatches: list[int] = PrivateAttr(default_factory=list)
     _chat_dispatches: list[dict] = PrivateAttr(default_factory=list)
+    _responses_dispatches: list[dict] = PrivateAttr(default_factory=list)
     _dispatch_lock: Lock = PrivateAttr(default_factory=Lock)
     _blocked_reason: str | None = PrivateAttr(default=None)
 
     _submission_recoveries: list[dict] = PrivateAttr(default_factory=list)
 
     def _writer_response(self, result, tools):
+        if self._stable_tools:
+            # The catalog is a declaration, never permission. Check the entire
+            # batch before returning a single action to the SDK for execution.
+            active = {t.name for t in tools}
+            if any(c.name not in active for c in result.message.tool_calls or ()):
+                raise DispatchLimitError("inactive_phase_tool")
         if self._submit_only and (self._validated_plan is not None or self._rejected_plan_at is not None):
             if any(call.name != "submit_test" for call in result.message.tool_calls or ()):
                 raise DispatchLimitError("invalid_writing_tool")
@@ -102,19 +111,36 @@ class BudgetedLLM(LLM):
                 return result.model_copy(update={"message": message})
         return result
 
-    def generate(self, messages, tools=None, *args, **kwargs):
-        from .handoff import phase_tools
+    def _tool_views(self, messages, tools):
+        from .handoff import BOUNDARIES, LOOKUPS, phase_tools
 
-        tools = phase_tools(tools, self)
-        result = super().generate(messages, tools, *args, **kwargs)
-        return self._writer_response(result, tools)
+        active = phase_tools(tools, self)
+        if not self._stable_tools:
+            return messages, active, active
+        visible = LOOKUPS | BOUNDARIES | {"submit_test"}
+        catalog = [t for t in tools or () if t.name in visible]
+        names = {t.name for t in catalog}
+        if len(names & BOUNDARIES) != 1 or "submit_test" not in names:
+            raise DispatchLimitError("invalid_phase_catalog")
+        if self._requires_submission():
+            active = [t for t in active if t.name == "submit_test"]
+        if self._handoff_limit is not None and len(self._dispatches) + 1 == self._handoff_limit:
+            from openhands.sdk.llm.message import Message, TextContent
+            from .prompts.rendering import handoff_message
+
+            text = handoff_message("retry_plan", boundary=next(iter(names & BOUNDARIES)))
+            messages = [*messages, Message(role="user", content=[TextContent(text=text)])]
+        return messages, catalog, active
+
+    def generate(self, messages, tools=None, *args, **kwargs):
+        messages, catalog, active = self._tool_views(messages, tools)
+        result = super().generate(messages, catalog, *args, **kwargs)
+        return self._writer_response(result, active)
 
     async def agenerate(self, messages, tools=None, *args, **kwargs):
-        from .handoff import phase_tools
-
-        tools = phase_tools(tools, self)
-        result = await super().agenerate(messages, tools, *args, **kwargs)
-        return self._writer_response(result, tools)
+        messages, catalog, active = self._tool_views(messages, tools)
+        result = await super().agenerate(messages, catalog, *args, **kwargs)
+        return self._writer_response(result, active)
 
     def _transport_call(self, **kwargs):
         with model_call(self.model, self.evalium_catalog_id) as fields:
@@ -162,11 +188,16 @@ class BudgetedLLM(LLM):
             and any(t.get("function", t).get("name") == "submit_test" for t in request.get("tools") or ())
         )
 
+    def _catalog_record(self, request):
+        # Preserve declaration order. Hash the final SDK request, after filtering.
+        schema = json.dumps(request.get("tools") or [], ensure_ascii=False, separators=(",", ":"))
+        return {"tools_sha256": sha256(schema.encode()).hexdigest(), "stable_tools": self._stable_tools}
+
     def _build_responses_call_kwargs(self, *args, **kwargs):
         request = super()._build_responses_call_kwargs(*args, **kwargs)
         self._go_headers(request)
         final = self._last_writer_call(request)
-        submit_only = self._requires_submission() or final
+        submit_only = (self._requires_submission() and not self._stable_tools) or final
         if submit_only:
             request["tools"] = [t for t in request.get("tools") or [] if t.get("name") == "submit_test"]
             if len(request["tools"]) != 1:
@@ -188,7 +219,8 @@ class BudgetedLLM(LLM):
         if self.evalium_native_single_call and any(t.get("name") == "submit_test" for t in request.get("tools") or []):
             request["parallel_tool_calls"] = False
         content = json.dumps({k: request.get(k) for k in ("instructions", "input", "tools", "tool_choice")}, ensure_ascii=False)
-        self._reserve([{"role": "user", "content": content}], None, None)
+        self._reserve([{"role": "user", "content": content}], None, None,
+                      responses=self._catalog_record(request))
         if final:
             self._submission_dispatch = len(self._dispatches)
         if self.evalium_output_cap is None:
@@ -208,9 +240,12 @@ class BudgetedLLM(LLM):
                              no_provider_reasoning=self._no_provider_reasoning,
                              writer_thinking=self.evalium_writer_thinking)
         final = self._last_writer_call(request)
-        restrict_chat_tools(request, base_url=self.base_url, model=self.model, submit_only=self._requires_submission() or final,
+        submit_only = (self._requires_submission() and not self._stable_tools) or final
+        restrict_chat_tools(request, base_url=self.base_url, model=self.model, submit_only=submit_only,
                             single_tool_choice=self.evalium_single_tool_choice)
         record = chat_telemetry(request, purpose)
+        if request.get("tools"):
+            record.update(self._catalog_record(request))
         if self.evalium_native_single_call and purpose == "writer":
             request["parallel_tool_calls"] = False
             record["parallel_tool_calls"] = False
@@ -229,7 +264,7 @@ class BudgetedLLM(LLM):
             request["max_completion_tokens"] = output_cap
         return request
 
-    def _reserve(self, messages, tools, choice, *, chat=None):
+    def _reserve(self, messages, tools, choice, *, chat=None, responses=None):
         with self._dispatch_lock:
             if self._blocked_reason:
                 raise DispatchLimitError(self._blocked_reason)
@@ -250,6 +285,8 @@ class BudgetedLLM(LLM):
                 raise DispatchLimitError(self._blocked_reason)
             mark_generation_dispatch()
             self._dispatches.append(estimate)
+            if responses is not None:
+                self._responses_dispatches.append({"dispatch": len(self._dispatches), **responses})
             attempt = _attempt.get()
             if chat is not None:
                 self._chat_dispatches.append(chat)

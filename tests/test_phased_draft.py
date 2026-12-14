@@ -211,3 +211,83 @@ def test_gating_keeps_instructions_identical(tmp_path):
     opened, b, _ = run(tmp_path / "open", inputs, flags=[*FLAGS, "open_writing"])
     assert gated[1] == {"submit_test"} < opened[1]
     assert a[1]["messages"][-1] == b[1]["messages"][-1]
+
+
+CHALLENGE = dict(partial_fix="rejects equality", contrast="use the exact boundary",
+                 basis="the issue includes equality", check="entry(1) must be true")
+
+
+@pytest.mark.parametrize("challenge", [CHALLENGE, None])
+def test_counterexample_contract_round_trip(tmp_path, challenge):
+    flags = [*FLAGS, "counterexample_plan"]
+    plan = dict(PLAN, challenge=challenge)
+    _, requests, record = run(tmp_path, [
+        ("ready_to_write_test", plan), ("submit_test", {"behavior": "Check equality", "source": "fixed"}),
+    ], flags=flags)
+    assert record["plan"] == plan
+    assert "weakest" in str(requests[1]["messages"][-1])
+    assert "challenge" in str(requests[0]["tools"])
+    audit(tmp_path, flags)
+    record["plan"]["challenge"] = CHALLENGE if challenge is None else None
+    (tmp_path / "draft/handoff.json").write_text(json.dumps(record))
+    with pytest.raises(ValueError):
+        audit(tmp_path, flags)
+
+
+def test_fixed_catalog_preserves_usage_and_phase_boundary(tmp_path):
+    flags = [*FLAGS, "counterexample_plan", "stable_tools"]
+    tools, requests, record = run(tmp_path, [
+        ("read_source", {"path": "lib.py"}),
+        ("ready_to_write_test", dict(PLAN, challenge=CHALLENGE)),
+        ("submit_test", {"behavior": "Check equality", "source": "fixed"}),
+    ], flags=flags)
+    assert record["status"] == "ready"
+    assert {"read_source", "ready_to_write_test", "submit_test"} <= tools[0]
+    assert all(r["tools"] == requests[0]["tools"] for r in requests)
+    assert "Finish investigation" in str(requests[1]["messages"][-1])
+    usage = json.loads((tmp_path / "draft/usage.json").read_bytes())
+    assert len({r["tools_sha256"] for r in usage["chat_dispatches"]}) == 1
+    audit(tmp_path, flags)
+
+
+def test_declaration_never_grants_early_submission(tmp_path):
+    _, _, record = run(tmp_path, [("submit_test", {"behavior": "Check equality", "source": "fixed"})],
+                       flags=[*FLAGS, "stable_tools"])
+    assert not (tmp_path / "draft/screening.json").exists()
+    assert record["status"] == "no_valid_plan"
+
+
+def test_inactive_tool_in_first_write_spends_remaining_call_on_submit_only(tmp_path):
+    flags = [*FLAGS, "stable_tools"]
+    tools, _, record = run(tmp_path, [
+        ("read_source", {"path": "lib.py"}),
+        ("ready_to_write_test", PLAN),
+        ("read_source", {"path": "lib.py"}),
+        ("submit_test", {"behavior": "Check equality", "source": "fixed"}),
+    ], flags=flags)
+    assert record["status"] == "ready"
+    assert len(tools) == 4 and tools[-1] == {"submit_test"}
+    usage = json.loads((tmp_path / "draft/usage.json").read_bytes())
+    assert usage["dispatch_count"] == usage["dispatch_limit"] == 4
+    assert sum(t["tool_actions"].get("read_source", 0) for t in usage["sdk_turns"]) == 1
+    assert (tmp_path / "draft/screening.json").exists()
+    audit(tmp_path, flags)
+
+
+def test_inactive_batch_retry_never_grants_a_second_lookup(tmp_path):
+    flags = [*FLAGS, "stable_tools"]
+    tools, _, _ = run(tmp_path, [
+        ("ready_to_write_test", PLAN),
+        ("read_source", {"path": "lib.py"}),
+        ("read_source", {"path": "lib.py"}),
+    ], flags=flags, calls=6)
+    assert len(tools) == 3 and tools[-1] == {"submit_test"}
+    assert not (tmp_path / "draft/screening.json").exists()
+    usage = json.loads((tmp_path / "draft/usage.json").read_bytes())
+    assert not any(t["tool_actions"].get("read_source") for t in usage["sdk_turns"])
+    audit(tmp_path, flags)
+
+
+def test_structured_plan_required_for_challenge():
+    with pytest.raises(ValueError):
+        validate_draft_policy([*FLAGS, "phase_only", "counterexample_plan"], "grounded_v3", 6)

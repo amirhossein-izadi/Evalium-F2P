@@ -212,6 +212,8 @@ def prompt_manifest(profile: PromptProfile, refinement_protocol="legacy", judge=
     if "phased_draft" in writer_interventions:
         manifest["phase_only"] = "phase_only" in writer_interventions
         manifest["open_writing"] = "open_writing" in writer_interventions
+        manifest["counterexample_plan"] = "counterexample_plan" in writer_interventions
+        manifest["stable_tools"] = "stable_tools" in writer_interventions
         manifest["handoff_sha256"] = {
             name: sha256(files("evalium").joinpath(name).read_bytes()).hexdigest()
             for name in ("generation/handoff.py", "generation/model.py", "generation/runtime.py", "agent.py")

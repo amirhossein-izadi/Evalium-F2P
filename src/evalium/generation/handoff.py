@@ -5,8 +5,10 @@ from pathlib import Path
 from typing import Annotated
 
 from openhands.sdk import Action, ToolDefinition
+from openhands.sdk.event import ActionEvent
+from openhands.sdk.event.conversation_error import ConversationErrorEvent
 from openhands.sdk.tool import ToolExecutor
-from pydantic import Field, StringConstraints
+from pydantic import BaseModel, Field, StringConstraints
 
 from .tools.base_examples import BaseExamples, corpus_for
 from .tools.feedback import Feedback
@@ -25,6 +27,25 @@ class ReadyToWriteTest(Action):
     trigger: Text = Field(description="Public entry point, input and setup needed to reach the behavior")
     references: list[Text] = Field(max_length=5, description="Exact base test file paths consulted, [] if none")
     assertions: Text = Field(description="Distinguishing check and permitted alternative outcomes")
+
+
+class Challenge(BaseModel):
+    partial_fix: Text = Field(description="Plausible incomplete behavior that passes the primary example")
+    contrast: Text = Field(description="Small input change or independent observable that exposes the gap")
+    basis: Text = Field(description="Issue statement or existing public contract supporting this expectation")
+    check: Text = Field(description="Weakest assertion that rejects this incomplete fix")
+
+
+class CounterexamplePlan(ReadyToWriteTest):
+    challenge: Challenge | None = Field(default=None, description="One evidence-backed contrast, or null when unsupported")
+
+
+def plan_fields(action, counterexample):
+    cls = CounterexamplePlan if counterexample else ReadyToWriteTest
+    keys = set(ReadyToWriteTest.__annotations__)
+    if counterexample:
+        keys.add("challenge")
+    return cls(**{key: action[key] for key in keys if key in action}).model_dump(mode="json", include=keys)
 
 
 def canonical_plan(fields):
@@ -72,7 +93,7 @@ class RecordPlan(ToolExecutor):
         model = conversation.agent.llm
         if model._handoff_limit is None or model._validated_plan is not None:
             return Feedback(is_error=True, payload="Investigation is closed.")
-        raw = action.model_dump(mode="json", include=set(ReadyToWriteTest.__annotations__))
+        raw = plan_fields(action.model_dump(mode="json"), isinstance(action, CounterexamplePlan))
         model._rejected_plan_at = len(model._dispatches)
         try:
             plan = canonical_plan(raw)
@@ -97,9 +118,10 @@ class ReadyToWriteTestTool(ToolDefinition[ReadyToWriteTest, Feedback]):
     ends_turn = True
 
     @classmethod
-    def create(cls, conv_state, base, allowed):
+    def create(cls, conv_state, base, allowed, counterexample=False):
         return [cls(description="Finish investigation with a plan grounded in the public issue and base evidence.",
-                    action_type=ReadyToWriteTest, observation_type=Feedback, executor=RecordPlan(base, allowed))]
+                    action_type=CounterexamplePlan if counterexample else ReadyToWriteTest,
+                    observation_type=Feedback, executor=RecordPlan(base, allowed))]
 
 
 def phase_tools(tools, model):
@@ -120,10 +142,13 @@ def phase_tools(tools, model):
     return [t for t in tools if t.name in BOUNDARIES or (not last and t.name in LOOKUPS)]
 
 
-def writing_instruction(status):
+def writing_instruction(status, flags=()):
     from .prompts.rendering import handoff_message
     key = "write_fallback" if status == "fallback" else "write_from_plan"
-    return handoff_message(key)
+    text = handoff_message(key)
+    if status == "ready" and "counterexample_plan" in flags:
+        text += handoff_message("apply_challenge")
+    return text
 
 
 def investigate(conversation, sandbox, usage, output, flags):
@@ -139,6 +164,10 @@ def investigate(conversation, sandbox, usage, output, flags):
     boundary = TRANSITION if transition else HANDOFF
     prompt = render("investigate", issue=sandbox.case.instance.issue, patch=sandbox.case.patch,
                     calls=limit, boundary=boundary)
+    if "counterexample_plan" in flags:
+        prompt += render("challenge")
+    if "stable_tools" in flags:
+        prompt += render("window", boundary=boundary)
     if usage is not None:
         prompt += "\n" + draft_usage_guidance(usage)
     try:
@@ -164,6 +193,19 @@ def investigate(conversation, sandbox, usage, output, flags):
     model._submit_only = not open_tools or status == "fallback"
     if not model._submit_only:
         model._draft_lookup_calls = limit
-    conversation.send_message(writing_instruction(status))
-    run_turn(conversation)
+    conversation.send_message(writing_instruction(status, flags))
+    start = len(conversation.state.events)
+    used = len(model._dispatches)
+    ok = run_turn(conversation)
+    if (not ok and model._stable_tools and model._submit_only
+            and used + 1 == len(model._dispatches) < model._call_limit):
+        # Only a rejected batch on the first writing request is safe to retry.
+        # It reached the provider but no tool ran. Charge both calls normally.
+        events = conversation.state.events[start:]
+        if (events and isinstance(events[-1], ConversationErrorEvent)
+                and events[-1].detail == "inactive_phase_tool"
+                and not any(isinstance(e, ActionEvent) for e in events)):
+            model._stable_tools = False
+            conversation.send_message(render("retry_submit"))
+            run_turn(conversation)
     return True

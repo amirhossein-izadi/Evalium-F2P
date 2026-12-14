@@ -9,6 +9,23 @@ $patch'''
 
 retry_plan = '''Finish investigation using the required fields. Call $boundary now.'''
 
+retry_submit = '''The previous batch was rejected before execution. Investigation is over.
+Use the existing evidence. Call submit_test once now with the complete test and behavior.'''
+
+challenge = '''
+Consider one plausible incomplete fix that passes the obvious example. Seek the smallest public
+input or preserved effect that distinguishes it. Ground both expectations in the issue or an
+existing public contract. If no additional constraint is supported, set challenge to null.'''
+
+apply_challenge = '''
+Keep the primary reproduction. If supported and feasible, turn the plan's challenge into a
+second check in that same method, using the weakest sufficient property. A hypothesis is not
+evidence. Drop it if it would constrain unspecified behavior or jeopardize the primary test.'''
+
+window = '''
+The tool list stays visible. In this phase only lookups and $boundary are usable.
+On the final investigation call only $boundary is usable. Never submit during investigation.'''
+
 write_from_plan = '''
 Investigation is complete. Use the public setup evidence and use the issue as the oracle.
 Submit one standalone unittest file with exactly one test method and a behavior contract via submit_test.
