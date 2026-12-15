@@ -4,7 +4,7 @@ from ..case import sha
 from ..generation.draft_quality import body_reach
 from ..generation.failure_repair import repair_evidence
 from ..generation.repair_loop import repair_prompt
-from ..generation.repair_progress import blocked_access, checkpoint, progress_note
+from ..generation.repair_progress import blocked_access, checkpoint, progress_note, trivial_submission
 
 
 def verify_iterations(record, rows, anchor, usage, limit, traces, *, prerequisites, setup_probe=False, progress=False, stage=None, teardown=False, retain_trigger=False):
@@ -77,6 +77,18 @@ def verify_iterations(record, rows, anchor, usage, limit, traces, *, prerequisit
         if (step["prompt_sha256"] != sha(prompt.encode()) or message.get("role") != "user"
                 or [part.get("text") for part in message["content"]] != [prompt]):
             raise ValueError("mismatched repair prompt")
+        if progress:
+            submissions = [e["action"]["source"] for e in events[start:start + turn["event_count"]]
+                           if e["kind"] == "ActionEvent" and e.get("tool_name") == "submit_test"]
+            if "trivial" in step or (len(submissions) == 1 and trivial_submission(submissions[0])):
+                if (len(submissions) != 1 or not trivial_submission(submissions[0])
+                        or sha(submissions[0].encode()) != step.get("trivial")
+                        or "duplicate" in step or turn.get("model_timeout")
+                        or step["calls"] != 1 or step["output"] is not None):
+                    raise ValueError("unverified trivial submission")
+                continue
+        elif "trivial" in step:
+            raise ValueError("unexpected trivial submission")
         if "duplicate" in step:
             digest = step["duplicate"]
             if (not progress or repeated or step["calls"] != 1 or step["output"] is not None

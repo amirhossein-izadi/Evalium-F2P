@@ -33,13 +33,20 @@ def _placeholder(row, stage):
     source = (stage / row["artifact"]).read_bytes()
     if sha(source) != row["sha256"]:
         raise ValueError("repair source digest mismatch")
+    return trivial_submission(source.decode(errors="surrogateescape"))
+
+
+def trivial_submission(source):
+    """Reject only provably inert files. Unknown syntax goes to the verifier."""
     try:
-        return _bare_test(ast.parse(source.decode()))
+        return _bare_test(ast.parse(source))
     except (SyntaxError, RecursionError, UnicodeError):
         return False
 
 
 def _bare_test(tree):
+    if len(tree.body) == 1:
+        return ast.unparse(tree.body[0]) in {"pass", "...", "placeholder"}
     # Standard unittest entry points are not run during test discovery.
     if (len(tree.body) == 3 and isinstance(tree.body[-1], ast.If)
             and ast.unparse(tree.body[-1].test) == "__name__ == '__main__'"
@@ -58,7 +65,15 @@ def _bare_test(tree):
             or not method.name.startswith("test") or ast.unparse(method.args) != "self"
             or method.returns or len(method.body) != 1):
         return False
-    return ast.unparse(method.body[0]) in {"pass", "assert True", "self.assertTrue(True)", "self.assertFalse(False)"}
+    stmt = method.body[0]
+    if ast.unparse(stmt) in {"pass", "assert True", "self.assertTrue(True)", "self.assertFalse(False)"}:
+        return True
+    if isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Call):
+        call = stmt.value
+        if (ast.unparse(call.func) in {"self.assertEqual", "self.assertIs"} and not call.keywords
+                and len(call.args) == 2 and all(isinstance(arg, ast.Constant) for arg in call.args)):
+            return ast.dump(call.args[0]) == ast.dump(call.args[1])
+    return False
 
 
 def checkpoint(anchor, candidate, *, stage=None):

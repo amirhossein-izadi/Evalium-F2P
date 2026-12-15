@@ -45,14 +45,27 @@ _IN_MESSAGE = re.compile(
     r"(?:(?<![\w/.-])|(?<=(?<!\\)\\[nrt]))(" + _TEMP_ROOT + r")(/[\w./-]*)", re.ASCII,
 )
 _temp_directories = set()
+_temp_files = set()
+# Keep the suffix and the caller's prefix. Never infer a temp file from
+# its spelling alone, even when it looks like a default tempfile name.
+_FILE = re.compile(_TEMP_ROOT + r"((?:\.[a-zA-Z0-9_-]+)*)", re.ASCII)
+_FILE_TOKEN = re.compile(
+    r"(?:(?<![\w/.-])|(?<=(?<!\\)\\[nrt]))(?:/tmp/)?[\w.-]+(?![\w/.-])", re.ASCII,
+)
 
 
 def track_temp_directory(event, args):
     """Collect named tempfile events only in the one-observation worker."""
-    if event != "tempfile.mkdtemp" or len(args) != 1 or len(_temp_directories) >= 1024:
+    if event not in ("tempfile.mkdtemp", "tempfile.mkstemp") or len(args) != 1:
         return
     path = args[0]
     if type(path) is not str or len(path) > 255:
+        return
+    if event == "tempfile.mkstemp":
+        if len(_temp_files) < 1024 and _FILE.fullmatch(path):
+            _temp_files.add(path)
+        return
+    if len(_temp_directories) >= 1024:
         return
     parent, _, leaf = path.rpartition("/")
     if _NAMED_TEMP.fullmatch(path) or (parent in _temp_directories and _NESTED_TEMP.fullmatch(leaf)):
@@ -95,9 +108,30 @@ def _named_temp_paths(message):
     return "named-temp-v1\0" + result if aliases else message
 
 
+def _observed_files(message):
+    """Bind basename/module aliases only to a full path in this diagnostic."""
+    names = {}
+    for match in _FILE_TOKEN.finditer(message):
+        path = match.group()
+        if path not in _temp_files or path in names:
+            continue
+        prefix, suffix = _FILE.fullmatch(path).groups()
+        stem = path[5:len(path) - len(suffix)]
+        marker = prefix + "<file-%d>" % len(names)
+        names[path] = "/tmp/" + marker + suffix
+        for name, value in ((stem, marker), (stem + suffix, marker + suffix)):
+            if names.setdefault(name, value) != value:
+                names[name] = None  # ambiguous shorthand
+    if not names:
+        return message
+    return "temp-file-v1\0" + _FILE_TOKEN.sub(lambda m: names.get(m.group()) or m.group(), message)
+
+
 def failure_fingerprint(message):
     """Hash the complete exception message and notes before display clipping."""
     canonical = normalize_temp_paths(message.rstrip("\r\n"))
+    if _temp_files and "/tmp/" in canonical:
+        canonical = _observed_files(canonical)
     if _temp_directories and "/tmp/" in canonical:
         canonical = _named_temp_paths(canonical)
     if _ADDRESS.search(canonical):

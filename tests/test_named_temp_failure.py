@@ -73,3 +73,41 @@ def test_nested_temp_paths_require_a_complete_observed_chain(monkeypatch):
     sibling = left[:-1] + "8"
     failure_paths.track_temp_directory("tempfile.mkdtemp", (sibling,))
     assert fp(left + "/x " + left + "/y") != fp(left + "/x " + sibling + "/y")
+
+
+def test_registered_file_aliases_preserve_diagnostic_and_identity(monkeypatch):
+    monkeypatch.setattr(failure_paths, "_temp_files", set())
+    fp = failure_paths.failure_fingerprint
+    a, b = "tmp2xk7f71_", "tmp4321abcd"
+    def message(name):
+        return repr("Module " + name + "\n/tmp/" + name + ".py:3:0: W0611: unused abc\n")
+    left, right = message(a), message(b)
+    assert fp(left) != fp(right)
+    for stem in (a, b):
+        for ext in (".py", ".txt"):
+            failure_paths.track_temp_directory("tempfile.mkstemp", ("/tmp/" + stem + ext,))
+    assert fp(left) == fp(right)
+    for old, new in ((":3:", ":4:"), ("W0611", "W0612"), ("abc", "xyz"),
+                     (".py", ".txt"), (".py", ".pyc"), ("/tmp/", "/repo/tmp/")):
+        assert fp(left) != fp(right.replace(old, new))
+    assert fp(left + left) != fp(left + right)
+    assert fp(left) != fp(right.replace("Module " + b, "Module " + a))
+    assert fp(a) != fp(b)
+    assert fp(left+" /other/"+a) != fp(right+" /other/"+b)
+    assert fp(left+" /tmp/"+a+".txt") != fp(right+" /tmp/"+b+".txt")
+    assert fp("/tmp/"+a+".py.bad") != fp("/tmp/"+b+".py.bad")
+
+
+def test_real_named_file_and_module_are_stable_across_processes():
+    import subprocess
+    import sys
+
+    code = """
+import os, sys, tempfile
+from evalium.failure_paths import failure_fingerprint, track_temp_directory
+sys.addaudithook(track_temp_directory)
+with tempfile.NamedTemporaryFile(dir='/tmp', suffix='.py') as f:
+    name = os.path.basename(f.name)[:-3]
+    print(failure_fingerprint(repr('Module ' + name + '\\n' + f.name + ':4:8: error')))
+"""
+    assert len({subprocess.check_output([sys.executable, "-c", code]) for _ in range(2)}) == 1

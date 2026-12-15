@@ -55,6 +55,8 @@ class CandidateReviewer(ToolExecutor):
         self.deduplicate = False
         self.last_duplicate = None
         self.public_only = False
+        self.reject_trivial = False
+        self.last_trivial = None
 
     def _private_feedback(self, source):
         if self.public_only:
@@ -72,11 +74,21 @@ class CandidateReviewer(ToolExecutor):
     @span("tool.submit_test")
     def __call__(self, action: SubmitTest, conversation=None) -> Feedback:
         self.last_duplicate = None
+        self.last_trivial = None
         if len(self.attempts) >= self.limit:
             return Feedback(payload="The candidate submission limit has been reached.")
         if rejected := self._private_feedback(action.source):
             return rejected
         candidate = action.source.encode()
+        if self.reject_trivial:
+            from ..repair_progress import trivial_submission
+
+            if trivial_submission(action.source):
+                self.last_trivial = sha(candidate)
+                return Feedback(payload=json.dumps({
+                    "screened": False, "trivial": self.last_trivial,
+                    "repair": "No project behavior. Repair the last substantive test, keeping its issue assertion.",
+                }))
         if self.deduplicate:
             digest = sha(candidate)
             for previous in self.attempts:

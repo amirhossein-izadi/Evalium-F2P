@@ -39,6 +39,28 @@ def test_only_strict_measured_improvement_replaces_working_setup():
     assert checkpoint(better, a) is better
 
 
+DUMMY = """import unittest
+class T(unittest.TestCase):
+    def test_probe(self):
+        self.assertTrue(True)
+"""
+
+
+def test_only_inert_scaffolds_are_rejected():
+    from evalium.generation.repair_progress import trivial_submission
+
+    assert trivial_submission("placeholder")
+    assert trivial_submission(DUMMY)
+    assert trivial_submission(DUMMY + 'if __name__ == "__main__": unittest.main()')
+    assert trivial_submission(DUMMY.replace("self.assertTrue(True)", "self.assertEqual(1, 1)"))
+    for change in ("self.assertEqual(1, 2)", "self.assertTrue(fn())", "fn(); assert True",
+                   "self.assertEqual(fn(), fn())", "with self.assertRaises(ValueError): fn()"):
+        assert not trivial_submission(DUMMY.replace("self.assertTrue(True)", change))
+    assert not trivial_submission("import project\n" + DUMMY)
+    assert not trivial_submission(DUMMY.replace("    def test", "    def setUp(self): fn()\n    def test"))
+    assert not trivial_submission("def invalid(")
+
+
 def test_progress_is_a_separate_registered_policy():
     with pytest.raises(ValueError, match="requires iterative"):
         generation_arms(writer_interventions=["progress_repair"], refinement_protocol="matched")
@@ -54,6 +76,15 @@ def test_progress_is_a_separate_registered_policy():
     (5, False, False), (6, False, False), (4, False, True),
 ])
 def test_checkpoint_survives_regression_and_is_bound_to_both_forks(tmp_path, limit, timeout, probe):
+    run_checkpoint(tmp_path, limit, timeout, probe)
+
+
+@pytest.mark.parametrize("limit", [4, 5])
+def test_rejected_placeholder_is_charged_and_next_attempt_uses_real_parent(tmp_path, limit):
+    run_checkpoint(tmp_path, limit, False, False, trivial=True)
+
+
+def run_checkpoint(tmp_path, limit, timeout, probe, trivial=False):
     from litellm import Timeout
 
     case = Case(Instance.load(INSTANCE), tmp_path, tmp_path, tmp_path, "")
@@ -67,13 +98,19 @@ def test_checkpoint_survives_regression_and_is_bound_to_both_forks(tmp_path, lim
     if limit in (5, 6):
         submissions = ["initial", "working_setup", "broken_again", "broken_again",
                        "behavioral" if limit == 5 else "broken_again"]
+    if trivial:
+        submissions = ["initial", "working_setup", "broken_again", DUMMY, "behavioral"]
     sent = []
 
     def respond(**kw):
         draft = {tool["function"]["name"] for tool in kw["tools"]} == {"submit_test"}
         code = submissions[len(sent)] if draft else "revision"
         if draft and len(sent) == 4:
-            assert "byte-identical" in str(kw["messages"][-1])
+            last = str(kw["messages"][-1])
+            if trivial:
+                assert "retry_trivial" not in last and "remaining" not in last
+            else:
+                assert "byte-identical" in last
         if code == "behavioral":
             last = str(kw["messages"][-1])
             assert "working_setup" in last and "discarded edit" in last
@@ -89,6 +126,7 @@ def test_checkpoint_survives_regression_and_is_bound_to_both_forks(tmp_path, lim
                              usage=dict(prompt_tokens=40, completion_tokens=10))
 
     def verify(data, repeats):
+        assert data != DUMMY.encode()
         result = example(data.decode(), eligible=())
         if data == b"behavioral":
             result.update(behavioral_candidate=True, stable_flip=True)
@@ -109,6 +147,18 @@ def test_checkpoint_survives_regression_and_is_bound_to_both_forks(tmp_path, lim
     ledger = tmp_path / "draft/draft-quality.json"
     record = json.loads(ledger.read_bytes())
     assert record["extra_dispatches"] == min(limit - 1, 4)
+    if trivial:
+        if limit == 5:
+            assert record["steps"][2]["prompt_sha256"] == record["steps"][3]["prompt_sha256"]
+        assert record["steps"][2]["trivial"] == sha(DUMMY.encode())
+        assert len(record["attempts"]) == limit - 1
+        assert record["stop"] == ("behavioral" if limit == 5 else "budget_exhausted")
+        assert record["anchor_sha256"] == sha(b"behavioral" if limit == 5 else b"working_setup")
+        assert not _draft_quality_errors(tmp_path, arms, limit, iterative=True, progress=True)
+        record["steps"][2]["trivial"] = sha(b"fake")
+        ledger.write_text(json.dumps(record))
+        assert _draft_quality_errors(tmp_path, arms, limit, iterative=True, progress=True)
+        return
     if limit in (5, 6):
         assert record["steps"][2]["duplicate"] == sha(b"broken_again")
         assert record["attempts"].count(sha(b"broken_again")) == 1

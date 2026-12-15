@@ -146,6 +146,8 @@ def repair_loop(conversation, reviewer, anchor, *, mechanical, prerequisites, ap
         steps.append(step)
         before = len(llm._dispatches)
         reviewer.last_duplicate = None
+        reviewer.last_trivial = None
+        reviewer.reject_trivial = progress
         try:
             _retry_once(conversation, reviewer, prompt)
         except (LLMTimeoutError, ConversationRunError) as exc:
@@ -156,8 +158,13 @@ def repair_loop(conversation, reviewer, anchor, *, mechanical, prerequisites, ap
             stop = "model_timeout"
             step.update(calls=1, output=None)
             break
+        finally:
+            reviewer.reject_trivial = False
         step.update(calls=len(llm._dispatches) - before,
                     output=None if attempts[-1] is row else attempts[-1]["sha256"])
+        if progress and step["calls"] == 1 and not step["output"] and reviewer.last_trivial:
+            step["trivial"] = reviewer.last_trivial
+            continue
         if (progress and step["calls"] == 1 and not step["output"] and reviewer.last_duplicate
                 and not repeated and len(llm._dispatches) < llm._call_limit):
             repeated = step["duplicate"] = reviewer.last_duplicate
