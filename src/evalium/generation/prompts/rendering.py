@@ -174,6 +174,8 @@ def prompt_manifest(profile: PromptProfile, refinement_protocol="legacy", judge=
         names.append("iterative_repair.toml")
     if "observable_repair" in writer_interventions:
         names.append("observable_repair.toml")
+    if "joint_repair" in writer_interventions:
+        names.append("joint_repair.toml")
     if "retain_trigger" in writer_interventions:
         names.append("retain_trigger.md")
     if "explore_draft" in writer_interventions:
@@ -270,6 +272,9 @@ def prompt_manifest(profile: PromptProfile, refinement_protocol="legacy", judge=
     if "observable_repair" in writer_interventions:
         module = files("evalium.generation").joinpath("observable_repair.py")
         manifest["observable_repair_sha256"] = sha256(module.read_bytes()).hexdigest()
+    if "joint_repair" in writer_interventions:
+        module = files("evalium.generation").joinpath("joint_repair.py")
+        manifest["joint_repair_sha256"] = sha256(module.read_bytes()).hexdigest()
     if "restore_teardown" in writer_interventions:
         module = files("evalium.generation").joinpath("teardown.py")
         manifest["restore_teardown_sha256"] = sha256(module.read_bytes()).hexdigest()

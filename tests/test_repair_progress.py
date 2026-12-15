@@ -84,7 +84,13 @@ def test_rejected_placeholder_is_charged_and_next_attempt_uses_real_parent(tmp_p
     run_checkpoint(tmp_path, limit, False, False, trivial=True)
 
 
-def run_checkpoint(tmp_path, limit, timeout, probe, trivial=False):
+@pytest.mark.parametrize("limit", [4, 5])
+@pytest.mark.parametrize("reason", ["short", "json"])
+def test_invalid_submission_consumes_one_opportunity_and_restores_checkpoint(tmp_path, limit, reason):
+    run_checkpoint(tmp_path, limit, False, False, invalid=reason)
+
+
+def run_checkpoint(tmp_path, limit, timeout, probe, trivial=False, invalid=False):
     from litellm import Timeout
 
     case = Case(Instance.load(INSTANCE), tmp_path, tmp_path, tmp_path, "")
@@ -100,6 +106,9 @@ def run_checkpoint(tmp_path, limit, timeout, probe, trivial=False):
                        "behavioral" if limit == 5 else "broken_again"]
     if trivial:
         submissions = ["initial", "working_setup", "broken_again", DUMMY, "behavioral"]
+    if invalid:
+        flags.extend(["observable_repair", "joint_repair"])
+        submissions = ["initial", "working_setup", "broken_again", "invalid", "behavioral"]
     sent = []
 
     def respond(**kw):
@@ -107,7 +116,9 @@ def run_checkpoint(tmp_path, limit, timeout, probe, trivial=False):
         code = submissions[len(sent)] if draft else "revision"
         if draft and len(sent) == 4:
             last = str(kw["messages"][-1])
-            if trivial:
+            if invalid:
+                assert "rejected before execution" in last and "behavior" in last
+            elif trivial:
                 assert "retry_trivial" not in last and "remaining" not in last
             else:
                 assert "byte-identical" in last
@@ -119,14 +130,16 @@ def run_checkpoint(tmp_path, limit, timeout, probe, trivial=False):
                 raise Timeout(message="timeout", model="gpt-4o-mini", llm_provider="openai")
         if draft:
             sent.append(code)
-        args = json.dumps(dict(source=code, behavior="exercise public behavior"))
+        args = json.dumps(dict(source=code, behavior="probe" if code == "invalid" else "exercise public behavior"))
+        if code == "invalid" and invalid == "json":
+            args = '{"source": "unterminated'
         action = dict(id=f"c{len(sent)}", type="function", function=dict(name="submit_test", arguments=args))
         msg = dict(role="assistant", content=None, tool_calls=[action])
         return ModelResponse(id="fixture", choices=[dict(message=msg, finish_reason="tool_calls")],
                              usage=dict(prompt_tokens=40, completion_tokens=10))
 
     def verify(data, repeats):
-        assert data != DUMMY.encode()
+        assert data not in (b"invalid", DUMMY.encode())
         result = example(data.decode(), eligible=())
         if data == b"behavioral":
             result.update(behavioral_candidate=True, stable_flip=True)
@@ -147,6 +160,22 @@ def run_checkpoint(tmp_path, limit, timeout, probe, trivial=False):
     ledger = tmp_path / "draft/draft-quality.json"
     record = json.loads(ledger.read_bytes())
     assert record["extra_dispatches"] == min(limit - 1, 4)
+    if invalid:
+        bad = record["steps"][2]["invalid_submission"]
+        if invalid == "json":
+            assert bad["malformed_json"] and bad["fields"] == []
+        else:
+            assert bad["fields"] == ["behavior"]
+        assert len(record["attempts"]) == limit - 1
+        assert record["stop"] == ("behavioral" if limit == 5 else "budget_exhausted")
+        if limit == 5:
+            assert record["steps"][3]["retry_invalid"] == bad
+        options = dict(iterative=True, progress=True, observable_repair=True, joint_repair=True)
+        assert not _draft_quality_errors(tmp_path, arms, limit, **options)
+        bad["arguments_sha256"] = sha(b"fake")
+        ledger.write_text(json.dumps(record))
+        assert _draft_quality_errors(tmp_path, arms, limit, **options)
+        return
     if trivial:
         if limit == 5:
             assert record["steps"][2]["prompt_sha256"] == record["steps"][3]["prompt_sha256"]

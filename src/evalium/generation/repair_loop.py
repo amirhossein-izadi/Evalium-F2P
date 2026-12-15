@@ -24,6 +24,16 @@ def repair_prompt(step, *, restore=None):
     if progress := step.get("progress"):
         policy = tomllib.loads(assets.joinpath("repair_progress.toml").read_text())
         parts = [policy["repair"], json.dumps(progress, sort_keys=True)]
+        if "joint" in step or "retry_invalid" in step:
+            rules = tomllib.loads(assets.joinpath("joint_repair.toml").read_text())
+            if "retry_invalid" in step:
+                fields = ", ".join(step["retry_invalid"]["fields"]) or "the tool arguments"
+                parts.append(rules["retry"].format(fields=fields))
+            joint = step.get("joint", {})
+            for key, rule in (("check", "pair"), ("defaults", "defaults"), ("before_failure", "earlier"),
+                              ("related", "related"), ("changed_from_first", "changed")):
+                if joint.get(key):
+                    parts.append(rules[rule].format(**joint))
         if blocked := progress.get("blocked_access"):
             parts.append(policy["blocked"])
             if blocked["in_finally"]:
@@ -105,7 +115,8 @@ def _step(reviewer, row, evidence, *, after_import, prerequisites, api_contracts
 
 
 def repair_loop(conversation, reviewer, anchor, *, mechanical, prerequisites, api_contracts,
-                progress=False, teardown=False, retain_trigger=False, setup_probe=False, observable_repair=False):
+                progress=False, teardown=False, retain_trigger=False, setup_probe=False,
+                observable_repair=False, joint_repair=False):
     """The next input may change on failure. Checkpoints never receive behavioral credit."""
     llm = conversation.agent.llm
     start = len(llm._dispatches)
@@ -143,6 +154,13 @@ def repair_loop(conversation, reviewer, anchor, *, mechanical, prerequisites, ap
 
             if hint := observable_hint(reviewer.output, row, evidence):
                 step["observable"] = hint
+        if joint_repair:
+            from .joint_repair import joint_hint
+
+            if steps and "invalid_submission" in steps[-1]:
+                step["retry_invalid"] = steps[-1]["invalid_submission"]
+            if hint := joint_hint(reviewer.output, attempts[0], resume or row, step.get("observable")):
+                step["joint"] = hint
         if setup_probe and restore is None:
             from .tools.setup_probe import inspect_setup
 
@@ -180,6 +198,19 @@ def repair_loop(conversation, reviewer, anchor, *, mechanical, prerequisites, ap
                 and not repeated and len(llm._dispatches) < llm._call_limit):
             repeated = step["duplicate"] = reviewer.last_duplicate
             continue
+        if joint_repair and step["calls"] == 1 and not step["output"]:
+            from .joint_repair import rejected_submit
+
+            turn = conversation.agent._sdk_turns[-1]
+            first = turn["start_event_index"]
+            events = conversation.state.events[first:first + turn["event_count"]]
+            if invalid := rejected_submit([e.model_dump(mode="json", exclude_none=True) for e in events]):
+                # The SDK may have tried a second call under the temporary
+                # one-call ceiling. The rejected call remains fully charged.
+                if llm._blocked_reason == "dispatch_limit" and len(llm._dispatches) < llm._call_limit:
+                    llm._blocked_reason = None
+                step["invalid_submission"] = invalid
+                continue
         if step["calls"] != 1 or not step["output"]:
             stop = "no_new_submission"
             break

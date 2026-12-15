@@ -88,3 +88,48 @@ def test_audit_recomputes_the_hint_from_the_screened_file(tmp_path):
     step["observable"]["focus"] = "types"
     with pytest.raises(ValueError, match="inconsistent observable"):
         verify_iterations(*args, observable_repair=True, **kwargs)
+
+
+def test_joint_repair_traces_input_and_retains_other_outputs(tmp_path):
+    from evalium.generation.joint_repair import joint_hint
+
+    first, ev = draft(tmp_path, "self.assertTrue(output.ready)\n        "
+                      "self.assertEqual(output.text, 12345)\n        self.assertTrue(output.offset)", line=5)
+    trace = joint_hint(tmp_path, first, first, observable_hint(tmp_path, first, ev))
+    assert trace == dict(check=5, calls=[3], defaults=True, before_failure=[4], related=[4, 6])
+    prompt = repair_prompt(dict(after_import=False, evidence=ev, progress={"earlier_outcomes": 1}, joint=trace))
+    assert "L5" in prompt and "12345" not in prompt
+    new = (tmp_path / first["artifact"]).read_text().splitlines()
+    new = "\n".join(new[:5]).replace("api()", "api(mode=1)").encode()
+    (tmp_path / "new.py").write_bytes(new)
+    row = dict(first, artifact="new.py", sha256=sha(new))
+    trace = joint_hint(tmp_path, first, row, observable_hint(tmp_path, row, ev))
+    assert trace["changed_from_first"] == [6] and not trace["defaults"]
+    with pytest.raises(ValueError, match="digest"):
+        joint_hint(tmp_path, first, dict(row, sha256="bad"), None)
+
+
+def test_joint_policy_requires_observable_repair():
+    with pytest.raises(ValueError, match="requires observable_repair"):
+        generation_arms(writer_interventions=["joint_repair"])
+    manifest = prompt_manifest("testing", "matched", writer_interventions=[
+        "progress_repair", "observable_repair", "joint_repair"])
+    assert "joint_repair.toml" in manifest["asset_sha256"] and manifest["joint_repair_sha256"]
+
+
+def test_invalid_tool_evidence_needs_one_unexecuted_linked_call():
+    from evalium.generation.joint_repair import rejected_submit
+
+    call = dict(kind="ActionEvent", tool_name="submit_test", tool_call_id="a", tool_call={"arguments": "private"})
+    error = dict(kind="AgentErrorEvent", tool_name="submit_test", tool_call_id="a",
+                 validation_errors=[{"loc": ["behavior"]}, {"loc": ["private"]}])
+    assert rejected_submit([call, error]) == {"arguments_sha256": sha(b"private"), "fields": ["behavior"]}
+    assert not rejected_submit([call, dict(error, tool_call_id="b")])
+    assert not rejected_submit([call, error, call])
+    assert not rejected_submit([error, call])
+    assert not rejected_submit([dict(call, tool_call={"arguments": "private", "id": "b"}), error])
+    malformed = dict(error, validation_errors=None)
+    assert rejected_submit([call, malformed])["malformed_json"]
+    assert not rejected_submit([dict(call, tool_call={"arguments": "{}"}), malformed])
+    assert not rejected_submit([dict(call, action={"source": "file"}), error])
+    assert not rejected_submit([call, error, {"kind": "ObservationEvent"}])

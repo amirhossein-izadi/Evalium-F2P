@@ -1,0 +1,6 @@
+pair = """Choose the stimulus and assertion together. Trace call lines {calls} to check L{check}. Pick an issue-supported input for which a plausible partial fix still gives the wrong public result. Assert that difference with an independent expectation. Keep the original case as a control when valid."""
+defaults = """If the issue concerns a default, also exercise an explicit non-default argument where supported. Check the corresponding result in both cases."""
+earlier = """Preserve checks before the failing assertion (lines {before_failure}) and their inputs. Change only what the contract contradicts."""
+related = """Keep distinct consequences at lines {related} even if not yet executed. Check each affected operation or output separately. Correct unsupported literals rather than dropping a case."""
+changed = """Original draft checks at lines {changed_from_first} have changed or disappeared. Restore any missing issue-backed behavior unless already covered by an equivalent check."""
+retry = """The last submit_test was rejected before execution. Correct {fields} and resubmit the complete file with source (1–10000 characters) and behavior (10–1500 characters describing setup and expected behavior)."""

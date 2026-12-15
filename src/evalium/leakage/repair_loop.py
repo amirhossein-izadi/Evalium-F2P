@@ -7,7 +7,9 @@ from ..generation.repair_loop import repair_prompt
 from ..generation.repair_progress import blocked_access, checkpoint, progress_note, trivial_submission
 
 
-def verify_iterations(record, rows, anchor, usage, limit, traces, *, prerequisites, setup_probe=False, progress=False, stage=None, teardown=False, retain_trigger=False, observable_repair=False):
+def verify_iterations(record, rows, anchor, usage, limit, traces, *, prerequisites, setup_probe=False,
+                      progress=False, stage=None, teardown=False, retain_trigger=False,
+                      observable_repair=False, joint_repair=False):
     steps = record["steps"]
     before = record["draft_dispatches"]
     extra = record["extra_dispatches"]
@@ -75,6 +77,21 @@ def verify_iterations(record, rows, anchor, usage, limit, traces, *, prerequisit
         elif "setup_probe" in step:
             raise ValueError("unregistered setup probe")
         target = anchor if restore is not None else row
+        current = events[start:start + turn["event_count"]]
+        invalid = None
+        if joint_repair:
+            from ..generation.joint_repair import joint_hint, rejected_submit
+
+            expected_joint = joint_hint(stage, rows[0], target, step.get("observable"))
+            if step.get("joint") != expected_joint or ("joint" in step) != bool(expected_joint):
+                raise ValueError("inconsistent joint repair evidence")
+            prior = steps[i - 1].get("invalid_submission") if i else None
+            if step.get("retry_invalid") != prior or ("retry_invalid" in step) != bool(prior):
+                raise ValueError("incorrect rejected submission reference")
+            if not turn.get("model_timeout"):
+                invalid = rejected_submit(current)
+        elif {"joint", "retry_invalid", "invalid_submission"}.intersection(step):
+            raise ValueError("unregistered joint repair")
         reach = body_reach(target)
         expected_route = (restore is not None or evidence["kind"] == "passes_both") and reach["status"] == "miss"
         if ("route" in step) != expected_route or (expected_route and any(
@@ -85,12 +102,20 @@ def verify_iterations(record, rows, anchor, usage, limit, traces, *, prerequisit
         if (step["prompt_sha256"] != sha(prompt.encode()) or message.get("role") != "user"
                 or [part.get("text") for part in message["content"]] != [prompt]):
             raise ValueError("mismatched repair prompt")
+        if invalid or "invalid_submission" in step:
+            if (not invalid or step.get("invalid_submission") != invalid or step["calls"] != 1
+                    or step["output"] is not None or {"trivial", "duplicate"}.intersection(step)):
+                raise ValueError("unverified invalid submission")
+            continue
+        submissions = [e.get("action") for e in current
+                       if e["kind"] == "ActionEvent" and e.get("tool_name") == "submit_test"]
+        if any(not isinstance(action, dict) for action in submissions):
+            raise ValueError("unverified rejected tool call")
         if progress:
-            submissions = [e["action"]["source"] for e in events[start:start + turn["event_count"]]
-                           if e["kind"] == "ActionEvent" and e.get("tool_name") == "submit_test"]
-            if "trivial" in step or (len(submissions) == 1 and trivial_submission(submissions[0])):
-                if (len(submissions) != 1 or not trivial_submission(submissions[0])
-                        or sha(submissions[0].encode()) != step.get("trivial")
+            sources = [action["source"] for action in submissions]
+            if "trivial" in step or (len(submissions) == 1 and trivial_submission(sources[0])):
+                if (len(submissions) != 1 or not trivial_submission(sources[0])
+                        or sha(sources[0].encode()) != step.get("trivial")
                         or "duplicate" in step or turn.get("model_timeout")
                         or step["calls"] != 1 or step["output"] is not None):
                     raise ValueError("unverified trivial submission")
@@ -102,9 +127,7 @@ def verify_iterations(record, rows, anchor, usage, limit, traces, *, prerequisit
             if (not progress or repeated or step["calls"] != 1 or step["output"] is not None
                     or i + 1 >= len(steps) or turn.get("model_timeout")
                     or digest not in {r["sha256"] for r in rows[:cursor + 1]}
-                    or not any(e["kind"] == "ActionEvent" and e.get("tool_name") == "submit_test"
-                               and sha(e["action"]["source"].encode()) == digest
-                               for e in events[start:start + turn["event_count"]])):
+                    or not any(sha(action["source"].encode()) == digest for action in submissions)):
                 raise ValueError("unverified duplicate submission")
             repeated = digest
             continue
@@ -118,10 +141,8 @@ def verify_iterations(record, rows, anchor, usage, limit, traces, *, prerequisit
         cursor += 1
         new = rows[cursor]
         if (step["calls"] != 1 or step["output"] != new["sha256"]
-                or not any(e["kind"] == "ActionEvent" and e.get("tool_name") == "submit_test"
-                           and sha(e["action"]["source"].encode()) == new["sha256"]
-                           and e["action"]["behavior"] == new["behavior"]
-                           for e in events[start:start + turn["event_count"]])):
+                or not any(sha(action["source"].encode()) == new["sha256"]
+                           and action["behavior"] == new["behavior"] for action in submissions)):
             raise ValueError("unmatched repair submission")
     if progress:
         anchor = checkpoint(anchor, rows[cursor], stage=stage)
