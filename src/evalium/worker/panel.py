@@ -11,6 +11,7 @@ from unittest.mock import patch
 from ..developer_selectors import django_result
 from ..failure_paths import causal_product_exception, exception_fields, production_frames
 from ..native_runner.recipes import COMMAND_RUNNERS, panel_function_selectors
+from .assertion_evidence import assertion_evidence
 from .trace_access import run_native
 
 
@@ -86,6 +87,7 @@ def run_pytest_panel(selectors, options, body_context):
                 self.failures[item.nodeid] = {
                     "production_frames": production_frames((f.filename, f.lineno, f.name) for f in frames),
                     **exception_fields(info.value),
+                    **(assertion_evidence(info.value, tb, getattr(call, "start", None)) if body else {}),
                     "causal_product_exception": causal_product_exception(info.value),
                     "in_test_body": body, "detail": detail, "message": str(info.value)[-1200:],
                 }

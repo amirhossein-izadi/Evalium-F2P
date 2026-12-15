@@ -3,11 +3,13 @@
 from collections import Counter
 from hashlib import sha256
 import json
+from time import time
 import traceback
 import unittest
 from unittest.mock import patch
 
 from ..failure_paths import causal_product_exception, exception_fields, normalize_temp_paths, production_frames
+from ..worker.assertion_evidence import assertion_evidence
 
 
 def _observe_first(original, observe):
@@ -45,6 +47,7 @@ class UnittestResults:
             self.invalid = True
             return
         method = getattr(test, getattr(test, "_testMethodName", ""), None)
+        self.started = time()
         self.active = selector
         self.body_context.expect(method)
         self.code = self.body_context.code
@@ -96,7 +99,9 @@ class UnittestResults:
 
     def failed(self, test, err):
         self.other_failure = True
-        self._failure(test, err)
+        evidence = self._failure(test, err)
+        if evidence and evidence["in_test_body"]:
+            evidence.update(assertion_evidence(err[1], err[2], self.started))
 
     def _failure(self, test, err):
         if self.active is None or self.active != self.by_id.get(test.id()):

@@ -4,10 +4,12 @@ import importlib
 import inspect
 import os
 from pathlib import Path
+from time import time
 import traceback
 from unittest.mock import patch
 
 from ..failure_paths import causal_product_exception, exception_fields
+from ..worker.assertion_evidence import assertion_evidence
 from .recipes import FUNCTION_RUNNERS, panel_function_selectors
 from .selectors import resolve_function_selectors
 
@@ -46,6 +48,7 @@ class FunctionResults:
         if self.active is not None or node not in self.by_node or self.by_node[node] in self.calls:
             raise ValueError("Unexpected or duplicate native test")
         self.active = self.by_node[node]
+        self.started = time()
         self.context.expect(f)
 
     def record(self, status):
@@ -79,6 +82,7 @@ class FunctionResults:
             "in_test_body": bool(body), "test_line": frames[body[-1]].lineno if body else None,
             "production_frames": self.production_frames((f.filename, f.lineno, f.name) for f in descendants),
             **exception_fields(exc_info[1]),
+            **(assertion_evidence(exc_info[1], exc_info[2], self.started) if body else {}),
             "causal_product_exception": causal_product_exception(exc_info[1]),
             "detail": detail, "message": message[-1200:],
         }

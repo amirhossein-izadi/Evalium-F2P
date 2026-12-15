@@ -157,6 +157,17 @@ def failure_signature(observation):
     prefix = observation.get("test"), identity, observation.get("test_line"), subtests
     if subtests:
         return (*prefix, ("subtests", subtests))
+    if "assertion_fingerprint" in observation or "assertion_scope" in observation:
+        scope = observation.get("assertion_scope")
+        fingerprint = observation.get("assertion_fingerprint")
+        original = observation.get("failure_fingerprint")
+        if (scope not in ("unordered-set-v1", "http-body-v1")
+                or observation.get("status") != "assertion_failure" or identity != "builtins.AssertionError"
+                or observation.get("in_test_body") is not True
+                or not all(isinstance(x, str) and re.fullmatch("[0-9a-f]{64}", x)
+                           for x in (original, fingerprint))):
+            return (*prefix, None)
+        return (*prefix, (scope, fingerprint))
     if "failure_fingerprint" in observation:
         digest = observation["failure_fingerprint"]
         return (*prefix, ("message_v1", digest) if isinstance(digest, str) and digest else None)
@@ -203,7 +214,14 @@ def reference_verdict(observations, instance):
     failure_kind = classify_base_failure(before[0], instance) if stable else None
     behavioral = stable and failure_kind in {"assertion_in_test", "product_exception", "configured_exception"}
     behavioral = behavioral and all(classify_base_failure(r, instance) == failure_kind for r in before)
+    variation = {}
+    if stable and before[0].get("assertion_scope") and not before[0].get("subtest_failure_digest"):
+        variation = {"stability_evidence": {
+            "scope": before[0]["assertion_scope"],
+            "distinct_messages": len({r["failure_fingerprint"] for r in before}),
+        }}
     return {
+        **variation,
         **({"instability_reason": reason} if reason else {}),
         "raw_flip": raw, "stable_flip": stable, "behavioral_candidate": behavioral,
         "failure_kind": failure_kind, "repeated_assertion_flip": behavioral and before[0]["status"] == "assertion_failure",

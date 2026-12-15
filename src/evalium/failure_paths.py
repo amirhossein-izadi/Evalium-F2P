@@ -180,6 +180,25 @@ def _wrapped_keyword_failure(error):
     )
 
 
+def _assertion_chain(error):
+    """A fixed outer fail() message must not hide a different underlying exception."""
+    seen = {id(error)}
+    chain = []
+    while True:
+        direct = error.__cause__ is not None
+        cause = error.__cause__ if direct or error.__suppress_context__ else error.__context__
+        if cause is None or id(cause) in seen:
+            return chain
+        seen.add(id(cause))
+        tb = cause.__traceback__
+        while tb and tb.tb_next:
+            tb = tb.tb_next
+        site = (tb.tb_frame.f_code.co_filename, tb.tb_frame.f_code.co_name,
+                tb.tb_lineno, tb.tb_lasti) if tb else None
+        chain.append((direct, _qualified_type(type(cause)), site, exception_fingerprint(cause)))
+        error = cause
+
+
 def exception_fields(error):
     kind = type(error)
     fields = {"exception": kind.__name__, "exception_type": _qualified_type(kind),
@@ -188,6 +207,13 @@ def exception_fields(error):
     if _mail_domain_error(error):
         fields["fingerprint_scope"] = "mail-domain-v1"
         fields["exact_message_sha256"] = failure_fingerprint(str(error))
+    if kind is AssertionError:
+        chain = _assertion_chain(error)
+        if chain:
+            fields["fingerprint_scope"] = "assertion-chain-v1"
+            fields["exact_message_sha256"] = fields["failure_fingerprint"]
+            identity = (fields["fingerprint_scope"], fields["failure_fingerprint"], chain)
+            fields["failure_fingerprint"] = sha256(repr(identity).encode("utf-8", "surrogatepass")).hexdigest()
     if _wrapped_keyword_failure(error):
         fields["wrapped_call_error"] = "unexpected_keyword"
     return fields
