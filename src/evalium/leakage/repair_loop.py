@@ -7,7 +7,7 @@ from ..generation.repair_loop import repair_prompt
 from ..generation.repair_progress import blocked_access, checkpoint, progress_note, trivial_submission
 
 
-def verify_iterations(record, rows, anchor, usage, limit, traces, *, prerequisites, setup_probe=False, progress=False, stage=None, teardown=False, retain_trigger=False):
+def verify_iterations(record, rows, anchor, usage, limit, traces, *, prerequisites, setup_probe=False, progress=False, stage=None, teardown=False, retain_trigger=False, observable_repair=False):
     steps = record["steps"]
     before = record["draft_dispatches"]
     extra = record["extra_dispatches"]
@@ -57,6 +57,14 @@ def verify_iterations(record, rows, anchor, usage, limit, traces, *, prerequisit
                 restore = (stage / anchor["artifact"]).read_bytes()
         elif "progress" in step:
             raise ValueError("unexpected repair progress")
+        if observable_repair and restore is None:
+            from ..generation.observable_repair import observable_hint
+
+            hint = observable_hint(stage, row, evidence)
+            if step.get("observable") != hint or ("observable" in step) != bool(hint):
+                raise ValueError("inconsistent observable evidence")
+        elif "observable" in step:
+            raise ValueError("unexpected observable evidence")
         if setup_probe and restore is None:
             from ..generation.tools.setup_probe import verify_setup
 

@@ -50,6 +50,12 @@ def repair_prompt(step, *, restore=None):
     route = step.get("route")
     if route is not None:
         parts += [draft_route_guidance(contracts="base_api_contracts" in route), json.dumps(route, sort_keys=True)]
+    elif hint := step.get("observable"):
+        rules = tomllib.loads(assets.joinpath("observable_repair.toml").read_text())
+        parts.append(rules["repair"].format(**hint))
+        if "producer_line" in hint:
+            parts.append(rules["producer"].format(**hint))
+        parts.extend([rules[hint["focus"]], json.dumps(evidence, sort_keys=True)])
     else:
         parts += [hints[evidence["kind"]], json.dumps(evidence, sort_keys=True)]
     if probe := step.get("setup_probe"):
@@ -99,7 +105,7 @@ def _step(reviewer, row, evidence, *, after_import, prerequisites, api_contracts
 
 
 def repair_loop(conversation, reviewer, anchor, *, mechanical, prerequisites, api_contracts,
-                progress=False, teardown=False, retain_trigger=False, setup_probe=False):
+                progress=False, teardown=False, retain_trigger=False, setup_probe=False, observable_repair=False):
     """The next input may change on failure. Checkpoints never receive behavioral credit."""
     llm = conversation.agent.llm
     start = len(llm._dispatches)
@@ -132,6 +138,11 @@ def repair_loop(conversation, reviewer, anchor, *, mechanical, prerequisites, ap
         restore = (reviewer.output / resume["artifact"]).read_bytes() if resume else None
         if progress:
             step["progress"] = note
+        if observable_repair and restore is None:
+            from .observable_repair import observable_hint
+
+            if hint := observable_hint(reviewer.output, row, evidence):
+                step["observable"] = hint
         if setup_probe and restore is None:
             from .tools.setup_probe import inspect_setup
 
