@@ -3,8 +3,9 @@
 import json
 from pathlib import Path
 
+from ..generation.interventions import investigation_limit
 from ..generation.handoff import (
-    BOUNDARIES, HANDOFF, LOOKUPS, TRANSITION, canonical_plan, plan_fields, writing_instruction,
+    BOUNDARIES, HANDOFF, LOOKUPS, TRANSITION, canonical_plan, lookup_available, plan_fields, writing_instruction,
 )
 
 
@@ -38,7 +39,7 @@ def verify_traced_setup(evidence, enabled):
                 raise ValueError("Invalid trace citation")
 
 
-def _routed_flags(stage, record, events, flags):
+def _routed_flags(stage, record, events, flags, calls):
     from ..generation.counterexamples import route
     from ..generation.interventions import stable_catalog
     from ..generation.prompts.rendering import draft_usage_guidance, handoff_message
@@ -58,6 +59,8 @@ def _routed_flags(stage, record, events, flags):
         raise ValueError("Missing counterexample evidence")
     prompt = first["llm_message"]["content"][0]["text"]
     suffix = handoff_message("challenge") if not late and decision.get("enabled") else ""
+    if record["limit"] < calls - 2:
+        suffix += handoff_message("reserve")
     if stable_catalog(flags):
         suffix += handoff_message("window", boundary=HANDOFF)
     base = stage / "base-usage.json"
@@ -103,37 +106,45 @@ def verify_handoff(stage, usage, traces, *, enabled, flags=()):
         return
     record = json.loads(path.read_bytes())
     cid = record["conversation"]
-    limit = usage["dispatch_limit"] - 2
+    limit = investigation_limit(usage["dispatch_limit"], flags)
     before = record["dispatches"]
     if (set(traces) != {cid} or limit < 2 or record["limit"] != limit or type(before) is not int
             or not 1 <= before <= min(limit, usage["dispatch_count"])):
         raise ValueError("Invalid investigation budget")
     if "stable_repair" in flags:
         _verify_repair_catalog(usage, traces[cid], before)
-    flags = _routed_flags(stage, record, traces[cid], flags)
+    flags = _routed_flags(stage, record, traces[cid], flags, usage["dispatch_limit"])
     transition = "phase_only" in flags
     boundary = TRANSITION if transition else HANDOFF
     open_tools = "open_writing" in flags
     pending = {}
     plan = None
     status = "no_valid_plan"
-    writing = rejected = False
+    writing = rejected = lookup = False
     for event in traces[cid]:
         kind, tool = event.get("kind"), event.get("tool_name")
+        if kind == "ConversationErrorEvent" and "post_plan_lookup" in flags:
+            if writing:
+                lookup = False
+            elif not transition and not pending and plan is None:
+                rejected = event.get("detail") == "inactive_phase_tool"
         if kind == "MessageEvent" and event.get("source") == "user" and not writing:
             texts = [p.get("text") for p in event["llm_message"]["content"]]
-            if rejected and before == limit and texts == [writing_instruction("fallback")]:
+            if rejected and before == limit and texts == [writing_instruction("fallback", flags)]:
                 status = "fallback"
             if status != "no_valid_plan":
-                instruction = writing_instruction(status, flags, record.get("counterexample_route"), plan)
+                lookup = lookup_available(flags, status, before, usage["dispatch_limit"])
+                instruction = writing_instruction(status, flags, record.get("counterexample_route"), plan, lookup=lookup)
                 if pending or texts != [instruction]:
                     raise ValueError("Unverified writing instruction")
                 writing = True
         if kind == "ActionEvent":
             rejected = False
             if writing:
-                if tool != "submit_test" and not (open_tools and status != "fallback" and tool in LOOKUPS):
+                can_read = lookup or (open_tools and status != "fallback")
+                if tool != "submit_test" and not (can_read and tool in LOOKUPS):
                     raise ValueError("Out-of-phase writer action")
+                lookup = False
             elif pending or plan is not None:
                 raise ValueError("Unexpected action at phase boundary")
             elif tool == boundary:

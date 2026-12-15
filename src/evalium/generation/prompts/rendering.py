@@ -211,6 +211,9 @@ def prompt_manifest(profile: PromptProfile, refinement_protocol="legacy", judge=
     }
     if "phased_draft" in writer_interventions:
         manifest["phase_only"] = "phase_only" in writer_interventions
+        for option in ("post_plan_lookup", "reserve_plan_lookup", "negative_contract"):
+            if option in writer_interventions:
+                manifest[option] = True
         manifest["open_writing"] = "open_writing" in writer_interventions
         manifest["counterexample_plan"] = "counterexample_plan" in writer_interventions
         from ..interventions import stable_catalog

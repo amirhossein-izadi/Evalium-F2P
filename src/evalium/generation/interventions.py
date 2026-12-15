@@ -25,6 +25,12 @@ def stable_catalog(flags):
     return "phased_draft" in flags and "dynamic_tools" not in flags
 
 
+def investigation_limit(calls, flags):
+    """Protect submission and repair. A reserved read also needs a pre-plan discovery turn."""
+    reserve = "reserve_plan_lookup" in flags and calls >= 5
+    return calls - (3 if reserve else 2)
+
+
 def validate_draft_policy(flags, mode, calls):
     if "traced_setup" in flags and mode not in {"dynamic", "grounded_v3"}:
         raise ValueError("traced_setup requires dynamic or grounded_v3")
@@ -38,6 +44,13 @@ def validate_draft_policy(flags, mode, calls):
         raise ValueError("Choose only one counterexample and one tool catalog policy")
     if challenges and "phase_only" in flags:
         raise ValueError("Counterexamples need a structured plan")
+    if {"post_plan_lookup", "negative_contract"}.intersection(flags):
+        if "phased_draft" not in flags or "phase_only" in flags:
+            raise ValueError("Post-plan interventions require a structured phased draft")
+    if "reserve_plan_lookup" in flags and "post_plan_lookup" not in flags:
+        raise ValueError("reserve_plan_lookup requires post_plan_lookup")
+    if "post_plan_lookup" in flags and {"dynamic_tools", "open_writing"}.intersection(flags):
+        raise ValueError("post_plan_lookup requires a stable catalog and replaces open_writing")
     if "phased_draft" in flags:
         if "iterative_repair" not in flags or "explore_draft" in flags:
             raise ValueError("phased_draft requires iterative_repair without explore_draft")
@@ -46,6 +59,7 @@ def validate_draft_policy(flags, mode, calls):
 
 
 WriterIntervention = Literal[
+    "post_plan_lookup", "reserve_plan_lookup", "negative_contract",
     "stable_repair", "distinguishing_input", "contrast_assertions",
     "counterexample_plan", "adaptive_counterexample", "branch_counterexample", "stable_tools", "dynamic_tools",
     "phased_draft", "traced_setup", "open_writing", "phase_only",

@@ -473,3 +473,100 @@ def test_contrast_draft_is_auditable_and_scoped_to_planned_file(tmp_path):
     path.write_text(json.dumps(evidence))
     with pytest.raises(ValueError, match="public patch"):
         audit(tmp_path, flags)
+
+
+LOOKUP = ("read_source", {"path": "lib.py"})
+READY = ("ready_to_write_test", PLAN)
+FIXED = ("submit_test", {"behavior": "Check equality", "source": "fixed"})
+BUDGETED = [*FLAGS, "post_plan_lookup", "stable_repair"]
+
+
+def test_post_plan_lookup_spends_surplus_and_keeps_one_repair(tmp_path):
+    flags = [*BUDGETED, "negative_contract"]
+    bad = ("submit_test", {"behavior": "Check equality", "source": "bad"})
+    tools, requests, record = run(tmp_path, [READY, LOOKUP, bad, FIXED], flags=flags)
+    assert record["dispatches"] == 1
+    assert len(tools) == 4 and all(t == tools[0] for t in tools)
+    instruction = str(requests[1]["messages"][-1])
+    assert "ONE lookup" in instruction and "forbidden effect" in instruction and "result shape" in instruction
+    assert "No further lookup" in str(requests[2]["messages"][-1])
+    audit(tmp_path, flags)
+    with pytest.raises(ValueError, match="writing instruction"):
+        audit(tmp_path, BUDGETED)
+
+
+def test_post_plan_lookup_optional_and_never_repeated(tmp_path):
+    for i, actions in enumerate(([READY, FIXED], [READY, LOOKUP, LOOKUP, FIXED], [LOOKUP, READY, FIXED])):
+        folder = tmp_path / str(i)
+        folder.mkdir()
+        tools, req, record = run(folder, actions, flags=BUDGETED)
+        assert len(tools) == len(actions)
+        assert record["status"] == "ready"
+        if i == 1:
+            assert tools[-1] == {"submit_test"}
+        if i == 2:
+            assert "No further lookup" in str(req[2]["messages"][-1])
+        assert (folder / "draft/screening.json").exists()
+        audit(folder, BUDGETED)
+
+
+def test_late_inactive_batch_gets_submission_without_inventing_plan(tmp_path):
+    flags = [*BUDGETED, "negative_contract"]
+    tools, requests, record = run(tmp_path, [LOOKUP, LOOKUP, FIXED], flags=flags)
+    assert record["status"] == "fallback" and record["plan"] is None
+    assert len(tools) == 3
+    assert "No further lookup" in str(requests[2]["messages"][-1])
+    assert (tmp_path / "draft/screening.json").exists()
+    audit(tmp_path, flags)
+
+
+@pytest.mark.parametrize("other", ["open_writing", "dynamic_tools", "phase_only"])
+def test_post_plan_policy_conflicts(other):
+    with pytest.raises(ValueError):
+        validate_draft_policy([*BUDGETED, other], "grounded_v3", 6)
+
+
+@pytest.mark.parametrize("second", ["read_source", "submit_test"])
+def test_lookup_batch_rejected_before_any_execution(second):
+    from evalium.generation.model import BudgetedLLM, DispatchLimitError
+
+    model = SimpleNamespace(_stable_tools=True, _post_plan_lookup=True)
+    tools = [SimpleNamespace(name=name) for name in ("read_source", "submit_test")]
+    batch = [tools[0], SimpleNamespace(name=second)]
+    result = SimpleNamespace(message=SimpleNamespace(tool_calls=batch))
+    with pytest.raises(DispatchLimitError, match="inactive_phase_tool"):
+        BudgetedLLM._writer_response(model, result, tools)
+
+
+def test_audit_rejects_injected_lookup_after_submit(tmp_path):
+    from evalium.leakage.handoff import verify_handoff
+    from evalium.leakage.inventory import _verify_trace
+
+    run(tmp_path, [READY, FIXED], flags=BUDGETED)
+    stage = tmp_path / "draft"
+    usage = json.loads((stage / "usage.json").read_bytes())
+    traces = _verify_trace(stage, usage)
+    events = next(iter(traces.values()))
+    events.append({"kind": "ActionEvent", "tool_name": "read_source"})
+    with pytest.raises(ValueError, match="Out-of-phase"):
+        verify_handoff(stage, usage, traces, enabled=True, flags=BUDGETED)
+
+
+@pytest.mark.parametrize("calls,limit", [(4, 2), (5, 2), (6, 3), (8, 5)])
+def test_reserved_lookup_uses_existing_budget_and_audits_patch(tmp_path, calls, limit):
+    flags = [*BUDGETED, "contrast_assertions", "negative_contract", "reserve_plan_lookup"]
+    bad = ("submit_test", {"behavior": "Check equality", "source": "draft"})
+    actions = [LOOKUP] * (limit - 1) + [READY] + [LOOKUP] * (calls - limit - 2) + [bad, FIXED]
+    tools, requests, record = run(tmp_path, actions, flags=flags, calls=calls)
+    assert record["limit"] == record["dispatches"] == limit
+    assert len(tools) == calls
+    assert ("Cross-check" in str(requests[limit]["messages"][-1])) == (calls >= 5)
+    audit(tmp_path, flags)
+    if calls >= 5:
+        with pytest.raises(ValueError, match="investigation budget"):
+            audit(tmp_path, flags[:-1])
+
+
+def test_reservation_requires_lookup():
+    with pytest.raises(ValueError, match="requires post_plan_lookup"):
+        validate_draft_policy([*FLAGS, "reserve_plan_lookup"], "grounded_v3", 6)

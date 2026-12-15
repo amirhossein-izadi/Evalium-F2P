@@ -11,7 +11,7 @@ from copy import copy
 
 from .artifacts import write_json
 from .generation.diagnostics import INTERRUPTED_FORKS
-from .generation.interventions import validate_draft_policy
+from .generation.interventions import investigation_limit, validate_draft_policy
 from .cache import digest, file_lock
 from .case import sha
 from .sandbox import configure_deadline, execution_timeout
@@ -220,7 +220,7 @@ def verified(args, output, *, schedule=None):
         calls = getattr(args, "calls_per_stage", None) or MATCHED_CALLS
         spec["review_protocol"] = {"stage_call_limit": calls, "draft_call_limit": calls,
                                    "direct_draft": not {"explore_draft", "phased_draft"}.intersection(interventions),
-                                   **({"investigation_call_limit": calls - 2} if "phased_draft" in interventions else {}),
+                                   **({"investigation_call_limit": investigation_limit(calls, interventions)} if "phased_draft" in interventions else {}),
                                    **({"draft_lookup_calls": calls - 2} if "explore_draft" in interventions else {}),
                                    "reviewer_shares_writer_budget": "judge" in arms}
     if refinement == "repair_probe":

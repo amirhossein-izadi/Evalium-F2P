@@ -65,3 +65,24 @@ axis_boundary = "Use the exact boundary and its nearest legal neighbor, holding 
 axis_match = "Hold the other guards true. Check a match and a near miss that should preserve prior behavior."
 axis_fallback = "Contrast a meaningful primary value with a case that needs the fallback. Make the two outcomes distinguishable."
 axis_alternatives = "Use a non-default value for each supported form and check the transformed result, including any retained data."
+
+lookup_once = '''
+If a specific setup or API question remains, use ONE lookup now to verify it in public evidence.
+Otherwise submit immediately. After a lookup your next action must be submit_test. Never batch them.'''
+submit_now = '''
+No further lookup is available. Call submit_test now, using only the public evidence already provided.'''
+negative_contract = '''
+Keep the positive reproduction. Before taking a length, indexing or unpacking, assert any required
+result shape so a missing result fails as an assertion. For a negative case, identify the exact
+forbidden effect and check its absence or the required preserved state. Do not assume that no effect
+means None, False, an empty collection or a specific exception unless the public contract requires it.
+Keep exact expectations when specified. Omit a speculative secondary check, never the primary check.'''
+
+reserve = '''
+Plan first using the public evidence. Save one specific uncertainty about how to invoke the API
+or check its behavior for the lookup available after a valid plan.'''
+check_plan = '''
+Cross-check the weakest assumption of your plan now. Use one targeted read_source or
+find_base_examples call to verify an unconfirmed signature, setup or prior behavior. Never
+repeat an earlier read or infer the new expectation from the implementation. If already verified,
+submit now. After the lookup submit immediately. Call only one tool at a time.'''

@@ -10,6 +10,7 @@ from openhands.sdk.event.conversation_error import ConversationErrorEvent
 from openhands.sdk.tool import ToolExecutor
 from pydantic import BaseModel, Field, StringConstraints
 
+from .interventions import investigation_limit
 from .tools.base_examples import BaseExamples, corpus_for
 from .tools.feedback import Feedback
 
@@ -142,10 +143,20 @@ def phase_tools(tools, model):
     return [t for t in tools if t.name in BOUNDARIES or (not last and t.name in LOOKUPS)]
 
 
-def writing_instruction(status, flags=(), decision=None, plan=None):
+def lookup_available(flags, status, before, calls):
+    """One optional read, only from surplus investigation calls."""
+    return "post_plan_lookup" in flags and status == "ready" and before + 3 <= calls
+
+
+def writing_instruction(status, flags=(), decision=None, plan=None, *, lookup=False):
     from .prompts.rendering import handoff_message
     key = "write_fallback" if status == "fallback" else "write_from_plan"
     text = handoff_message(key)
+    if "post_plan_lookup" in flags:
+        lookup_key = "check_plan" if "reserve_plan_lookup" in flags else "lookup_once"
+        text += handoff_message(lookup_key if lookup else "submit_now")
+    if "negative_contract" in flags:
+        text += handoff_message("negative_contract")
     if status == "ready" and "counterexample_plan" in flags:
         text += handoff_message("apply_challenge")
     if status == "ready" and "branch_counterexample" in flags and decision["enabled"]:
@@ -175,7 +186,7 @@ def investigate(conversation, sandbox, usage, output, flags):
     from .runtime import run_turn
 
     model = conversation.agent.llm
-    limit = model._call_limit - 2  # Preserve one submission and one repair opportunity.
+    limit = investigation_limit(model._call_limit, flags)
     model._handoff_limit = limit
     transition = "phase_only" in flags
     open_tools = "open_writing" in flags
@@ -202,6 +213,8 @@ def investigate(conversation, sandbox, usage, output, flags):
                     calls=limit, boundary=boundary)
     if "counterexample_plan" in flags:
         prompt += render("challenge")
+    if "reserve_plan_lookup" in flags and limit < model._call_limit - 2:
+        prompt += render("reserve")
     if model._stable_tools:
         prompt += render("window", boundary=boundary)
     if usage is not None:
@@ -220,6 +233,13 @@ def investigate(conversation, sandbox, usage, output, flags):
             status = "transition" if transition else "ready"
         elif not transition and model._rejected_plan_at == len(model._dispatches) == limit:
             status = "fallback"
+        elif not transition and "post_plan_lookup" in flags and len(model._dispatches) == limit:
+            # A disallowed batch was rejected before SDK execution. Never
+            # promote its contents to a plan, or recover a transport error.
+            events = conversation.state.events
+            if (events and isinstance(events[-1], ConversationErrorEvent)
+                    and events[-1].detail == "inactive_phase_tool"):
+                status = "fallback"
         record = {"status": status,
                   "conversation": conversation.id.hex, "dispatches": len(model._dispatches),
                   "limit": limit, "plan": model._validated_plan}
@@ -228,22 +248,29 @@ def investigate(conversation, sandbox, usage, output, flags):
         write_json(output / "handoff.json", record)
     if status == "no_valid_plan":
         return False
-    model._submit_only = not open_tools or status == "fallback"
-    if not model._submit_only:
-        model._draft_lookup_calls = limit
-    conversation.send_message(writing_instruction(status, flags, decision, model._validated_plan))
-    start = len(conversation.state.events)
     used = len(model._dispatches)
-    ok = run_turn(conversation)
-    if (not ok and model._stable_tools and model._submit_only
-            and used + 1 == len(model._dispatches) < model._call_limit):
-        # Only a rejected batch on the first writing request is safe to retry.
-        # It reached the provider but no tool ran. Charge both calls normally.
+    lookup = lookup_available(flags, status, used, model._call_limit)
+    model._submit_only = not (open_tools or lookup) or status == "fallback"
+    if not model._submit_only:
+        model._draft_lookup_calls = used + 1 if lookup else limit
+    conversation.send_message(writing_instruction(status, flags, decision, model._validated_plan, lookup=lookup))
+    start = len(conversation.state.events)
+    model._post_plan_lookup = lookup
+    try:
+        ok = run_turn(conversation)
+    finally:
+        model._post_plan_lookup = False
+    if not ok and model._stable_tools and (model._submit_only or lookup):
         events = conversation.state.events[start:]
+        actions = [e.tool_name for e in events if isinstance(e, ActionEvent)]
+        # Retry one rejected batch only, possibly after a completed lookup.
+        # An executed submission or a provider failure is never replayed.
         if (events and isinstance(events[-1], ConversationErrorEvent)
                 and events[-1].detail == "inactive_phase_tool"
-                and not any(isinstance(e, ActionEvent) for e in events)):
+                and (not actions or (lookup and len(actions) == 1 and actions[0] in LOOKUPS))
+                and used + len(actions) + 1 == len(model._dispatches) < model._call_limit):
             model._stable_tools = False
+            model._submit_only = True
             conversation.send_message(render("retry_submit"))
             run_turn(conversation)
     return True

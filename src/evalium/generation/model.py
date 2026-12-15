@@ -67,6 +67,7 @@ class BudgetedLLM(LLM):
     _handoff_limit: int | None = PrivateAttr(default=None)
     _rejected_plan_at: int | None = PrivateAttr(default=None)
     _validated_plan: dict | None = PrivateAttr(default=None)
+    _post_plan_lookup: bool = PrivateAttr(default=False)
     _draft_lookup_calls: int | None = PrivateAttr(default=None)
     _submit_only: bool = PrivateAttr(default=False)
     _stable_tools: bool = PrivateAttr(default=False)
@@ -86,7 +87,10 @@ class BudgetedLLM(LLM):
             # The catalog is a declaration, never permission. Check the entire
             # batch before returning a single action to the SDK for execution.
             active = {t.name for t in tools}
-            if any(c.name not in active for c in result.message.tool_calls or ()):
+            calls = result.message.tool_calls or ()
+            if (any(c.name not in active for c in calls)
+                    or (self._post_plan_lookup and len(calls) > 1
+                        and any(c.name != "submit_test" for c in calls))):
                 raise DispatchLimitError("inactive_phase_tool")
         if self._submit_only and (self._validated_plan is not None or self._rejected_plan_at is not None):
             if any(call.name != "submit_test" for call in result.message.tool_calls or ()):
@@ -124,11 +128,13 @@ class BudgetedLLM(LLM):
             raise DispatchLimitError("invalid_phase_catalog")
         if self._requires_submission():
             active = [t for t in active if t.name == "submit_test"]
-        if self._handoff_limit is not None and len(self._dispatches) + 1 == self._handoff_limit:
+        last_plan = self._handoff_limit is not None and len(self._dispatches) + 1 == self._handoff_limit
+        if last_plan or (self._post_plan_lookup and self._requires_submission()):
             from openhands.sdk.llm.message import Message, TextContent
             from .prompts.rendering import handoff_message
 
-            text = handoff_message("retry_plan", boundary=next(iter(names & BOUNDARIES)))
+            text = handoff_message("retry_plan" if last_plan else "submit_now",
+                                   boundary=next(iter(names & BOUNDARIES)))
             messages = [*messages, Message(role="user", content=[TextContent(text=text)])]
         return messages, catalog, active
 
