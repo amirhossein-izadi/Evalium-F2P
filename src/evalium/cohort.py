@@ -10,7 +10,7 @@ from .generation.diagnostics import INTERRUPTED_FORKS
 _UNPAID_PHASES = {"prepare_environment", "preflight", "control"}
 _RUNNER_FAILURES = {"timeout", "runner_error"}
 # Typed assertion evidence can change stability verdicts independently of the writer.
-EVIDENCE_SCHEMA = 10
+EVIDENCE_SCHEMA = 11
 _generation_boundary = ContextVar("evalium_generation_boundary", default=None)
 
 

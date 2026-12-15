@@ -8,6 +8,7 @@ import tempfile
 import time
 import uuid
 
+from . import clock_replay
 from .observability import span
 from .patch_coordinates import source_patch
 from .case import Case
@@ -138,6 +139,12 @@ class Sandbox:
         observations = [self.observe(side, candidate)
                         for _ in range(repeats) for side in ("base", "head")]
         result = reference_verdict(observations, self.case.instance)
+        if result.get("instability_reason") == "failure_message_identity_changed":
+            clock_replay.collect(
+                observations[::2], observations[1::2],
+                lambda second: self._observe("base", candidate, "confirm_clock", trace_panel={"second": second}),
+            )
+            result = reference_verdict(observations, self.case.instance)
         if result["failure_kind"] == "unattributed_exception":
             from .generation.api_evidence import public_keyword_change
 
@@ -210,14 +217,17 @@ def reference_verdict(observations, instance):
         "assertion_failure", "error", "load_error"
     }
     reason = _instability_reason(before, after) if raw else None
+    scope = before[0].get("assertion_scope")
+    if reason == "failure_message_identity_changed" and clock_replay.confirmed(before, after):
+        reason, scope = None, "clock-replay-v1"
     stable = raw and reason is None
     failure_kind = classify_base_failure(before[0], instance) if stable else None
     behavioral = stable and failure_kind in {"assertion_in_test", "product_exception", "configured_exception"}
     behavioral = behavioral and all(classify_base_failure(r, instance) == failure_kind for r in before)
     variation = {}
-    if stable and before[0].get("assertion_scope") and not before[0].get("subtest_failure_digest"):
+    if stable and scope and not before[0].get("subtest_failure_digest"):
         variation = {"stability_evidence": {
-            "scope": before[0]["assertion_scope"],
+            "scope": scope,
             "distinct_messages": len({r["failure_fingerprint"] for r in before}),
         }}
     return {

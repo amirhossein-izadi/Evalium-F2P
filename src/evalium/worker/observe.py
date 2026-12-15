@@ -57,6 +57,13 @@ def observe(mode, panel, changed, repo=Path("/repo"), candidate="/candidate.py")
         if mode == "developer_combined":
             result = run_panel(panel["selected"], body_context)
             result["panel"] = run_panel(panel["preexisting"], body_context)
+        elif mode == "confirm_clock":
+            # Extra base-only process. Never alter time in primary observations.
+            from unittest.mock import patch
+            second = panel["second"]
+            with patch("time.time", lambda: float(second)):
+                result = run_suite(load_candidate(candidate), candidate, body_context)
+            result["replayed_second"] = second
         elif mode == "panel":
             result = run_panel(panel, body_context)
         else:

@@ -6,13 +6,14 @@ import importlib.util
 import json
 from pathlib import Path
 import sys
-from time import time
+import time
 import traceback
 import unittest
 
 from ..failure_paths import causal_product_exception, exception_fields, normalize_temp_paths, production_frames
 from .assertion_evidence import assertion_evidence
 from .django_candidate import configure_candidate
+from .signed_diagnostic import signed_diagnostic
 
 _ASSERT_EQUAL = unittest.TestCase.assertEqual.__code__
 
@@ -61,7 +62,7 @@ class Result(unittest.TestResult):
 
     def startTest(self, test):
         super().startTest(test)
-        self.started = time()
+        self.started = time.time()
         self.test_id = test.id()
         self.body_context.expect(getattr(test, getattr(test, "_testMethodName", ""), None))
 
@@ -73,6 +74,8 @@ class Result(unittest.TestResult):
         # unittest trims internal frames while recording the failure.
         operands = _assertion_operands(err[2])
         evidence = assertion_evidence(err[1], err[2], self.started)
+        if not evidence:
+            evidence = signed_diagnostic(err[1], err[2], self.started)
         super().addFailure(test, err)
         self.failure = self.failure_record(test, err, "assertion_failure", operands)
         if self.failure["in_test_body"]:

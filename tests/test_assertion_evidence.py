@@ -20,7 +20,7 @@ NOW = 1750000000
 
 @pytest.fixture(autouse=True)
 def clock(monkeypatch):
-    monkeypatch.setattr(candidate, "time", lambda: NOW)
+    monkeypatch.setattr(candidate, "time", SimpleNamespace(time=lambda: NOW))
     monkeypatch.setattr(assertion_evidence, "time", lambda: NOW + 2)
 
 
