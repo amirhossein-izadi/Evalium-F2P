@@ -9,7 +9,7 @@ from ..generation.repair_progress import blocked_access, checkpoint, progress_no
 
 def verify_iterations(record, rows, anchor, usage, limit, traces, *, prerequisites, setup_probe=False,
                       progress=False, stage=None, teardown=False, retain_trigger=False,
-                      observable_repair=False, joint_repair=False, adaptive_joint_repair=False):
+                      observable_repair=False, joint_repair=False, adaptive_joint_repair=False, branch_repair=False):
     steps = record["steps"]
     before = record["draft_dispatches"]
     extra = record["extra_dispatches"]
@@ -94,10 +94,14 @@ def verify_iterations(record, rows, anchor, usage, limit, traces, *, prerequisit
             raise ValueError("unregistered joint repair")
         if adaptive_joint_repair:
             from ..generation.adaptive_joint import repair_mode
+            from ..generation.branch_repair import branch_control
 
-            if not joint_repair or step.get("joint_mode") != repair_mode(step):
+            control = branch_control(step, target) if branch_repair else None
+            if step.get("branch_control") != control or ("branch_control" in step) != bool(control):
+                raise ValueError("inconsistent branch control")
+            if not joint_repair or step.get("joint_mode") != ("opposite" if control else repair_mode(step)):
                 raise ValueError("inconsistent adaptive repair mode")
-        elif "joint_mode" in step:
+        elif {"joint_mode", "branch_control", "branch_result"}.intersection(step):
             raise ValueError("unregistered adaptive repair mode")
         reach = body_reach(target)
         expected_route = (restore is not None or evidence["kind"] == "passes_both") and reach["status"] == "miss"
@@ -178,4 +182,12 @@ def verify_iterations(record, rows, anchor, usage, limit, traces, *, prerequisit
             terminal = "budget_exhausted"
     if not terminal or terminal != record["stop"] or anchor["sha256"] != record["anchor_sha256"]:
         raise ValueError("incorrect repair outcome")
+    if adaptive_joint_repair:
+        from ..generation.branch_repair import branch_result
+
+        for step in steps:
+            control = step.get("branch_control")
+            if ("branch_result" in step) != bool(control) or (
+                    control and step["branch_result"] != branch_result(control, anchor)):
+                raise ValueError("inconsistent branch result")
     return anchor

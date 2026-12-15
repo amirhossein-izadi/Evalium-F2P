@@ -1,0 +1,2 @@
+opposite = "At {path} L{line} only →{taken} ran. Keep that input and its issue-supported check. Vary one condition to reach →{other}. Assert both public effects so an unconditional fix fails. Use only contract-backed cases."
+failed_case = "At {path} L{line} only →{taken} ran. Correct the failed expectation from the issue. If supported, contrast →{other} by changing one input and assert both outcomes. Do not copy observed values."

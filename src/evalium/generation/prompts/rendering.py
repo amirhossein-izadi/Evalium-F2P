@@ -178,6 +178,8 @@ def prompt_manifest(profile: PromptProfile, refinement_protocol="legacy", judge=
         names.append("joint_repair.toml")
     if "adaptive_joint_repair" in writer_interventions:
         names.append("adaptive_joint.toml")
+    if "branch_repair" in writer_interventions:
+        names.append("branch_repair.toml")
     if "retain_trigger" in writer_interventions:
         names.append("retain_trigger.md")
     if "explore_draft" in writer_interventions:
@@ -280,6 +282,9 @@ def prompt_manifest(profile: PromptProfile, refinement_protocol="legacy", judge=
     if "adaptive_joint_repair" in writer_interventions:
         module = files("evalium.generation").joinpath("adaptive_joint.py")
         manifest["adaptive_joint_repair_sha256"] = sha256(module.read_bytes()).hexdigest()
+    if "branch_repair" in writer_interventions:
+        module = files("evalium.generation").joinpath("branch_repair.py")
+        manifest["branch_repair_sha256"] = sha256(module.read_bytes()).hexdigest()
     if "restore_teardown" in writer_interventions:
         module = files("evalium.generation").joinpath("teardown.py")
         manifest["restore_teardown_sha256"] = sha256(module.read_bytes()).hexdigest()

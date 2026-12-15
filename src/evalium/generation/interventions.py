@@ -32,6 +32,8 @@ def investigation_limit(calls, flags):
 
 
 def validate_draft_policy(flags, mode, calls):
+    if "branch_repair" in flags and "adaptive_joint_repair" not in flags:
+        raise ValueError("branch_repair requires adaptive_joint_repair")
     if "adaptive_joint_repair" in flags and "joint_repair" not in flags:
         raise ValueError("adaptive_joint_repair requires joint_repair")
     if "joint_repair" in flags and "observable_repair" not in flags:
@@ -75,7 +77,7 @@ WriterIntervention = Literal[
     "paired_hardening", "guided_fallback", "compact_review",
     "contract_hardening", "adaptive_hardening", "explore_draft", "native_single_call", "single_submission", "public_surface",
     "recover_submissions", "api_contracts",
-    "adaptive_joint_repair", "joint_repair", "observable_repair", "setup_probe", "iterative_repair", "progress_repair", "retain_trigger", "restore_teardown", "prerequisite_checks",
+    "branch_repair", "adaptive_joint_repair", "joint_repair", "observable_repair", "setup_probe", "iterative_repair", "progress_repair", "retain_trigger", "restore_teardown", "prerequisite_checks",
     "failure_repair", "draft_quality", "check_test", "focused_refinement", "qualified_fallback", "api_change_diagnostics", "coverage_context", "skip_saturated",
     "behavioral_selection", "paired_refinement", "paired_focus", "isolated_assertions", "final_submission", "hardening_v2", "deduplicate_submissions",
 ]

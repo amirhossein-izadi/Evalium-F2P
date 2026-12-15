@@ -33,6 +33,11 @@ def repair_prompt(step, *, restore=None):
             from .adaptive_joint import guidance
 
             adaptive = tomllib.loads(assets.joinpath("adaptive_joint.toml").read_text())
+            if "branch_control" in step:
+                from .branch_repair import branch_guidance
+
+                rules = tomllib.loads(assets.joinpath("branch_repair.toml").read_text())
+                parts.append(branch_guidance(step["branch_control"], rules))
             parts.extend(guidance(step, adaptive))
         elif "joint" in step:
             joint = step["joint"]
@@ -122,7 +127,7 @@ def _step(reviewer, row, evidence, *, after_import, prerequisites, api_contracts
 
 def repair_loop(conversation, reviewer, anchor, *, mechanical, prerequisites, api_contracts,
                 progress=False, teardown=False, retain_trigger=False, setup_probe=False,
-                observable_repair=False, joint_repair=False, adaptive_joint_repair=False):
+                observable_repair=False, joint_repair=False, adaptive_joint_repair=False, branch_repair=False):
     """The next input may change on failure. Checkpoints never receive behavioral credit."""
     llm = conversation.agent.llm
     start = len(llm._dispatches)
@@ -169,8 +174,13 @@ def repair_loop(conversation, reviewer, anchor, *, mechanical, prerequisites, ap
                 step["joint"] = hint
             if adaptive_joint_repair:
                 from .adaptive_joint import repair_mode
+                from .branch_repair import branch_control
 
-                step["joint_mode"] = repair_mode(step)
+                if branch_repair and (control := branch_control(step, resume or row)):
+                    step["branch_control"] = control
+                    step["joint_mode"] = "opposite"
+                else:
+                    step["joint_mode"] = repair_mode(step)
         if setup_probe and restore is None:
             from .tools.setup_probe import inspect_setup
 
@@ -242,6 +252,12 @@ def repair_loop(conversation, reviewer, anchor, *, mechanical, prerequisites, ap
               "action": "iterative", "mechanical": mechanical, "steps": steps, "stop": stop,
               "draft_dispatches": start, "extra_dispatches": len(llm._dispatches) - start,
               "attempts": [r["sha256"] for r in attempts], "anchor_sha256": anchor["sha256"]}
+    if branch_repair:
+        from .branch_repair import branch_result
+
+        for step in steps:
+            if control := step.get("branch_control"):
+                step["branch_result"] = branch_result(control, anchor)
     path = reviewer.output / "draft-quality.json"
     write_json(path, ledger)
     return anchor, sha(path.read_bytes())

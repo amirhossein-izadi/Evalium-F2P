@@ -31,6 +31,8 @@ def generation_arms(*, contrast=False, judge=False, refinement_protocol="legacy"
         raise ValueError("restore_teardown requires progress_repair")
     if "progress_repair" in writer_interventions and "iterative_repair" not in writer_interventions:
         raise ValueError("progress_repair requires iterative_repair")
+    if "branch_repair" in writer_interventions and "adaptive_joint_repair" not in writer_interventions:
+        raise ValueError("branch_repair requires adaptive_joint_repair")
     if "adaptive_joint_repair" in writer_interventions and "joint_repair" not in writer_interventions:
         raise ValueError("adaptive_joint_repair requires joint_repair")
     if "joint_repair" in writer_interventions and "observable_repair" not in writer_interventions:

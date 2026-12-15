@@ -90,7 +90,11 @@ def test_invalid_submission_consumes_one_opportunity_and_restores_checkpoint(tmp
     run_checkpoint(tmp_path, limit, False, False, invalid=reason)
 
 
-def run_checkpoint(tmp_path, limit, timeout, probe, trivial=False, invalid=False):
+def test_branch_control_survives_restore_and_reconciles_both_forks(tmp_path):
+    run_checkpoint(tmp_path, 5, False, False, invalid="short", branch=True)
+
+
+def run_checkpoint(tmp_path, limit, timeout, probe, trivial=False, invalid=False, branch=False):
     from litellm import Timeout
 
     case = Case(Instance.load(INSTANCE), tmp_path, tmp_path, tmp_path, "")
@@ -109,6 +113,8 @@ def run_checkpoint(tmp_path, limit, timeout, probe, trivial=False, invalid=False
     if invalid:
         flags.extend(["observable_repair", "joint_repair", "adaptive_joint_repair"])
         submissions = ["initial", "working_setup", "broken_again", "invalid", "behavioral"]
+    if branch:
+        flags.append("branch_repair")
     sent = []
 
     def respond(**kw):
@@ -141,6 +147,11 @@ def run_checkpoint(tmp_path, limit, timeout, probe, trivial=False, invalid=False
     def verify(data, repeats):
         assert data not in (b"invalid", DUMMY.encode())
         result = example(data.decode(), eligible=())
+        if branch:
+            arcs = [[7, 8], [7, 10]]
+            for obs in result["observations"]:
+                hits = arcs if data == b"behavioral" else arcs[:1]
+                obs["test_body_changed_branches"] = {"lib.py": {"eligible": arcs, "hit": hits}}
         if data == b"behavioral":
             result.update(behavioral_candidate=True, stable_flip=True)
         if data != b"working_setup":
@@ -171,6 +182,20 @@ def run_checkpoint(tmp_path, limit, timeout, probe, trivial=False, invalid=False
         if limit == 5:
             assert record["steps"][3]["retry_invalid"] == bad
         options = dict(iterative=True, progress=True, observable_repair=True, joint_repair=True, adaptive_joint_repair=True)
+        if branch:
+            options["branch_repair"] = True
+            original = ledger.read_bytes()
+            for step in record["steps"][1:3]:
+                assert step["joint_mode"] == "opposite"
+                assert step["branch_control"]["source"] == sha(b"working_setup")
+                assert step["branch_result"] == "both"
+            assert "branch_control" not in record["steps"][3]
+            record["steps"][1]["branch_result"] = "lost"
+            ledger.write_text(json.dumps(record))
+            errors = _draft_quality_errors(tmp_path, arms, limit, **options)
+            assert "inconsistent iterative repair" in errors[0]
+            record["steps"][1]["branch_result"] = "both"
+            ledger.write_bytes(original)
         if limit == 5:
             assert record["steps"][3]["joint_mode"] == "resubmit"
             original = ledger.read_bytes()
