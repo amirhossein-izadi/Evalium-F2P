@@ -1,0 +1,8 @@
+contrast = "Trace {calls} → check L{check}. Keep the valid control. Pick one discriminating input and assert its issue-backed public consequence. Avoid a case matrix."
+defaults = "If a default matters, contrast it with one explicit value."
+local = "Repair the failed check in place. Keep its trigger."
+setup = "Fix the execution blocker with a minimal edit. Keep the behavioral checks."
+earlier = "Keep working checks {lines} and their inputs."
+related = "Preserve other issue-backed outputs at {lines}."
+changed = "Recheck changed or lost original assertions {lines} for equivalent coverage."
+trigger = "Vary one issue-relevant precondition. Assert the public effect at the boundary and keep a valid control. Avoid enumerating unrelated cases."

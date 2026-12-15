@@ -9,7 +9,7 @@ from ..generation.repair_progress import blocked_access, checkpoint, progress_no
 
 def verify_iterations(record, rows, anchor, usage, limit, traces, *, prerequisites, setup_probe=False,
                       progress=False, stage=None, teardown=False, retain_trigger=False,
-                      observable_repair=False, joint_repair=False):
+                      observable_repair=False, joint_repair=False, adaptive_joint_repair=False):
     steps = record["steps"]
     before = record["draft_dispatches"]
     extra = record["extra_dispatches"]
@@ -92,6 +92,13 @@ def verify_iterations(record, rows, anchor, usage, limit, traces, *, prerequisit
                 invalid = rejected_submit(current)
         elif {"joint", "retry_invalid", "invalid_submission"}.intersection(step):
             raise ValueError("unregistered joint repair")
+        if adaptive_joint_repair:
+            from ..generation.adaptive_joint import repair_mode
+
+            if not joint_repair or step.get("joint_mode") != repair_mode(step):
+                raise ValueError("inconsistent adaptive repair mode")
+        elif "joint_mode" in step:
+            raise ValueError("unregistered adaptive repair mode")
         reach = body_reach(target)
         expected_route = (restore is not None or evidence["kind"] == "passes_both") and reach["status"] == "miss"
         if ("route" in step) != expected_route or (expected_route and any(

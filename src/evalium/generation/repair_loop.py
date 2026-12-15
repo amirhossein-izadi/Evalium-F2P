@@ -29,7 +29,13 @@ def repair_prompt(step, *, restore=None):
             if "retry_invalid" in step:
                 fields = ", ".join(step["retry_invalid"]["fields"]) or "the tool arguments"
                 parts.append(rules["retry"].format(fields=fields))
-            joint = step.get("joint", {})
+        if "joint_mode" in step:
+            from .adaptive_joint import guidance
+
+            adaptive = tomllib.loads(assets.joinpath("adaptive_joint.toml").read_text())
+            parts.extend(guidance(step, adaptive))
+        elif "joint" in step:
+            joint = step["joint"]
             for key, rule in (("check", "pair"), ("defaults", "defaults"), ("before_failure", "earlier"),
                               ("related", "related"), ("changed_from_first", "changed")):
                 if joint.get(key):
@@ -116,7 +122,7 @@ def _step(reviewer, row, evidence, *, after_import, prerequisites, api_contracts
 
 def repair_loop(conversation, reviewer, anchor, *, mechanical, prerequisites, api_contracts,
                 progress=False, teardown=False, retain_trigger=False, setup_probe=False,
-                observable_repair=False, joint_repair=False):
+                observable_repair=False, joint_repair=False, adaptive_joint_repair=False):
     """The next input may change on failure. Checkpoints never receive behavioral credit."""
     llm = conversation.agent.llm
     start = len(llm._dispatches)
@@ -161,6 +167,10 @@ def repair_loop(conversation, reviewer, anchor, *, mechanical, prerequisites, ap
                 step["retry_invalid"] = steps[-1]["invalid_submission"]
             if hint := joint_hint(reviewer.output, attempts[0], resume or row, step.get("observable")):
                 step["joint"] = hint
+            if adaptive_joint_repair:
+                from .adaptive_joint import repair_mode
+
+                step["joint_mode"] = repair_mode(step)
         if setup_probe and restore is None:
             from .tools.setup_probe import inspect_setup
 

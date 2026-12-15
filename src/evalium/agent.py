@@ -272,6 +272,7 @@ def generate_pair(
                     iterative="iterative_repair" in writer_interventions,
                     retain_trigger="retain_trigger" in writer_interventions,
                     joint_repair="joint_repair" in writer_interventions,
+                    adaptive_joint_repair="adaptive_joint_repair" in writer_interventions,
                     observable_repair="observable_repair" in writer_interventions,
                     progress="progress_repair" in writer_interventions,
                     teardown="restore_teardown" in writer_interventions,

@@ -133,3 +133,47 @@ def test_invalid_tool_evidence_needs_one_unexecuted_linked_call():
     assert not rejected_submit([dict(call, tool_call={"arguments": "{}"}), malformed])
     assert not rejected_submit([dict(call, action={"source": "file"}), error])
     assert not rejected_submit([call, error, {"kind": "ObservationEvent"}])
+
+
+@pytest.mark.parametrize("kind, joint, expected", [
+    ("import", {"calls": [3], "check": 4}, "setup"),
+    ("passes_both", {"calls": [3], "check": 4}, "contrast"),
+    ("passes_both", {"related": [5]}, "trigger"),
+    ("attribution", {"related": [5]}, "trigger"),
+    ("assertion", {"calls": [3], "check": 4}, "local"),
+    ("assertion", {"calls": [3], "check": 4, "defaults": True}, "contrast"),
+    ("assertion_types", {"calls": [3], "check": 4, "related": [5]}, "contrast"),
+    ("assertion", {"before_failure": [3], "related": [3, 4, 5]}, "preserve"),
+    ("assertion", {}, "none"),
+])
+def test_adaptive_repair_uses_only_available_evidence(kind, joint, expected):
+    from evalium.generation.adaptive_joint import repair_mode
+
+    step = dict(after_import=False, progress={"earlier_outcomes": 0}, evidence={"kind": kind})
+    if kind.startswith("assertion"):
+        step["observable"] = dict(line=4, check="assertTrue", focus="value")
+    if joint:
+        step["joint"] = joint
+    mode = repair_mode(step)
+    assert mode == expected
+    original = repair_prompt(step)
+    message = repair_prompt(dict(step, joint_mode=mode))
+    assert ("Trace " in message and "discriminating input" in message) == (mode == "contrast")
+    if mode == "preserve":
+        assert "checks [3]" in message and "outputs at [5]" in message
+    if mode == "none":
+        assert original == message
+    assert repair_mode(dict(step, retry_invalid={"fields": ["source"]})) == "resubmit"
+    if joint:
+        assert repair_mode(dict(step, progress={"restore": True})) in {"contrast", "trigger"}
+
+
+def test_adaptive_repair_manifest_pins_policy():
+    with pytest.raises(ValueError, match="requires joint_repair"):
+        generation_arms(writer_interventions=["adaptive_joint_repair"])
+    flags = ["progress_repair", "observable_repair", "joint_repair"]
+    fixed = prompt_manifest("testing", "matched", writer_interventions=flags)
+    adaptive = prompt_manifest("testing", "matched", writer_interventions=flags + ["adaptive_joint_repair"])
+    assert "adaptive_joint_repair_sha256" not in fixed and adaptive["adaptive_joint_repair_sha256"]
+    assert "adaptive_joint.toml" not in fixed["asset_sha256"]
+    assert adaptive["asset_sha256"]["adaptive_joint.toml"]

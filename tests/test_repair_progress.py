@@ -107,7 +107,7 @@ def run_checkpoint(tmp_path, limit, timeout, probe, trivial=False, invalid=False
     if trivial:
         submissions = ["initial", "working_setup", "broken_again", DUMMY, "behavioral"]
     if invalid:
-        flags.extend(["observable_repair", "joint_repair"])
+        flags.extend(["observable_repair", "joint_repair", "adaptive_joint_repair"])
         submissions = ["initial", "working_setup", "broken_again", "invalid", "behavioral"]
     sent = []
 
@@ -170,7 +170,16 @@ def run_checkpoint(tmp_path, limit, timeout, probe, trivial=False, invalid=False
         assert record["stop"] == ("behavioral" if limit == 5 else "budget_exhausted")
         if limit == 5:
             assert record["steps"][3]["retry_invalid"] == bad
-        options = dict(iterative=True, progress=True, observable_repair=True, joint_repair=True)
+        options = dict(iterative=True, progress=True, observable_repair=True, joint_repair=True, adaptive_joint_repair=True)
+        if limit == 5:
+            assert record["steps"][3]["joint_mode"] == "resubmit"
+            original = ledger.read_bytes()
+            record["steps"][3]["joint_mode"] = "none"
+            ledger.write_text(json.dumps(record))
+            errors = _draft_quality_errors(tmp_path, arms, limit, **options)
+            assert "inconsistent iterative repair" in errors[0]
+            record["steps"][3]["joint_mode"] = "resubmit"
+            ledger.write_bytes(original)
         assert not _draft_quality_errors(tmp_path, arms, limit, **options)
         bad["arguments_sha256"] = sha(b"fake")
         ledger.write_text(json.dumps(record))

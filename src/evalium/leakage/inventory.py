@@ -238,6 +238,7 @@ def _inventory(root):
                     iterative="iterative_repair" in interventions,
                     retain_trigger="retain_trigger" in interventions,
                     joint_repair="joint_repair" in interventions,
+                    adaptive_joint_repair="adaptive_joint_repair" in interventions,
                     observable_repair="observable_repair" in interventions,
                     progress="progress_repair" in interventions,
                     teardown="restore_teardown" in interventions,
@@ -552,7 +553,7 @@ def _matches_failure_repair(stage, usage, evidence, mechanical, revision):
 
 def _draft_quality_errors(case, arms, limit, *, failure_repair=False, iterative=False, prerequisites=False, setup_probe=False,
                           progress=False, teardown=False, retain_trigger=False,
-                          observable_repair=False, joint_repair=False):
+                          observable_repair=False, joint_repair=False, adaptive_joint_repair=False):
     """Reconcile both mechanical and model-produced repairs with each fork."""
     from ..evaluation import screening_verdict
     from ..generation.draft_quality import body_reach, missing_unittest
@@ -598,7 +599,8 @@ def _draft_quality_errors(case, arms, limit, *, failure_repair=False, iterative=
                 raise ValueError("duplicate draft")
             anchor = verify_iterations(record, rows, anchor, usage, limit, _verify_trace(stage, usage),
                                        prerequisites=prerequisites, setup_probe=setup_probe, progress=progress, stage=stage, teardown=teardown,
-                                       retain_trigger=retain_trigger, observable_repair=observable_repair, joint_repair=joint_repair)
+                                       retain_trigger=retain_trigger, observable_repair=observable_repair, joint_repair=joint_repair,
+                                       adaptive_joint_repair=adaptive_joint_repair)
         except (ValueError, TypeError, KeyError, IndexError) as exc:
             return [f"{case.name}: inconsistent iterative repair ({type(exc).__name__})"]
         return _recovered_fork_errors(case, arms, raw, anchor)
