@@ -7,6 +7,9 @@ import re
 from time import time
 from unittest import TestCase
 
+from .assertion_keys import NOT_CALLED, membership_key, mock_key, none_key
+
+_NONE = TestCase.assertIsNone.__code__
 _EQUAL = TestCase.assertEqual.__code__
 _SET = TestCase.assertSetEqual.__code__
 _NOT_IN = TestCase.assertNotIn.__code__
@@ -64,7 +67,7 @@ def assertion_evidence(error, tb, started=None):
     caller = None
     while tb is not None:
         code = tb.tb_frame.f_code
-        if code is _SET or code is _NOT_IN:
+        if code is _SET or code is _NOT_IN or code is _NONE or code is NOT_CALLED:
             break
         if code is not _EQUAL:
             caller = tb
@@ -72,12 +75,18 @@ def assertion_evidence(error, tb, started=None):
     if tb is None or caller is None:
         return {}
     values = tb.tb_frame.f_locals
-    if (values.get("msg") is not None or type(values.get("standardMsg")) is not str
+    if code is not NOT_CALLED and (values.get("msg") is not None or type(values.get("standardMsg")) is not str
             or values["standardMsg"] != error.args[0]
             or tb.tb_next is None or tb.tb_next.tb_frame.f_code is not _FAIL or tb.tb_next.tb_next):
         return {}
     try:
-        if code is _SET:
+        if code is NOT_CALLED:
+            scope, key = "mock-call-v1", mock_key(values, error.args[0]) if tb.tb_next is None else None
+        elif code is _NONE:
+            scope, key = "generated-uuid-none-v1", none_key(values)
+        elif code is _NOT_IN and type(values.get("container")) is list:
+            scope, key = "list-membership-v1", membership_key(values)
+        elif code is _SET:
             scope, key = "unordered-set-v1", _set_key(values)
         else:
             scope, key = "http-body-v1", _response_key(values, started)
@@ -88,6 +97,6 @@ def assertion_evidence(error, tb, started=None):
         evidence = (scope, site.co_filename, site.co_firstlineno, caller.tb_lineno, caller.tb_lasti, key)
         return {"assertion_scope": scope,
                 "assertion_fingerprint": sha256(repr(evidence).encode("utf-8", "surrogatepass")).hexdigest()}
-    except (ValueError, OverflowError, TypeError, IndexError, OSError):
+    except (ValueError, OverflowError, TypeError, LookupError, OSError, AttributeError):
         # Optional evidence must never prevent the original exception from being scored.
         return {}

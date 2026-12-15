@@ -172,3 +172,80 @@ def test_native_unittest_also_records_evidence_before_unittest_trims_frames():
                                    "selector")
     assert event["assertion_scope"] == "unordered-set-v1"
     assert score(event, event)["behavioral_candidate"]
+
+
+def test_only_membership_ignores_permutation():
+    def exclude(member, items, msg=None):
+        return observe(lambda case: case.assertNotIn(member, items, msg))
+
+    x, y = ("a", 1, False), ("b", None, 2)
+    first, other = exclude(x, [x, y]), exclude(x, [y, x])
+    assert first["failure_fingerprint"] != other["failure_fingerprint"]
+    assert first["assertion_scope"] == "list-membership-v1"
+    assert score(first, other)["behavioral_candidate"]
+    for change in (exclude(y, [x, y]), exclude(x, [x, y, x]), exclude(x, [x, ("b", None, 3)]),
+                   exclude(x, [x, y], "message"), exclude(x, [x, [1]])):
+        inconsistent(first, change)
+    inconsistent(compare([x, y], []), compare([y, x], []))
+
+
+def test_mock_identity_preserves_aliases_and_actual_call_details():
+    from unittest.mock import MagicMock
+
+    def missed(shared, name="item", flag=True, count=1, extra=None):
+        obj, arg = MagicMock(), MagicMock(name=name)
+        for _ in range(count):
+            obj(arg, arg if shared else MagicMock(name=name), change=flag, extra=extra)
+        return observe(lambda case: obj.assert_not_called())
+
+    first, second = missed(True), missed(True)
+    assert first["assertion_scope"] == "mock-call-v1"
+    assert score(first, second)["behavioral_candidate"]
+    for change in (missed(False), missed(True, flag=False), missed(True, name="new"),
+                   missed(True, count=2), missed(True, extra="<MagicMock id='1234'>")):
+        inconsistent(first, change)
+    assert "assertion_scope" not in observe(lambda case: case.fail("Calls: [call(<Mock id='10'>)]"))
+
+
+def test_uuid_none_requires_actual_generation_and_same_return_site():
+    import sys
+    from uuid import UUID
+
+    def run(mode):
+        class Sample(unittest.TestCase):
+            def test_sample(self):
+                import uuid
+
+                class Nested:
+                    factory = staticmethod(uuid.uuid4)
+
+                value = Nested.factory() if mode != "other" else Nested.factory()
+                if mode == "fixed":
+                    value = UUID(str(value))
+                if mode == "equal":
+                    self.assertEqual(value, None)
+                self.assertIsNone(value, "custom" if mode == "custom" else None)
+
+        suite = unittest.TestSuite([Sample("test_sample")])
+        return candidate.run_suite(suite, __file__, BodyContext())
+
+    initial = sys.getprofile()
+    first, second = run("random"), run("random")
+    assert first["assertion_scope"] == "generated-uuid-none-v1"
+    assert first["failure_fingerprint"] != second["failure_fingerprint"]
+    assert score(first, second)["behavioral_candidate"]
+    inconsistent(first, run("other"))
+    for mode in ("fixed", "custom", "equal"):
+        a, b = run(mode), run(mode)
+        assert "assertion_scope" not in a
+        inconsistent(a, b)
+    assert sys.getprofile() is initial
+    try:
+        def profiler(*_):
+            pass
+
+        sys.setprofile(profiler)
+        assert "assertion_scope" not in run("random")
+        assert sys.getprofile() is profiler
+    finally:
+        sys.setprofile(initial)

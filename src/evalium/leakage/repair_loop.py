@@ -96,10 +96,11 @@ def verify_iterations(record, rows, anchor, usage, limit, traces, *, prerequisit
             from ..generation.adaptive_joint import repair_mode
             from ..generation.branch_repair import branch_control
 
-            control = branch_control(step, target) if branch_repair else None
+            control = branch_control(step, target, events[:start]) if branch_repair else None
             if step.get("branch_control") != control or ("branch_control" in step) != bool(control):
                 raise ValueError("inconsistent branch control")
-            if not joint_repair or step.get("joint_mode") != ("opposite" if control else repair_mode(step)):
+            fallback = "fixed" if branch_repair and not step.get("retry_invalid") else repair_mode(step)
+            if not joint_repair or step.get("joint_mode") != ("opposite" if control else fallback):
                 raise ValueError("inconsistent adaptive repair mode")
         elif {"joint_mode", "branch_control", "branch_result"}.intersection(step):
             raise ValueError("unregistered adaptive repair mode")

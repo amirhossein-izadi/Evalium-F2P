@@ -98,6 +98,10 @@ def run_checkpoint(tmp_path, limit, timeout, probe, trivial=False, invalid=False
     from litellm import Timeout
 
     case = Case(Instance.load(INSTANCE), tmp_path, tmp_path, tmp_path, "")
+    if branch:
+        from dataclasses import replace
+        case = replace(case, instance=replace(case.instance, issue="Respect disabled notifications"),
+                       patch="--- a/lib.py\n+++ b/lib.py\n@@ -6,0 +7,1 @@\n+if notifications:\n")
     with patch("subprocess.check_output", return_value="image"):
         box = Sandbox(case, "image")
     flags = ["draft_quality", "failure_repair", "iterative_repair", "progress_repair"]

@@ -1,6 +1,7 @@
 """Locate repeatable single-sided branch coverage for optional joint repair."""
 
 from ..coverage import stable_coverage
+from .branch_contract import choose_branch
 
 
 def _exits(row, status):
@@ -26,7 +27,7 @@ def _exits(row, status):
     return exits
 
 
-def branch_control(step, target):
+def branch_control(step, target, events):
     """Suggest one complementary case. Passing does not prove an oracle."""
     if step.get("retry_invalid") or step.get("progress", {}).get("empty_test"):
         return None
@@ -37,10 +38,12 @@ def branch_control(step, target):
         status = "assertion_failure"
     else:
         return None
-    for (path, line), (options, hits) in sorted(_exits(target, status).items()):
-        if len(hits) == 1:
-            return dict(path=path, line=line, taken=next(iter(hits)), other=next(iter(options - hits)),
-                        source=target["sha256"], passed=status == "passed")
+    exits = {key: value for key, value in _exits(target, status).items() if len(value[1]) == 1}
+    if exits and (selection := choose_branch(events, exits)):
+        (path, line), terms = selection
+        options, hits = exits[path, line]
+        return dict(path=path, line=line, taken=next(iter(hits)), other=next(iter(options - hits)),
+                    source=target["sha256"], passed=status == "passed", issue_terms=terms)
     return None
 
 

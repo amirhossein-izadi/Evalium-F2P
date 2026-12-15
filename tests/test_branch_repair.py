@@ -6,6 +6,11 @@ from evalium.generation.branch_repair import branch_control, branch_result
 from evalium.generation.repair_loop import repair_prompt
 
 
+def request(issue="Honor the configured timeout", guard="if timeout:"):
+    text = f"Draft\nIssue: {issue}\nProduction diff:\n--- a/pkg.py\n+++ b/pkg.py\n@@ -3,0 +4,1 @@\n+{guard}"
+    return [{"llm_message": {"role": "user", "content": [{"text": text}]}}]
+
+
 def sample(*arcs, status="passed"):
     data = {"pkg.py": {"eligible": [[4, 5], [4, -1]], "hit": [[4, n] for n in arcs]}}
     obs = dict(status=status, revision="head", test_body_coverage_measured=True,
@@ -21,8 +26,8 @@ def test_branch_control_pairs_exits_and_does_not_supply_oracle():
     row = sample(-1)
     row["observations"].append(dict(revision="base", detail="secret"))
     s = step()
-    s["branch_control"] = ctrl = branch_control(s, row)
-    assert ctrl == dict(path="pkg.py", line=4, taken=-1, other=5, passed=True, source="abc")
+    s["branch_control"] = ctrl = branch_control(s, row, request())
+    assert ctrl == dict(path="pkg.py", line=4, taken=-1, other=5, passed=True, source="abc", issue_terms=["timeout"])
     s["joint_mode"] = "opposite"
     prompt = repair_prompt(s)
     assert "pkg.py L4" in prompt and "→exit" in prompt and "→L5" in prompt and "secret" not in prompt
@@ -52,15 +57,15 @@ def test_uncertain_or_complete_branches_do_not_trigger(change):
         row = sample(-1, 5)
     else:
         row = sample()
-    assert branch_control(step(), row) is None
+    assert branch_control(step(), row, request()) is None
 
 
 def test_failed_oracle_is_not_treated_as_a_valid_control():
     s = dict(step("assertion"), observable={"line": 9})
-    assert branch_control(s, sample(5, status="assertion_failure"))["passed"] is False
-    assert not branch_control(step("import"), sample(5))
-    assert not branch_control(dict(step(), retry_invalid={"fields": ["source"]}), sample(5))
-    assert branch_control(dict(step("import"), progress={"restore": True}), sample(5))["passed"]
+    assert branch_control(s, sample(5, status="assertion_failure"), request())["passed"] is False
+    assert not branch_control(step("import"), sample(5), request())
+    assert not branch_control(dict(step(), retry_invalid={"fields": ["source"]}), sample(5), request())
+    assert branch_control(dict(step("import"), progress={"restore": True}), sample(5), request())["passed"]
 
 
 def test_branch_policy_is_explicit_and_pinned():
@@ -75,3 +80,32 @@ def test_branch_policy_is_explicit_and_pinned():
     assert "branch_repair_sha256" not in original and branch["branch_repair_sha256"]
     assert "branch_repair.toml" not in original["asset_sha256"]
     assert branch["asset_sha256"]["branch_repair.toml"]
+
+
+def test_single_strongest_guard_beats_file_order_and_abstains_on_ties():
+    row = sample(5)
+    for obs in row["observations"]:
+        data = obs["test_body_changed_branches"]["pkg.py"]
+        data["eligible"].extend([[8, 9], [8, -1]])
+        data["hit"].append([8, 9])
+    events = request("Keep expired sessions", "if timeout:")
+    text = events[0]["llm_message"]["content"][0]
+    text["text"] += "\n@@ -7,0 +8,1 @@\n+if expired_sessions:"
+    assert branch_control(step(), row, events)["line"] == 8
+    text["text"] = text["text"].replace("if timeout:", "if sessions:")
+    assert branch_control(step(), row, events)["line"] == 8
+    text["text"] = text["text"].replace("if sessions:", "if sessions_expired:")
+    assert branch_control(step(), row, events) is None
+
+
+def test_no_unrelated_moved_or_new_parameter_guard_or_later_hints():
+    row = sample(5)
+    assert not branch_control(step(), row, request("Preserve asynchronous callbacks") + request())
+    for old in ("-if timeout:", "+def update(timeout=None):", "+def update(\n+    timeout=None,\n+):"):
+        events = request()
+        part = events[0]["llm_message"]["content"][0]
+        added = sum(line.startswith("+") for line in old.splitlines())
+        part["text"] = part["text"].replace("@@ -3,0 +4,1 @@", f"@@ -3,1 +{4-added},{added+1} @@\n{old}")
+        assert branch_control(step(), row, events) is None
+    s = dict(step(), joint={"check": 4, "calls": [2]})
+    assert repair_prompt(dict(s, joint_mode="fixed")) == repair_prompt(s)

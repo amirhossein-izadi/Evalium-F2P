@@ -285,6 +285,8 @@ def prompt_manifest(profile: PromptProfile, refinement_protocol="legacy", judge=
     if "branch_repair" in writer_interventions:
         module = files("evalium.generation").joinpath("branch_repair.py")
         manifest["branch_repair_sha256"] = sha256(module.read_bytes()).hexdigest()
+        contract = files("evalium.generation").joinpath("branch_contract.py")
+        manifest["branch_contract_sha256"] = sha256(contract.read_bytes()).hexdigest()
     if "restore_teardown" in writer_interventions:
         module = files("evalium.generation").joinpath("teardown.py")
         manifest["restore_teardown_sha256"] = sha256(module.read_bytes()).hexdigest()

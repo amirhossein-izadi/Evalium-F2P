@@ -29,7 +29,7 @@ def repair_prompt(step, *, restore=None):
             if "retry_invalid" in step:
                 fields = ", ".join(step["retry_invalid"]["fields"]) or "the tool arguments"
                 parts.append(rules["retry"].format(fields=fields))
-        if "joint_mode" in step:
+        if "joint_mode" in step and step["joint_mode"] != "fixed":
             from .adaptive_joint import guidance
 
             adaptive = tomllib.loads(assets.joinpath("adaptive_joint.toml").read_text())
@@ -176,11 +176,11 @@ def repair_loop(conversation, reviewer, anchor, *, mechanical, prerequisites, ap
                 from .adaptive_joint import repair_mode
                 from .branch_repair import branch_control
 
-                if branch_repair and (control := branch_control(step, resume or row)):
+                if branch_repair and (control := branch_control(step, resume or row, conversation.state.events)):
                     step["branch_control"] = control
                     step["joint_mode"] = "opposite"
                 else:
-                    step["joint_mode"] = repair_mode(step)
+                    step["joint_mode"] = "fixed" if branch_repair and not step.get("retry_invalid") else repair_mode(step)
         if setup_probe and restore is None:
             from .tools.setup_probe import inspect_setup
 

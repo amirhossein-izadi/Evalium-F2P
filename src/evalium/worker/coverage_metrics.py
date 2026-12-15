@@ -4,6 +4,8 @@ import inspect
 import os
 from glob import escape
 
+from .assertion_keys import UUIDOrigins
+
 
 COVERAGE_ERROR = os.environ.get("EVALIUM_COVERAGE_UNAVAILABLE")
 Coverage = None
@@ -26,6 +28,7 @@ class TestBodyContext(CoveragePlugin):
         self.entered = False
         self.calls = 0
         self.complete = True
+        self.origins = UUIDOrigins()
 
     def expect(self, method):
         # Decorated methods can share a wrapper's code object with setUp or
@@ -35,6 +38,7 @@ class TestBodyContext(CoveragePlugin):
         except ValueError:  # cyclic __wrapped__ chain
             self.code = None
         self.entered = False
+        self.origins.start(self.code)
 
     def dynamic_context(self, frame):
         if frame.f_code is self.code:
@@ -43,6 +47,7 @@ class TestBodyContext(CoveragePlugin):
         return None
 
     def finish(self):
+        self.origins.stop()
         self.calls += 1
         self.complete = self.complete and self.entered
         self.code = None
