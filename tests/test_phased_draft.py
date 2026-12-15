@@ -14,11 +14,12 @@ from evalium.leakage.inventory import _draft_quality_errors
 from evalium.provider import Provider
 
 FLAGS = ["draft_quality", "failure_repair", "iterative_repair", "phased_draft"]
+ROTATING = [*FLAGS, "dynamic_tools"]
 PLAN = dict(location="lib.py", cause="entry misses the boundary", behavior="Allow equality per issue",
             trigger="entry(1)", references=["tests/test_lib.py"], assertions="Check the return value")
 
 
-def run(tmp_path, actions, arms=(), flags=FLAGS, calls=4):
+def run(tmp_path, actions, arms=(), flags=FLAGS, calls=4, diff="diff"):
     (tmp_path / "lib.py").write_text("def entry(x): return x >= 1")
     (tmp_path / "tests").mkdir()
     (tmp_path / "tests/test_lib.py").write_text("def test_example(): pass")
@@ -38,7 +39,7 @@ def run(tmp_path, actions, arms=(), flags=FLAGS, calls=4):
                 for side in ("base", "head") for _ in range(repeats)]
         return dict(behavioral_candidate=ok, stable_flip=ok, observations=rows)
 
-    case = SimpleNamespace(base=tmp_path, head=tmp_path, patch="diff",
+    case = SimpleNamespace(base=tmp_path, head=tmp_path, patch=diff,
                            instance=SimpleNamespace(issue="Allow equality", context=["lib.py"]))
     with patch("openhands.sdk.llm.llm.litellm_completion", side_effect=answer):
         generate_pair(SimpleNamespace(case=case, changed={}, verify=verify),
@@ -56,7 +57,7 @@ def test_phased_writer_keeps_evidence_and_repair(tmp_path):
         ("ready_to_write_test", PLAN),
         ("submit_test", {"behavior": "Check equality", "source": "draft"}),
         ("submit_test", {"behavior": "Check equality", "source": "fixed"}),
-    ])
+    ], flags=ROTATING)
     assert "read_source" in tools[0] and "submit_test" not in tools[0] and "finish" not in tools[0]
     assert tools[1:] == [{"ready_to_write_test"}, {"submit_test"}, {"submit_test"}]
     assert record["plan"] == PLAN and record["dispatches"] == 2
@@ -71,7 +72,7 @@ def test_rejected_plan_leaves_auditable_submission_opportunity(tmp_path):
         ("ready_to_write_test", dict(PLAN, references=["tests/secret.py"])),
         ("submit_test", {"behavior": "Check equality", "source": "fixed"}),
     ])
-    assert len(tools) == 3 and tools[-1] == {"submit_test"}
+    assert len(tools) == 3 and "submit_test" in tools[-1]
     assert record["status"] == "fallback" and record["plan"] is None
     audit(tmp_path, FLAGS)
 
@@ -145,7 +146,7 @@ def test_phased_writer_and_traced_setup_share_draft_with_real_execution(tmp_path
                                   Provider("gpt-4o-mini", SecretStr("fixture"), {}),
                                   tmp_path, direct_draft=True, refinement_protocol="matched",
                                   dispatch_limit=4, draft_dispatch_limit=4, draft_access_context="grounded_v3",
-                                  writer_interventions=FLAGS + ["traced_setup"])
+                                  writer_interventions=ROTATING + ["traced_setup"])
     stage = tmp_path / "draft"
     usage = json.loads((stage / "usage.json").read_bytes())
     verify_handoff(stage, usage, _verify_trace(stage, usage), enabled=True)
@@ -181,7 +182,7 @@ def test_no_fuzzy_paths(path):
 
 
 def test_unstructured_boundary(tmp_path):
-    flags = [*FLAGS, "phase_only"]
+    flags = [*ROTATING, "phase_only"]
     tools, _, record = run(tmp_path, [
         ("finish_investigation", {}), ("submit_test", {"behavior": "Check equality", "source": "fixed"})
     ], flags=flags)
@@ -191,7 +192,7 @@ def test_unstructured_boundary(tmp_path):
 
 
 def test_open_after_plan(tmp_path):
-    flags = [*FLAGS, "open_writing"]
+    flags = [*ROTATING, "open_writing"]
     tools, _, _ = run(tmp_path, [
         ("ready_to_write_test", PLAN), ("read_source", {"path": "lib.py"}),
         ("submit_test", {"behavior": "Check equality", "source": "fixed"})
@@ -207,8 +208,8 @@ def test_gating_keeps_instructions_identical(tmp_path):
     inputs = [("ready_to_write_test", PLAN), ("submit_test", {"behavior": "Check equality", "source": "fixed"})]
     for folder in ("open", "gated"):
         (tmp_path / folder).mkdir()
-    gated, a, _ = run(tmp_path / "gated", inputs)
-    opened, b, _ = run(tmp_path / "open", inputs, flags=[*FLAGS, "open_writing"])
+    gated, a, _ = run(tmp_path / "gated", inputs, flags=ROTATING)
+    opened, b, _ = run(tmp_path / "open", inputs, flags=[*ROTATING, "open_writing"])
     assert gated[1] == {"submit_test"} < opened[1]
     assert a[1]["messages"][-1] == b[1]["messages"][-1]
 
@@ -235,7 +236,7 @@ def test_counterexample_contract_round_trip(tmp_path, challenge):
 
 
 def test_fixed_catalog_preserves_usage_and_phase_boundary(tmp_path):
-    flags = [*FLAGS, "counterexample_plan", "stable_tools"]
+    flags = [*FLAGS, "counterexample_plan"]
     tools, requests, record = run(tmp_path, [
         ("read_source", {"path": "lib.py"}),
         ("ready_to_write_test", dict(PLAN, challenge=CHALLENGE)),
@@ -291,3 +292,34 @@ def test_inactive_batch_retry_never_grants_a_second_lookup(tmp_path):
 def test_structured_plan_required_for_challenge():
     with pytest.raises(ValueError):
         validate_draft_policy([*FLAGS, "phase_only", "counterexample_plan"], "grounded_v3", 6)
+
+
+@pytest.mark.parametrize("line,enabled", [
+    ("if x >= 1:", True), ("if isinstance(x, int):", True), ("return x if x else 1", True),
+    ("return x + 1", False), ("# if x >= 1:", False),
+])
+def test_adaptive_route_is_decided_before_lookup_and_replayed(tmp_path, line, enabled):
+    flags = [*FLAGS, "adaptive_counterexample"]
+    diff = "--- a/lib.py\n+++ b/lib.py\n@@ -1 +1 @@\n-if y is None:\n+" + line + "\n"
+    plan = dict(PLAN, challenge=CHALLENGE) if enabled else PLAN
+    _, requests, record = run(tmp_path, [
+        ("ready_to_write_test", plan), ("submit_test", {"behavior": "Check equality", "source": "fixed"})
+    ], flags=flags, diff=diff)
+    decision = record["counterexample_route"]
+    assert decision["enabled"] is enabled
+    assert ("challenge" in str(requests[0]["tools"])) is enabled
+    assert requests[0]["tools"] == requests[1]["tools"]
+    audit(tmp_path, flags)
+    decision["signals"]["forged"] = 1
+    (tmp_path / "draft/handoff.json").write_text(json.dumps(record))
+    with pytest.raises(ValueError, match="route"):
+        audit(tmp_path, flags)
+
+
+def test_phase_defaults_and_ablation_exclusions():
+    assert prompt_manifest("testing", "matched", writer_interventions=FLAGS)["stable_tools"]
+    assert not prompt_manifest("testing", "matched", writer_interventions=ROTATING)["stable_tools"]
+    for pair in (["dynamic_tools", "stable_tools"], ["adaptive_counterexample", "counterexample_plan"],
+                 ["adaptive_counterexample", "phase_only"]):
+        with pytest.raises(ValueError):
+            validate_draft_policy(FLAGS + pair, "grounded_v3", 6)

@@ -213,10 +213,14 @@ def prompt_manifest(profile: PromptProfile, refinement_protocol="legacy", judge=
         manifest["phase_only"] = "phase_only" in writer_interventions
         manifest["open_writing"] = "open_writing" in writer_interventions
         manifest["counterexample_plan"] = "counterexample_plan" in writer_interventions
-        manifest["stable_tools"] = "stable_tools" in writer_interventions
+        from ..interventions import stable_catalog
+
+        manifest["stable_tools"] = stable_catalog(writer_interventions)
+        manifest["adaptive_counterexample"] = "adaptive_counterexample" in writer_interventions
         manifest["handoff_sha256"] = {
             name: sha256(files("evalium").joinpath(name).read_bytes()).hexdigest()
-            for name in ("generation/handoff.py", "generation/model.py", "generation/runtime.py", "agent.py")
+            for name in ("generation/handoff.py", "generation/model.py", "generation/runtime.py",
+                         "generation/counterexamples.py", "generation/interventions.py", "agent.py")
         }
     if "traced_setup" in writer_interventions:
         manifest["traced_setup_sha256"] = {

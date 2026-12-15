@@ -38,6 +38,36 @@ def verify_traced_setup(evidence, enabled):
                 raise ValueError("Invalid trace citation")
 
 
+def _routed_flags(stage, record, events, flags):
+    from ..generation.counterexamples import route
+    from ..generation.interventions import stable_catalog
+    from ..generation.prompts.rendering import draft_usage_guidance, handoff_message
+
+    if "adaptive_counterexample" not in flags:
+        if "counterexample_route" in record:
+            raise ValueError("Unexpected counterexample route")
+        return flags
+    decision = record.get("counterexample_route")
+    first = next((e for e in events if e["kind"] == "MessageEvent" and e.get("source") == "user"), None)
+    if not isinstance(decision, dict) or first is None:
+        raise ValueError("Missing counterexample evidence")
+    prompt = first["llm_message"]["content"][0]["text"]
+    suffix = handoff_message("challenge") if decision.get("enabled") else ""
+    if stable_catalog(flags):
+        suffix += handoff_message("window", boundary=HANDOFF)
+    base = stage / "base-usage.json"
+    if base.exists():
+        suffix += "\n" + draft_usage_guidance(json.loads(base.read_bytes()))
+    size = decision.get("patch_chars")
+    if type(size) is not int or not 0 <= size <= len(prompt) or not prompt.endswith(suffix):
+        raise ValueError("Invalid counterexample prompt")
+    text = prompt.removesuffix(suffix)
+    start = len(text) - size
+    if not text[:start].endswith("\nProduction diff:\n") or route(text[start:]) != decision:
+        raise ValueError("Counterexample route does not match the public patch")
+    return [*flags, "counterexample_plan"] if decision["enabled"] else flags
+
+
 def verify_handoff(stage, usage, traces, *, enabled, flags=()):
     path = stage / "handoff.json"
     if not enabled:
@@ -51,6 +81,7 @@ def verify_handoff(stage, usage, traces, *, enabled, flags=()):
     if (set(traces) != {cid} or limit < 2 or record["limit"] != limit or type(before) is not int
             or not 1 <= before <= min(limit, usage["dispatch_count"])):
         raise ValueError("Invalid investigation budget")
+    flags = _routed_flags(stage, record, traces[cid], flags)
     transition = "phase_only" in flags
     boundary = TRANSITION if transition else HANDOFF
     open_tools = "open_writing" in flags

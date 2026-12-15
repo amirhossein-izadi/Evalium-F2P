@@ -162,11 +162,18 @@ def investigate(conversation, sandbox, usage, output, flags):
     transition = "phase_only" in flags
     open_tools = "open_writing" in flags
     boundary = TRANSITION if transition else HANDOFF
+    decision = None
+    if "adaptive_counterexample" in flags:
+        from .counterexamples import route
+
+        decision = route(sandbox.case.patch)
+        if decision["enabled"]:
+            flags = [*flags, "counterexample_plan"]
     prompt = render("investigate", issue=sandbox.case.instance.issue, patch=sandbox.case.patch,
                     calls=limit, boundary=boundary)
     if "counterexample_plan" in flags:
         prompt += render("challenge")
-    if "stable_tools" in flags:
+    if model._stable_tools:
         prompt += render("window", boundary=boundary)
     if usage is not None:
         prompt += "\n" + draft_usage_guidance(usage)
@@ -187,6 +194,8 @@ def investigate(conversation, sandbox, usage, output, flags):
         record = {"status": status,
                   "conversation": conversation.id.hex, "dispatches": len(model._dispatches),
                   "limit": limit, "plan": model._validated_plan}
+        if decision is not None:
+            record["counterexample_route"] = decision
         write_json(output / "handoff.json", record)
     if status == "no_valid_plan":
         return False

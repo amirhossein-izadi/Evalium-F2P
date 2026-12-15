@@ -247,7 +247,7 @@ def generate_pair(
                             from .generation.handoff import investigate
 
                             source.agent.llm._submit_only = False
-                            source.agent.llm._stable_tools = "stable_tools" in writer_interventions
+                            source.agent.llm._stable_tools = manifest["stable_tools"]
                             investigate(source, sandbox, draft_options.get("usage_context"), draft_dir, writer_interventions)
                         else:
                             propose_draft(source, sandbox, initial, direct=direct_draft and not explore, **draft_options)
