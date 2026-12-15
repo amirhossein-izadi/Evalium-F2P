@@ -9,6 +9,7 @@ import time
 import uuid
 
 from .observability import span
+from .patch_coordinates import source_patch
 from .case import Case
 from .failure_paths import exception_identity, normalize_temp_paths
 
@@ -75,7 +76,7 @@ class Sandbox:
         self.image = subprocess.check_output(
             ["docker", "image", "inspect", "--format", "{{.Id}}", image], text=True
         ).strip()
-        self.changed = added_lines(case.patch)
+        self.changed = added_lines(source_patch(case))
 
     def observe(self, revision, candidate, mode="candidate"):
         with span("sandbox.observe", instance=self.case.instance.instance_id, revision=revision, mode=mode, image_id=self.image) as fields:

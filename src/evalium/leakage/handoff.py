@@ -45,7 +45,7 @@ def _routed_flags(stage, record, events, flags):
 
     from ..generation.output_routes import output_route
 
-    late = "branch_counterexample" in flags
+    late = bool({"branch_counterexample", "distinguishing_input"}.intersection(flags))
     if not late and "adaptive_counterexample" not in flags:
         if "counterexample_route" in record:
             raise ValueError("Unexpected counterexample route")
@@ -72,6 +72,25 @@ def _routed_flags(stage, record, events, flags):
     return [*flags, "counterexample_plan"] if not late and decision["enabled"] else flags
 
 
+def _verify_repair_catalog(usage, events, before):
+    """Allow narrowing only for the charged, rejected first writing call."""
+    rows = (usage.get("chat_dispatches") or []) + (usage.get("responses_dispatches") or [])
+    if len(rows) != usage["dispatch_count"] or not rows:
+        raise ValueError("Missing repair catalog records")
+    fallback = any(e.get("kind") == "ConversationErrorEvent" and
+                   e.get("detail") == "inactive_phase_tool" for e in events)
+    first = rows[0].get("tools_sha256")
+    narrow = None
+    for i, row in enumerate(rows):
+        digest = row.get("tools_sha256")
+        if row.get("stable_tools") is True and digest == first and narrow is None and digest:
+            continue
+        if (not fallback or i < before + 1 or row.get("stable_tools") is not False
+                or not digest or digest == first or (narrow is not None and digest != narrow)):
+            raise ValueError("Unexpected repair catalog change")
+        narrow = digest
+
+
 def verify_handoff(stage, usage, traces, *, enabled, flags=()):
     path = stage / "handoff.json"
     if not enabled:
@@ -85,6 +104,8 @@ def verify_handoff(stage, usage, traces, *, enabled, flags=()):
     if (set(traces) != {cid} or limit < 2 or record["limit"] != limit or type(before) is not int
             or not 1 <= before <= min(limit, usage["dispatch_count"])):
         raise ValueError("Invalid investigation budget")
+    if "stable_repair" in flags:
+        _verify_repair_catalog(usage, traces[cid], before)
     flags = _routed_flags(stage, record, traces[cid], flags)
     transition = "phase_only" in flags
     boundary = TRANSITION if transition else HANDOFF

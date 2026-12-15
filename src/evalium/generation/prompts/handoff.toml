@@ -42,3 +42,11 @@ Keep the primary reproduction. The diff suggests $cue. Could a partial fix pass 
 If the issue or public base contract supports a second check, reuse the setup and vary one
 input or check a second independent result in the same method. Preserve any existing checks.
 Skip speculative extras. Do not infer expected values from the diff alone.'''
+
+input_check = '''
+Keep the primary reproduction and its setup. $strategy
+Only use inputs and expectations justified by the issue or a public contract. Skip uncertain extras.'''
+input_layout = "If permitted, vary indentation style within the same fixture so a spaces-only implementation would fail. Keep the meaningful content unchanged."
+input_fields = "Choose distinct non-default values for independent results. Avoid identity values such as a unit scale when a different valid scale exposes a constant or swapped result."
+input_boundary = "If supported, check the exact boundary and one neighboring input with different expected behavior. Change just the discriminating argument."
+input_branch = "If a constant answer would pass, reuse the same call with one argument changed so that the expected outcome differs. Keep other inputs fixed."

@@ -5,7 +5,6 @@ import hashlib
 import json
 from pathlib import Path
 import shutil
-import subprocess
 import sys
 import tarfile
 import tempfile
@@ -111,6 +110,7 @@ class Case:
     patch: str
     coverage_error: str | None = None
     sandbox_timeout_seconds: int = 60
+    aligned_patch: str | None = None
 
 
 @contextmanager
@@ -128,7 +128,9 @@ def prepare(cache: Path, instance: Instance, *, production_patch: bytes | None =
         base = root / f"{instance.repo.split('/')[-1]}-{base_commit}"
         head = root / "head"
         shutil.copytree(base, head)
-        subprocess.run(["git", "apply", "-"], input=patch, cwd=head, check=True)
+        from .patch_coordinates import apply_patch
+
+        aligned = apply_patch(head, patch.decode())
         coverage_lib = root / "coverage-lib"
         coverage_error = prepare_coverage(cache, sys.version_info[:2], coverage_lib)
-        yield Case(instance, base, head, coverage_lib, patch.decode(), coverage_error)
+        yield Case(instance, base, head, coverage_lib, patch.decode(), coverage_error, aligned_patch=aligned)

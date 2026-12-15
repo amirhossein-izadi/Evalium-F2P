@@ -10,7 +10,7 @@ from .generation.diagnostics import INTERRUPTED_FORKS
 _UNPAID_PHASES = {"prepare_environment", "preflight", "control"}
 _RUNNER_FAILURES = {"timeout", "runner_error"}
 # Nested tempfile identities can change stability verdicts even with no writer interventions.
-EVIDENCE_SCHEMA = 8
+EVIDENCE_SCHEMA = 9
 _generation_boundary = ContextVar("evalium_generation_boundary", default=None)
 
 

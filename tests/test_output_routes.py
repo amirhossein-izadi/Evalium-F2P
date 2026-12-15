@@ -53,3 +53,10 @@ def test_clipped_hunk_with_nested_switch():
 
 def test_unparseable_hunk_does_not_prompt():
     assert not output_route("+++ b/lib.py\n@@ invalid @@\n+if x is None:")["enabled"]
+
+
+def test_assertion_equality_does_not_imply_a_boundary():
+    from evalium.generation.output_routes import input_strategy
+    plan = dict(trigger="Compute an offset", behavior="Return prior observation",
+                assertions="The previous value must equal the first row")
+    assert input_strategy({"kind": "alternative outcomes"}, plan) == "input_branch"

@@ -14,6 +14,7 @@ from ..case import Case, fetch, prepare_coverage, sha
 from ..images import PLATFORM, recipe, resolve
 from ..observability import span
 from ..panels import proposals
+from ..patch_coordinates import apply_patch
 from ..sandbox import Sandbox, added_lines
 from ..study import VERIFIED_PARQUET_SHA256
 from .build_artifacts import provision_artifacts
@@ -119,7 +120,7 @@ def prepare_verified(cache, row, pull=False, *, source="published", policy="miss
             snapshot.extractall(base, filter="data")
         shutil.copytree(base, head)
         patch = row["patch"]
-        subprocess.run(["git", "apply", "-"], input=patch.encode(), cwd=head, check=True)
+        aligned = apply_patch(head, patch)
         with span("image.build_artifacts", instance=row["instance_id"]) as fields:
             artifacts = provision_artifacts(cache, image_run, image_id, PYTHON, row["repo"],
                                             revision, base, head, patch)
@@ -130,7 +131,7 @@ def prepare_verified(cache, row, pull=False, *, source="published", policy="miss
                             capture_output=True, text=True).stdout.strip()
         major, minor = (int(part) for part in version.split(".")[:2])
         coverage_error = prepare_coverage(cache, (major, minor), library)
-        changed = added_lines(patch)
+        changed = added_lines(aligned or patch)
         options = proposals(row, base)
         context = {path for path in changed if (head / path).is_file()}
         context.update(option["target"].split("::")[0] for option in options)
@@ -144,7 +145,7 @@ def prepare_verified(cache, row, pull=False, *, source="published", policy="miss
         issue = re.sub(r"https?://[^\s)>]+", "[link omitted]", row["problem_statement"])
         presented = present_issue(issue)
         task = PublicTask(row["instance_id"], revision, presented, sorted(context), issue_full=issue, repo=row["repo"])
-        case = Case(task, base, head, library, patch, coverage_error)
+        case = Case(task, base, head, library, patch, coverage_error, aligned_patch=aligned)
         sandbox = Sandbox(case, image_id, platform=PLATFORM, python=PYTHON,
                           native_panel=options[0] if options else None)
         sandbox.provisioning = {

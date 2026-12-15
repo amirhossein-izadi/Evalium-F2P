@@ -154,6 +154,13 @@ def writing_instruction(status, flags=(), decision=None, plan=None):
         if focus and focus["path"] == plan["location"]:
             cue = f"{focus['kind']} around new line {focus['line']}"
         text += handoff_message("output_check", cue=cue)
+    if status == "ready" and "distinguishing_input" in flags:
+        focus = decision["focus"]
+        # Require structural evidence in the *planned* production file.
+        if focus and focus["path"] == plan["location"]:
+            from .output_routes import input_strategy
+
+            text += handoff_message("input_check", strategy=handoff_message(input_strategy(focus, plan)))
     return text
 
 
@@ -168,18 +175,21 @@ def investigate(conversation, sandbox, usage, output, flags):
     transition = "phase_only" in flags
     open_tools = "open_writing" in flags
     boundary = TRANSITION if transition else HANDOFF
+    from ..patch_coordinates import source_patch
+
+    patch = source_patch(sandbox.case)
     decision = None
     if "adaptive_counterexample" in flags:
         from .counterexamples import route
 
-        decision = route(sandbox.case.patch)
+        decision = route(patch)
         if decision["enabled"]:
             flags = [*flags, "counterexample_plan"]
-    elif "branch_counterexample" in flags:
+    elif {"branch_counterexample", "distinguishing_input"}.intersection(flags):
         from .output_routes import output_route
 
-        decision = output_route(sandbox.case.patch)
-    prompt = render("investigate", issue=sandbox.case.instance.issue, patch=sandbox.case.patch,
+        decision = output_route(patch)
+    prompt = render("investigate", issue=sandbox.case.instance.issue, patch=patch,
                     calls=limit, boundary=boundary)
     if "counterexample_plan" in flags:
         prompt += render("challenge")

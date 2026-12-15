@@ -32,6 +32,7 @@ from .generation.tools.source import ReadSource, SourceReader
 from .generation.tools.submission import CandidateReviewer, SubmitTest
 from .generation.usage import save_usage
 from .observability import span
+from .patch_coordinates import source_patch
 from .provider import ITERATIONS_PER_TURN, TURNS, Provider
 from .sandbox import Sandbox
 
@@ -60,7 +61,7 @@ def propose_draft(conversation, sandbox, reviewer, *, direct=False, usage_contex
     from .generation.prompts.rendering import exploration_guidance
 
     conversation.send_message(
-        render("draft", issue=sandbox.case.instance.issue, patch=sandbox.case.patch)
+        render("draft", issue=sandbox.case.instance.issue, patch=source_patch(sandbox.case))
         + ("\n" + draft_usage_guidance(usage_context) if usage_context is not None else "")
         + ("\n" + exploration_guidance(lookup_calls) if lookup_calls else "")
         + ("\n" + judge_guidance()["draft_submission"] if direct else "")
@@ -232,7 +233,7 @@ def generate_pair(
                         if base_examples and (draft_access_context or refinement_protocol == "historical"):
                             from .generation.writer_context import draft_context
                             usage = draft_context(sandbox.case.base, sandbox.case.instance.issue,
-                                                  sandbox.case.patch, sandbox.changed,
+                                                  source_patch(sandbox.case), sandbox.changed,
                                                   head=sandbox.case.head if draft_access_context else None,
                                                   access_mode=draft_access_context,
                                                   sandbox=sandbox,
@@ -252,12 +253,15 @@ def generate_pair(
                         else:
                             propose_draft(source, sandbox, initial, direct=direct_draft and not explore, **draft_options)
                     else:
-                        source.send_message(render("draft", issue=sandbox.case.instance.issue, patch=sandbox.case.patch)
+                        source.send_message(render("draft", issue=sandbox.case.instance.issue, patch=source_patch(sandbox.case))
                                             + "\nFixed calibration draft:\n" + calibration_draft.source)
                         initial(calibration_draft)
 
                 finally:
-                    source.agent.llm._stable_tools = False
+                    # Keep the declaration across repair. _retry_once still
+                    # restricts execution to submit_test. Never undo a fallback.
+                    if "stable_repair" not in writer_interventions:
+                        source.agent.llm._stable_tools = False
                     source.agent.llm._submit_only = False
                     source.agent.llm._draft_lookup_calls = None
             if quality and initial.attempts:
@@ -276,6 +280,7 @@ def generate_pair(
                 source.agent.llm._call_limit = draft_dispatch_limit
                 shared_repair_digest = repair_before_fork(source, initial, draft_dispatch_limit)
         finally:
+            source.agent.llm._stable_tools = False
             save_usage(source, provider, draft_dir)
         if not initial.attempts:
             return histories
@@ -291,7 +296,7 @@ def generate_pair(
             task = sandbox.case.instance
             repair = repair_context(sandbox.case.base, files.decode(), draft, retrieve=base_examples,
                                     changed_paths=sandbox.changed)
-            challenges = historical_challenges(task.instance_id, task.issue, sandbox.case.patch)
+            challenges = historical_challenges(task.instance_id, task.issue, source_patch(sandbox.case))
         # A repaired shared anchor starts each fork as its first candidate.
         anchor_name = "candidate-1.py" if quality or (shared_repair and len(initial.attempts) == 2) else draft["artifact"]
         shared = SharedDraft(

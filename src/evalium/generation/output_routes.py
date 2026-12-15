@@ -130,3 +130,15 @@ def output_route(patch: str) -> dict:
                     "kind": kind, "path": path, "line": start + first,
                 })
     return dict(decision, focus=None)
+
+
+def input_strategy(focus, plan):
+    """Select a fixed input heuristic without interpolating model text into instructions."""
+    evidence = " ".join(plan[k] for k in ("trigger", "behavior")).lower()
+    if re.search(r"\b(?:indent(?:ation|ed)?|dedent|whitespace|tabs?|spaces?)\b", evidence):
+        return "input_layout"
+    if focus["kind"] == "multiple returned fields":
+        return "input_fields"
+    if re.search(r"\b(?:limit|threshold|boundary|inclusive|exclusive|minimum|maximum)\b", evidence):
+        return "input_boundary"
+    return "input_branch"

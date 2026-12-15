@@ -28,7 +28,10 @@ def stable_catalog(flags):
 def validate_draft_policy(flags, mode, calls):
     if "traced_setup" in flags and mode not in {"dynamic", "grounded_v3"}:
         raise ValueError("traced_setup requires dynamic or grounded_v3")
-    challenges = {"counterexample_plan", "adaptive_counterexample", "branch_counterexample"}.intersection(flags)
+    if "stable_repair" in flags and not stable_catalog(flags):
+        raise ValueError("stable_repair requires a stable phased draft catalog")
+    challenges = {"counterexample_plan", "adaptive_counterexample",
+                  "branch_counterexample", "distinguishing_input"}.intersection(flags)
     if (challenges or {"open_writing", "phase_only", "stable_tools", "dynamic_tools"}.intersection(flags)) and "phased_draft" not in flags:
         raise ValueError("Phase ablations require phased_draft")
     if len(challenges) > 1 or {"dynamic_tools", "stable_tools"}.issubset(flags):
@@ -43,6 +46,7 @@ def validate_draft_policy(flags, mode, calls):
 
 
 WriterIntervention = Literal[
+    "stable_repair", "distinguishing_input",
     "counterexample_plan", "adaptive_counterexample", "branch_counterexample", "stable_tools", "dynamic_tools",
     "phased_draft", "traced_setup", "open_writing", "phase_only",
     "behavioral_rivals", "writer_hardening", "targeted_rivals", "gap_assertions",

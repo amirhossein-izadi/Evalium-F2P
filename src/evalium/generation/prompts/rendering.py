@@ -218,13 +218,18 @@ def prompt_manifest(profile: PromptProfile, refinement_protocol="legacy", judge=
         manifest["stable_tools"] = stable_catalog(writer_interventions)
         manifest["adaptive_counterexample"] = "adaptive_counterexample" in writer_interventions
         manifest["branch_counterexample"] = "branch_counterexample" in writer_interventions
+        manifest["stable_repair"] = "stable_repair" in writer_interventions
+        manifest["distinguishing_input"] = "distinguishing_input" in writer_interventions
         manifest["handoff_sha256"] = {
             name: sha256(files("evalium").joinpath(name).read_bytes()).hexdigest()
             for name in ("generation/handoff.py", "generation/model.py", "generation/runtime.py",
                          "generation/counterexamples.py", "generation/interventions.py", "agent.py")
         }
-        if manifest["branch_counterexample"]:
-            for name in ("generation/output_routes.py", "sandbox.py"):
+        if manifest["stable_repair"]:
+            for name in ("generation/draft_quality.py", "generation/repair_loop.py"):
+                manifest["handoff_sha256"][name] = sha256(files("evalium").joinpath(name).read_bytes()).hexdigest()
+        if manifest["branch_counterexample"] or manifest["distinguishing_input"]:
+            for name in ("generation/output_routes.py", "sandbox.py", "patch_coordinates.py"):
                 manifest["handoff_sha256"][name] = sha256(files("evalium").joinpath(name).read_bytes()).hexdigest()
     if "traced_setup" in writer_interventions:
         manifest["traced_setup_sha256"] = {

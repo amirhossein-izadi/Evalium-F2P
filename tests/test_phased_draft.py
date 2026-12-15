@@ -356,3 +356,93 @@ def test_late_challenge_excludes_earlier_challenge():
     for other in ("counterexample_plan", "adaptive_counterexample", "phase_only"):
         with pytest.raises(ValueError):
             validate_draft_policy([*FLAGS, "branch_counterexample", other], "grounded_v3", 6)
+
+
+@pytest.mark.parametrize("keep", [False, True])
+def test_repair_catalog_is_independent_of_submission_permissions(tmp_path, keep):
+    flags = FLAGS + (["stable_repair"] if keep else [])
+    tools, requests, _ = run(tmp_path, [
+        ("ready_to_write_test", PLAN),
+        ("submit_test", {"behavior": "Check equality", "source": "draft"}),
+        ("submit_test", {"behavior": "Check equality", "source": "fixed"}),
+    ], flags=flags)
+    assert (tools[-1] == tools[0]) == keep
+    if keep:
+        assert all(r["tools"] == requests[0]["tools"] for r in requests)
+    else:
+        assert tools[-1] == {"submit_test"}
+    usage = json.loads((tmp_path / "draft/usage.json").read_bytes())
+    assert usage["dispatch_count"] == 3
+    assert len({r["tools_sha256"] for r in usage["chat_dispatches"]}) == (1 if keep else 2)
+    audit(tmp_path, flags)
+
+
+def test_cached_repair_rejects_lookup_and_retains_draft(tmp_path):
+    flags = [*FLAGS, "stable_repair"]
+    tools, _, _ = run(tmp_path, [
+        ("ready_to_write_test", PLAN),
+        ("submit_test", {"behavior": "Check equality", "source": "draft"}),
+        ("read_source", {"path": "lib.py"}),
+    ], flags=flags)
+    assert "read_source" in tools[-1]
+    stage = tmp_path / "draft"
+    usage = json.loads((stage / "usage.json").read_bytes())
+    assert usage["dispatch_count"] == 3
+    assert not any(t["tool_actions"].get("read_source") for t in usage["sdk_turns"])
+    attempts = json.loads((stage / "screening.json").read_bytes())
+    assert len(attempts) == 1
+    assert json.loads((stage / "draft-quality.json").read_bytes())["anchor_sha256"] == attempts[0]["sha256"]
+    audit(tmp_path, flags)
+
+
+@pytest.mark.parametrize("line,trigger,cue", [
+    ("return x, y", "call pair(x)", "non-default values"),
+    ("return x, y", "call parse with mixed indentation", "indentation style"),
+    ("if flag: return 1\n+else: return 0", "pick(x)", "constant answer"),
+    ("if flag: return 1\n+else: return 0", "check exact boundary", "neighboring input"),
+    ("return x >= 1", "some equality", None),
+])
+def test_distinguishing_choice_only_after_grounded_plan(tmp_path, line, trigger, cue):
+    diff = "--- a/lib.py\n+++ b/lib.py\n@@ -1 +1,2 @@\n-old\n+" + line + "\n"
+    flags = [*FLAGS, "distinguishing_input", "stable_repair"]
+    plan = dict(PLAN, trigger=trigger, behavior="Public result")
+    _, requests, _ = run(tmp_path, [
+        ("ready_to_write_test", plan),
+        ("submit_test", {"behavior": "Check equality", "source": "fixed"}),
+    ], flags=flags, diff=diff)
+    assert len(requests) == 2
+    message = str(requests[-1]["messages"][-1])
+    if cue:
+        assert cue in message and cue not in str(requests[0]["messages"])
+    else:
+        assert "primary reproduction" not in message
+    audit(tmp_path, flags)
+
+
+def test_new_interventions_are_independent_and_versioned():
+    both = [*FLAGS, "stable_repair", "distinguishing_input"]
+    validate_draft_policy(both, "grounded_v3", 6)
+    manifest = prompt_manifest("testing", "matched", writer_interventions=both)
+    assert manifest["stable_repair"] and manifest["distinguishing_input"]
+    assert "patch_coordinates.py" in manifest["handoff_sha256"]
+    for incompatible in ("dynamic_tools", "branch_counterexample", "phase_only"):
+        with pytest.raises(ValueError):
+            validate_draft_policy([*both, incompatible], "grounded_v3", 6)
+
+
+def test_stable_repair_audits_drift_and_charged_narrowing(tmp_path):
+    flags = [*FLAGS, "stable_repair"]
+    tools, _, _ = run(tmp_path, [
+        ("ready_to_write_test", PLAN),
+        ("read_source", {"path": "lib.py"}),
+        ("submit_test", {"behavior": "Check equality", "source": "draft"}),
+        ("submit_test", {"behavior": "Check equality", "source": "fixed"}),
+    ], flags=flags, calls=5)
+    assert tools[-2:] == [{"submit_test"}, {"submit_test"}]
+    audit(tmp_path, flags)
+    f = tmp_path / "draft/usage.json"
+    u = json.loads(f.read_bytes())
+    u["chat_dispatches"][-1]["tools_sha256"] = "a" * 64
+    f.write_text(json.dumps(u))
+    with pytest.raises(ValueError, match="catalog"):
+        audit(tmp_path, flags)
