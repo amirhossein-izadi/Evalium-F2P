@@ -36,3 +36,9 @@ write_fallback = '''
 The plan was rejected. Its paths and claims are unverified. Use only the public issue, patch and observed setup.
 Submit one standalone unittest file with exactly one test method and a behavior contract via submit_test.
 Exercise the public trigger and assert the issue's required behavior. Keep the test deterministic and offline.'''
+
+output_check = '''
+Keep the primary reproduction. The diff suggests $cue. Could a partial fix pass it?
+If the issue or public base contract supports a second check, reuse the setup and vary one
+input or check a second independent result in the same method. Preserve any existing checks.
+Skip speculative extras. Do not infer expected values from the diff alone.'''

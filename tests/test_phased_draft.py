@@ -323,3 +323,36 @@ def test_phase_defaults_and_ablation_exclusions():
                  ["adaptive_counterexample", "phase_only"]):
         with pytest.raises(ValueError):
             validate_draft_policy(FLAGS + pair, "grounded_v3", 6)
+
+
+@pytest.mark.parametrize("line,cue", [
+    ("return x, y", "multiple returned fields"), ("return x >= 1", "an input boundary"),
+    ("return x + 1", None),
+])
+def test_late_challenge_keeps_the_plan_and_schema(tmp_path, line, cue):
+    flags = [*FLAGS, "branch_counterexample"]
+    diff = "--- a/lib.py\n+++ b/lib.py\n@@ -1 +1 @@\n-old\n+" + line + "\n"
+    actions = [("ready_to_write_test", PLAN), ("submit_test", {"behavior": "Check equality", "source": "fixed"})]
+    for name in ("control", "late"):
+        (tmp_path / name).mkdir()
+    _, control, _ = run(tmp_path / "control", actions, diff=diff)
+    _, late, record = run(tmp_path / "late", actions, flags=flags, diff=diff)
+    assert control[0]["tools"] == late[0]["tools"] == late[1]["tools"]
+    assert control[0]["messages"][-1] == late[0]["messages"][-1]
+    assert record["plan"] == PLAN
+    assert record["counterexample_route"]["enabled"] is bool(cue)
+    if cue:
+        assert cue in str(late[1]["messages"][-1]) and cue not in str(control[1]["messages"][-1])
+    else:
+        assert control[1]["messages"][-1] == late[1]["messages"][-1]
+    audit(tmp_path / "late", flags)
+    record["counterexample_route"]["focus"] = {"line": 100}
+    (tmp_path / "late/draft/handoff.json").write_text(json.dumps(record))
+    with pytest.raises(ValueError, match="route"):
+        audit(tmp_path / "late", flags)
+
+
+def test_late_challenge_excludes_earlier_challenge():
+    for other in ("counterexample_plan", "adaptive_counterexample", "phase_only"):
+        with pytest.raises(ValueError):
+            validate_draft_policy([*FLAGS, "branch_counterexample", other], "grounded_v3", 6)

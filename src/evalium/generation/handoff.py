@@ -142,12 +142,18 @@ def phase_tools(tools, model):
     return [t for t in tools if t.name in BOUNDARIES or (not last and t.name in LOOKUPS)]
 
 
-def writing_instruction(status, flags=()):
+def writing_instruction(status, flags=(), decision=None, plan=None):
     from .prompts.rendering import handoff_message
     key = "write_fallback" if status == "fallback" else "write_from_plan"
     text = handoff_message(key)
     if status == "ready" and "counterexample_plan" in flags:
         text += handoff_message("apply_challenge")
+    if status == "ready" and "branch_counterexample" in flags and decision["enabled"]:
+        focus = decision["focus"]
+        cue = "an input boundary or alternative outcome"
+        if focus and focus["path"] == plan["location"]:
+            cue = f"{focus['kind']} around new line {focus['line']}"
+        text += handoff_message("output_check", cue=cue)
     return text
 
 
@@ -169,6 +175,10 @@ def investigate(conversation, sandbox, usage, output, flags):
         decision = route(sandbox.case.patch)
         if decision["enabled"]:
             flags = [*flags, "counterexample_plan"]
+    elif "branch_counterexample" in flags:
+        from .output_routes import output_route
+
+        decision = output_route(sandbox.case.patch)
     prompt = render("investigate", issue=sandbox.case.instance.issue, patch=sandbox.case.patch,
                     calls=limit, boundary=boundary)
     if "counterexample_plan" in flags:
@@ -202,7 +212,7 @@ def investigate(conversation, sandbox, usage, output, flags):
     model._submit_only = not open_tools or status == "fallback"
     if not model._submit_only:
         model._draft_lookup_calls = limit
-    conversation.send_message(writing_instruction(status, flags))
+    conversation.send_message(writing_instruction(status, flags, decision, model._validated_plan))
     start = len(conversation.state.events)
     used = len(model._dispatches)
     ok = run_turn(conversation)

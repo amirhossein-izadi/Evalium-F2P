@@ -43,7 +43,10 @@ def _routed_flags(stage, record, events, flags):
     from ..generation.interventions import stable_catalog
     from ..generation.prompts.rendering import draft_usage_guidance, handoff_message
 
-    if "adaptive_counterexample" not in flags:
+    from ..generation.output_routes import output_route
+
+    late = "branch_counterexample" in flags
+    if not late and "adaptive_counterexample" not in flags:
         if "counterexample_route" in record:
             raise ValueError("Unexpected counterexample route")
         return flags
@@ -52,7 +55,7 @@ def _routed_flags(stage, record, events, flags):
     if not isinstance(decision, dict) or first is None:
         raise ValueError("Missing counterexample evidence")
     prompt = first["llm_message"]["content"][0]["text"]
-    suffix = handoff_message("challenge") if decision.get("enabled") else ""
+    suffix = handoff_message("challenge") if not late and decision.get("enabled") else ""
     if stable_catalog(flags):
         suffix += handoff_message("window", boundary=HANDOFF)
     base = stage / "base-usage.json"
@@ -63,9 +66,10 @@ def _routed_flags(stage, record, events, flags):
         raise ValueError("Invalid counterexample prompt")
     text = prompt.removesuffix(suffix)
     start = len(text) - size
-    if not text[:start].endswith("\nProduction diff:\n") or route(text[start:]) != decision:
+    classify = output_route if late else route
+    if not text[:start].endswith("\nProduction diff:\n") or classify(text[start:]) != decision:
         raise ValueError("Counterexample route does not match the public patch")
-    return [*flags, "counterexample_plan"] if decision["enabled"] else flags
+    return [*flags, "counterexample_plan"] if not late and decision["enabled"] else flags
 
 
 def verify_handoff(stage, usage, traces, *, enabled, flags=()):
@@ -96,7 +100,8 @@ def verify_handoff(stage, usage, traces, *, enabled, flags=()):
             if rejected and before == limit and texts == [writing_instruction("fallback")]:
                 status = "fallback"
             if status != "no_valid_plan":
-                if pending or texts != [writing_instruction(status, flags)]:
+                instruction = writing_instruction(status, flags, record.get("counterexample_route"), plan)
+                if pending or texts != [instruction]:
                     raise ValueError("Unverified writing instruction")
                 writing = True
         if kind == "ActionEvent":
