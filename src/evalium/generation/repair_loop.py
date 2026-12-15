@@ -24,11 +24,17 @@ def repair_prompt(step, *, restore=None):
     if progress := step.get("progress"):
         policy = tomllib.loads(assets.joinpath("repair_progress.toml").read_text())
         parts = [policy["repair"], json.dumps(progress, sort_keys=True)]
-        if "joint" in step or "retry_invalid" in step:
+        if "joint" in step or "retry_invalid" in step or evidence["kind"] == "variable_assertion":
             rules = tomllib.loads(assets.joinpath("joint_repair.toml").read_text())
             if "retry_invalid" in step:
                 fields = ", ".join(step["retry_invalid"]["fields"]) or "the tool arguments"
                 parts.append(rules["retry"].format(fields=fields))
+            if evidence["kind"] == "variable_assertion":
+                if progress.get("retry_duplicate"):
+                    parts.append(policy["duplicate"])
+                rule = "revisit" if evidence["revision"] == "head" else "stabilize"
+                parts.extend([rules[rule], json.dumps(evidence, sort_keys=True)])
+                return "\n".join(parts)
         if "joint_mode" in step and step["joint_mode"] != "fixed":
             from .adaptive_joint import guidance
 
@@ -41,7 +47,11 @@ def repair_prompt(step, *, restore=None):
             parts.extend(guidance(step, adaptive))
         elif "joint" in step:
             joint = step["joint"]
-            for key, rule in (("check", "pair"), ("defaults", "defaults"), ("before_failure", "earlier"),
+            # joint_hint matches the full statement span, including a traceback
+            # pointing inside a multi-line assertion.
+            recheck = "observable" in step and "joint_mode" not in step
+            pair = "recheck" if recheck else "pair"
+            for key, rule in (("check", pair), ("defaults", "defaults"), ("before_failure", "earlier"),
                               ("related", "related"), ("changed_from_first", "changed")):
                 if joint.get(key):
                     parts.append(rules[rule].format(**joint))
@@ -129,6 +139,7 @@ def repair_loop(conversation, reviewer, anchor, *, mechanical, prerequisites, ap
                 progress=False, teardown=False, retain_trigger=False, setup_probe=False,
                 observable_repair=False, joint_repair=False, adaptive_joint_repair=False, branch_repair=False):
     """The next input may change on failure. Checkpoints never receive behavioral credit."""
+    fixed_joint = joint_repair and not adaptive_joint_repair
     llm = conversation.agent.llm
     start = len(llm._dispatches)
     attempts = reviewer.attempts
@@ -141,14 +152,15 @@ def repair_loop(conversation, reviewer, anchor, *, mechanical, prerequisites, ap
             break
         if progress:
             anchor = checkpoint(anchor, row, stage=reviewer.output)
-        evidence = repair_evidence(row)
+        evidence = repair_evidence(row, fixed_joint=fixed_joint)
         if not evidence:
             stop = "ineligible"
             break
         if len(llm._dispatches) >= llm._call_limit:
             stop = "budget_exhausted"
             break
-        note = progress_note(attempts, anchor, stage=reviewer.output, retain_trigger=retain_trigger) if progress else {}
+        note = progress_note(attempts, anchor, stage=reviewer.output, retain_trigger=retain_trigger,
+                             fixed_joint=fixed_joint) if progress else {}
         if progress and evidence.get("exception") == "AttributeError":
             if blocked := blocked_access(row, (reviewer.output / row["artifact"]).read_bytes()):
                 note["blocked_access"] = blocked
@@ -170,7 +182,8 @@ def repair_loop(conversation, reviewer, anchor, *, mechanical, prerequisites, ap
 
             if steps and "invalid_submission" in steps[-1]:
                 step["retry_invalid"] = steps[-1]["invalid_submission"]
-            if hint := joint_hint(reviewer.output, attempts[0], resume or row, step.get("observable")):
+            if hint := joint_hint(reviewer.output, attempts[0], resume or row, step.get("observable"),
+                                  evidence=evidence if fixed_joint else None):
                 step["joint"] = hint
             if adaptive_joint_repair:
                 from .adaptive_joint import repair_mode

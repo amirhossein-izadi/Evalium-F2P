@@ -458,6 +458,8 @@ def test_contrast_draft_is_auditable_and_scoped_to_planned_file(tmp_path):
         ("submit_test", {"behavior": "Check equality", "source": "fixed"}),
     ], flags=flags, diff=diff)
     assert len(requests) == 2
+    assert "pair that input" in str(requests[0]["messages"])
+    assert "pair that input" not in str(requests[-1]["messages"][-1])
     hint = "Distinguish absence"
     message = str(requests[-1]["messages"][-1])
     assert hint in message and hint not in str(requests[0]["messages"])

@@ -59,6 +59,8 @@ def _routed_flags(stage, record, events, flags, calls):
         raise ValueError("Missing counterexample evidence")
     prompt = first["llm_message"]["content"][0]["text"]
     suffix = handoff_message("challenge") if not late and decision.get("enabled") else ""
+    if "contrast_assertions" in flags:
+        suffix += handoff_message("plan_check")
     if record["limit"] < calls - 2:
         suffix += handoff_message("reserve")
     if stable_catalog(flags):

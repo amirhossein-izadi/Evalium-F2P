@@ -68,14 +68,18 @@ def _flow(method, site, operands):
     return calls
 
 
-def joint_hint(stage, original, current, hint):
+def joint_hint(stage, original, current, hint, *, evidence=None):
+    """With fixed joint evidence, never substitute an unrelated assertion."""
+    if evidence and evidence["kind"] == "variable_assertion":
+        # Stabilization uses its verified failure site, not a guessed call.
+        return None
     method = _read(stage, current)
     checks = list(_sites(method))
     if not checks and original["sha256"] == current["sha256"]:
         return None
     line = hint["line"] if hint else None
     sites = [entry for entry in checks if line and entry[0].lineno <= line <= entry[0].end_lineno]
-    if not sites:
+    if not sites and not (line and evidence):
         sites = checks
     result = {}
     for stmt, _, args in sites:

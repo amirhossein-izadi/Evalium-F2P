@@ -99,6 +99,10 @@ def test_joint_repair_traces_input_and_retains_other_outputs(tmp_path):
     assert trace == dict(check=5, calls=[3], defaults=True, before_failure=[4], related=[4, 6])
     prompt = repair_prompt(dict(after_import=False, evidence=ev, progress={"earlier_outcomes": 1}, joint=trace))
     assert "L5" in prompt and "12345" not in prompt
+    fixed = repair_prompt(dict(after_import=False, evidence=ev, progress={"earlier_outcomes": 1},
+                               joint=trace, observable=observable_hint(tmp_path, first, ev)))
+    assert "The fixed revision failed here" in fixed and "Defer extra contrasts" in fixed
+    assert "partial fix" not in fixed
     new = (tmp_path / first["artifact"]).read_text().splitlines()
     new = "\n".join(new[:5]).replace("api()", "api(mode=1)").encode()
     (tmp_path / "new.py").write_bytes(new)
@@ -177,3 +181,20 @@ def test_adaptive_repair_manifest_pins_policy():
     assert "adaptive_joint_repair_sha256" not in fixed and adaptive["adaptive_joint_repair_sha256"]
     assert "adaptive_joint.toml" not in fixed["asset_sha256"]
     assert adaptive["asset_sha256"]["adaptive_joint.toml"]
+
+
+def test_fixed_joint_targets_the_full_statement_and_never_an_unrelated_call(tmp_path):
+    from evalium.generation.joint_repair import joint_hint
+
+    row, evidence = draft(tmp_path, "self.assertEqual(\n            api(2),\n            12345,\n        )", line=6)
+    observed = observable_hint(tmp_path, row, evidence)
+    hint = joint_hint(tmp_path, row, row, observed, evidence=evidence)
+    assert hint["check"] == 4 and hint["calls"] == [5]
+    prompt = repair_prompt(dict(evidence=evidence, observable=observed, progress={"earlier_outcomes": 0},
+                                joint=hint, after_import=False))
+    assert "fixed revision failed here" in prompt and "L4" in prompt and "12345" not in prompt
+    assert joint_hint(tmp_path, row, row, None, evidence={"kind": "variable_assertion"}) is None
+    nested, evidence = draft(tmp_path, "self.assertTrue(output)\n        if output:\n            self.assertTrue(api())",
+                             line=6)
+    hint = joint_hint(tmp_path, nested, nested, observable_hint(tmp_path, nested, evidence), evidence=evidence)
+    assert "check" not in hint and "calls" not in hint

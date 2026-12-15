@@ -114,12 +114,12 @@ def _new_reach(anchor, latest):
             "eligible_lines": len(after[0])}
 
 
-def progress_note(attempts, anchor, *, stage=None, retain_trigger=False):
-    """Only use repeatable execution evidence. Never forward exception text."""
+def progress_note(attempts, anchor, *, stage=None, retain_trigger=False, fixed_joint=False):
+    """Record blockers without forwarding observed values or exception text."""
     latest = attempts[-1]
     recent = []
     for row in attempts:
-        evidence = repair_evidence(row)
+        evidence = repair_evidence(row, fixed_joint=fixed_joint)
         if evidence:
             recent.append(evidence["kind"])
     note = {"recent_outcomes": recent[-4:], "earlier_outcomes": max(0, len(recent) - 4)}
@@ -128,6 +128,9 @@ def progress_note(attempts, anchor, *, stage=None, retain_trigger=False):
     if _runnable(anchor) and not _placeholder(anchor, stage):
         note["runnable"] = anchor["sha256"]
         note["restore"] = latest["sha256"] != anchor["sha256"]
+        if evidence and evidence["kind"] == "variable_assertion":
+            # Repair the latest assertion in place. The safe checkpoint remains selected.
+            note["restore"] = False
         if retain_trigger and note["restore"] and (gain := _new_reach(anchor, latest)):
             note.update(restore=False, retain_trigger=gain)
     if len(recent) > 1 and recent[-1] in recent[:-1] and recent[-1] != "passes_both":

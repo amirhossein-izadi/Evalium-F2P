@@ -86,3 +86,9 @@ Cross-check the weakest assumption of your plan now. Use one targeted read_sourc
 find_base_examples call to verify an unconfirmed signature, setup or prior behavior. Never
 repeat an earlier read or infer the new expectation from the implementation. If already verified,
 submit now. After the lookup submit immediately. Call only one tool at a time.'''
+
+plan_check = """
+In trigger, name one concrete, reproducible public call and its minimal setup on both revisions.
+In assertions, pair that input with the public result that the old code gets wrong and the
+issue-backed reason. Check a required precondition before comparing a generated value, and
+keep the exact comparison. If the setup is known, finish the plan now and save calls for repair."""

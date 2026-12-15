@@ -10,6 +10,7 @@ from ..generation.repair_progress import blocked_access, checkpoint, progress_no
 def verify_iterations(record, rows, anchor, usage, limit, traces, *, prerequisites, setup_probe=False,
                       progress=False, stage=None, teardown=False, retain_trigger=False,
                       observable_repair=False, joint_repair=False, adaptive_joint_repair=False, branch_repair=False):
+    fixed_joint = joint_repair and not adaptive_joint_repair
     steps = record["steps"]
     before = record["draft_dispatches"]
     extra = record["extra_dispatches"]
@@ -28,7 +29,7 @@ def verify_iterations(record, rows, anchor, usage, limit, traces, *, prerequisit
     repeated = None
     for i, step in enumerate(steps):
         row = rows[cursor]
-        evidence = repair_evidence(row)
+        evidence = repair_evidence(row, fixed_joint=fixed_joint)
         if (terminal or not evidence or step["input"] != row["sha256"] or step["evidence"] != evidence
                 or step["after_import"] is not (mechanical and i == 0)
                 or type(step["calls"]) is not int or step["calls"] not in (0, 1)):
@@ -47,7 +48,8 @@ def verify_iterations(record, rows, anchor, usage, limit, traces, *, prerequisit
         restore = None
         if progress:
             anchor = checkpoint(anchor, row, stage=stage)
-            expected = progress_note(rows[:cursor + 1], anchor, stage=stage, retain_trigger=retain_trigger)
+            expected = progress_note(rows[:cursor + 1], anchor, stage=stage, retain_trigger=retain_trigger,
+                                     fixed_joint=fixed_joint)
             if evidence.get("exception") == "AttributeError":
                 if blocked := blocked_access(row, (stage / row["artifact"]).read_bytes()):
                     expected["blocked_access"] = blocked
@@ -82,7 +84,8 @@ def verify_iterations(record, rows, anchor, usage, limit, traces, *, prerequisit
         if joint_repair:
             from ..generation.joint_repair import joint_hint, rejected_submit
 
-            expected_joint = joint_hint(stage, rows[0], target, step.get("observable"))
+            expected_joint = joint_hint(stage, rows[0], target, step.get("observable"),
+                                        evidence=evidence if fixed_joint else None)
             if step.get("joint") != expected_joint or ("joint" in step) != bool(expected_joint):
                 raise ValueError("inconsistent joint repair evidence")
             prior = steps[i - 1].get("invalid_submission") if i else None
@@ -177,7 +180,7 @@ def verify_iterations(record, rows, anchor, usage, limit, traces, *, prerequisit
     if not terminal:
         if rows[-1]["behavioral_candidate"]:
             terminal, anchor = "behavioral", rows[-1]
-        elif not repair_evidence(rows[-1]):
+        elif not repair_evidence(rows[-1], fixed_joint=fixed_joint):
             terminal = "ineligible"
         elif before + extra == limit:
             terminal = "budget_exhausted"

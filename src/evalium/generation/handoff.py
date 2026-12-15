@@ -211,6 +211,8 @@ def investigate(conversation, sandbox, usage, output, flags):
         decision = output_route(patch)
     prompt = render("investigate", issue=sandbox.case.instance.issue, patch=patch,
                     calls=limit, boundary=boundary)
+    if "contrast_assertions" in flags:
+        prompt += render("plan_check")
     if "counterexample_plan" in flags:
         prompt += render("challenge")
     if "reserve_plan_lookup" in flags and limit < model._call_limit - 2:

@@ -60,7 +60,45 @@ def _kind(row):
     return "runtime"
 
 
-def repair_evidence(draft):
+def _variable_assertion(draft, base, head):
+    """A repair opportunity only. Never normalize a failure or promote this test."""
+    if len(base) != 2 or len(head) != 2 or draft.get("stable_flip") is not False:
+        return None
+    both = all(r["status"] == "assertion_failure" for r in head)
+    if both:
+        if draft.get("raw_flip") is not False:
+            return None
+    elif (not all(r["status"] == "passed" for r in head) or draft.get("raw_flip") is not True
+          or draft.get("instability_reason") != "failure_message_identity_changed"):
+        return None
+    first = base[0]
+    line = first.get("test_line")
+    test = first.get("test")
+    operands = first.get("assertion_operands")
+    if (not test or any(r.get("test") != test for r in base + head)
+            or type(line) is not int or line < 1
+            or (operands is None and not both)):
+        return None
+    if operands is not None and (not isinstance(operands, dict)
+                                 or not all(operands.get(k) for k in ("left_type", "right_type"))):
+        return None
+    for row in (base + head if both else base):
+        digest = row.get("failure_fingerprint")
+        if (row["status"] != "assertion_failure" or row.get("in_test_body") is not True
+                or row.get("assertion_operands") != operands or row.get("test_line") != line
+                or row.get("exception") != "AssertionError"
+                or row.get("exception_type") != "builtins.AssertionError"
+                or row.get("subtest_failure_digest") is not None or row.get("causal_product_exception")
+                or not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest)
+                or failure_signature(row)[-1] != ("message_v1", digest)):
+            return None
+    if both and head[0]["failure_fingerprint"] == head[1]["failure_fingerprint"]:
+        return None
+    return {"kind": "variable_assertion", "verdict": screening_verdict(draft),
+            "revision": "head" if both else "base", "test_line": line}
+
+
+def repair_evidence(draft, *, fixed_joint=False):
     """Avoid exposing raw exception text or observed assertion values as an oracle."""
     rows = draft["observations"]
     if len(rows) != 4 or draft["behavioral_candidate"]:
@@ -70,7 +108,7 @@ def repair_evidence(draft):
            for r in rows):
         return None
     if not _repeatable(base) or not _repeatable(head):
-        return None
+        return _variable_assertion(draft, base, head) if fixed_joint else None
     verdict = screening_verdict(draft)
     if verdict in {"inconsistent_replays", "infrastructure_failure"}:
         return None
