@@ -240,6 +240,7 @@ def _inventory(root):
                     progress="progress_repair" in interventions,
                     teardown="restore_teardown" in interventions,
                     prerequisites="prerequisite_checks" in interventions,
+                    setup_probe="setup_probe" in interventions,
                 ))
             if manifest.get("refinement_protocol") == "repair_probe":
                 problems.extend(_shared_repair_errors(case, stages[1:], cohort["review_protocol"]["draft_call_limit"]))
@@ -547,7 +548,7 @@ def _matches_failure_repair(stage, usage, evidence, mechanical, revision):
     )
 
 
-def _draft_quality_errors(case, arms, limit, *, failure_repair=False, iterative=False, prerequisites=False,
+def _draft_quality_errors(case, arms, limit, *, failure_repair=False, iterative=False, prerequisites=False, setup_probe=False,
                           progress=False, teardown=False, retain_trigger=False):
     """Reconcile both mechanical and model-produced repairs with each fork."""
     from ..evaluation import screening_verdict
@@ -593,7 +594,7 @@ def _draft_quality_errors(case, arms, limit, *, failure_repair=False, iterative=
             if len(set(record["attempts"])) != len(rows):
                 raise ValueError("duplicate draft")
             anchor = verify_iterations(record, rows, anchor, usage, limit, _verify_trace(stage, usage),
-                                       prerequisites=prerequisites, progress=progress, stage=stage, teardown=teardown,
+                                       prerequisites=prerequisites, setup_probe=setup_probe, progress=progress, stage=stage, teardown=teardown,
                                        retain_trigger=retain_trigger)
         except (ValueError, TypeError, KeyError, IndexError) as exc:
             return [f"{case.name}: inconsistent iterative repair ({type(exc).__name__})"]

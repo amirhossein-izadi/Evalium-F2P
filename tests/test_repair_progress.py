@@ -49,14 +49,20 @@ def test_progress_is_a_separate_registered_policy():
     assert "repair_progress.toml" in new["asset_sha256"]
 
 
-@pytest.mark.parametrize("limit,timeout", [(3, False), (4, False), (4, True), (5, False), (6, False)])
-def test_checkpoint_survives_regression_and_is_bound_to_both_forks(tmp_path, limit, timeout):
+@pytest.mark.parametrize("limit,timeout,probe", [
+    (3, False, False), (4, False, False), (4, True, False),
+    (5, False, False), (6, False, False), (4, False, True),
+])
+def test_checkpoint_survives_regression_and_is_bound_to_both_forks(tmp_path, limit, timeout, probe):
     from litellm import Timeout
 
     case = Case(Instance.load(INSTANCE), tmp_path, tmp_path, tmp_path, "")
     with patch("subprocess.check_output", return_value="image"):
         box = Sandbox(case, "image")
     flags = ["draft_quality", "failure_repair", "iterative_repair", "progress_repair"]
+    if probe:
+        flags.append("setup_probe")
+        box.observe = lambda side, source, mode: {"status": "setup_ready", "detail": "secret value"}
     submissions = ["initial", "working_setup", "broken_again", "behavioral"]
     if limit in (5, 6):
         submissions = ["initial", "working_setup", "broken_again", "broken_again",
@@ -117,7 +123,14 @@ def test_checkpoint_survives_regression_and_is_bound_to_both_forks(tmp_path, lim
     expected = "behavioral" if limit in (4, 5) and not timeout else "working_setup"
     for arm in arms:
         assert (tmp_path / arm / "candidate-1.py").read_text() == expected
-    assert not _draft_quality_errors(tmp_path, arms, limit, iterative=True, progress=True)
+    assert not _draft_quality_errors(tmp_path, arms, limit, iterative=True, progress=True, setup_probe=probe)
+    if probe:
+        assert _draft_quality_errors(tmp_path, arms, limit, iterative=True, progress=True)
+        assert "setup_probe" not in record["steps"][-1]  # repairing from a restored checkpoint
+        del record["steps"][0]["setup_probe"]["observed"]["head"]
+        ledger.write_text(json.dumps(record))
+        assert _draft_quality_errors(tmp_path, arms, limit, iterative=True, progress=True, setup_probe=True)
+        return
     assert _draft_quality_errors(tmp_path, arms, limit, iterative=True)
     record["steps"][-1]["progress"]["runnable"] = sha(b"fake")
     ledger.write_text(json.dumps(record))

@@ -7,7 +7,7 @@ from ..generation.repair_loop import repair_prompt
 from ..generation.repair_progress import blocked_access, checkpoint, progress_note
 
 
-def verify_iterations(record, rows, anchor, usage, limit, traces, *, prerequisites, progress=False, stage=None, teardown=False, retain_trigger=False):
+def verify_iterations(record, rows, anchor, usage, limit, traces, *, prerequisites, setup_probe=False, progress=False, stage=None, teardown=False, retain_trigger=False):
     steps = record["steps"]
     before = record["draft_dispatches"]
     extra = record["extra_dispatches"]
@@ -57,6 +57,15 @@ def verify_iterations(record, rows, anchor, usage, limit, traces, *, prerequisit
                 restore = (stage / anchor["artifact"]).read_bytes()
         elif "progress" in step:
             raise ValueError("unexpected repair progress")
+        if setup_probe and restore is None:
+            from ..generation.tools.setup_probe import verify_setup
+
+            source = (stage / row["artifact"]).read_bytes()
+            if sha(source) != row["sha256"]:
+                raise ValueError("setup source digest mismatch")
+            verify_setup(step.get("setup_probe"), source.decode(), evidence)
+        elif "setup_probe" in step:
+            raise ValueError("unregistered setup probe")
         target = anchor if restore is not None else row
         reach = body_reach(target)
         expected_route = (restore is not None or evidence["kind"] == "passes_both") and reach["status"] == "miss"

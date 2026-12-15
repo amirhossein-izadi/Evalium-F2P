@@ -32,6 +32,8 @@ def investigation_limit(calls, flags):
 
 
 def validate_draft_policy(flags, mode, calls):
+    if "setup_probe" in flags and "iterative_repair" not in flags:
+        raise ValueError("setup_probe requires iterative_repair")
     if "traced_setup" in flags and mode not in {"dynamic", "grounded_v3"}:
         raise ValueError("traced_setup requires dynamic or grounded_v3")
     if "stable_repair" in flags and not stable_catalog(flags):
@@ -67,7 +69,7 @@ WriterIntervention = Literal[
     "paired_hardening", "guided_fallback", "compact_review",
     "contract_hardening", "adaptive_hardening", "explore_draft", "native_single_call", "single_submission", "public_surface",
     "recover_submissions", "api_contracts",
-    "iterative_repair", "progress_repair", "retain_trigger", "restore_teardown", "prerequisite_checks",
+    "setup_probe", "iterative_repair", "progress_repair", "retain_trigger", "restore_teardown", "prerequisite_checks",
     "failure_repair", "draft_quality", "check_test", "focused_refinement", "qualified_fallback", "api_change_diagnostics", "coverage_context", "skip_saturated",
     "behavioral_selection", "paired_refinement", "paired_focus", "isolated_assertions", "final_submission", "hardening_v2", "deduplicate_submissions",
 ]

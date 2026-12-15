@@ -38,6 +38,12 @@ def observe(mode, panel, changed, repo=Path("/repo"), candidate="/candidate.py")
     alias = Path("/testbed")
     if alias.exists() and alias != repo and repo.samefile(alias):
         roots.append(alias)
+    if mode == "setup_probe":
+        if __package__:
+            from .setup_probe import probe
+        else:
+            from evalium_runtime.worker.setup_probe import probe
+        return probe(candidate)
     if mode == "trace_access":
         if (isinstance(panel, dict) and "command" in panel and panel_function_selectors(panel) is None
                 and not COMMAND_RUNNERS.get(panel.get("family"), {}).get("trace_inline")):

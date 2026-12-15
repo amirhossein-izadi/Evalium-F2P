@@ -10,7 +10,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 
-def run_native(command, env, *, root=Path("/repo")):
+def run_native(command, env, *, root=Path("/repo"), split_streams=False):
     """Run the selected native Python script inside the instrumented worker."""
     script = Path(command[1]).resolve()
     if not script.is_file() or root.resolve() not in script.parents:
@@ -18,11 +18,16 @@ def run_native(command, env, *, root=Path("/repo")):
     previous_argv, previous_path = sys.argv, sys.path[:]
     status = 0
     buffer = io.BytesIO()
-    with io.TextIOWrapper(buffer, encoding='utf-8', errors='replace') as stdout:
+    errors = io.BytesIO()
+    with contextlib.ExitStack() as stack:
+        stdout = stack.enter_context(io.TextIOWrapper(buffer, encoding="utf-8", errors="replace"))
+        stderr = stdout
+        if split_streams:
+            stderr = stack.enter_context(io.TextIOWrapper(errors, encoding="utf-8", errors="replace"))
         try:
             sys.argv = [str(script), *command[2:]]
             sys.path.insert(0, str(script.parent))
-            with patch.dict(os.environ, env, clear=True), contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stdout):
+            with patch.dict(os.environ, env, clear=True), contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
                 runpy.run_path(str(script), run_name='__main__')
         except SystemExit as exc:
             status = exc.code if isinstance(exc.code, int) else int(exc.code is not None)
@@ -30,7 +35,9 @@ def run_native(command, env, *, root=Path("/repo")):
             sys.argv = previous_argv
             sys.path[:] = previous_path
         stdout.flush()
-        return subprocess.CompletedProcess(command, status, buffer.getvalue().decode('utf-8'))
+        stderr.flush()
+        return subprocess.CompletedProcess(command, status, buffer.getvalue().decode("utf-8"),
+                                           errors.getvalue().decode("utf-8") if split_streams else None)
 
 
 def collect(run_panel, panel, focus, roots):

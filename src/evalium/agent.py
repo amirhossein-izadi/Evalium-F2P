@@ -274,6 +274,7 @@ def generate_pair(
                     progress="progress_repair" in writer_interventions,
                     teardown="restore_teardown" in writer_interventions,
                     prerequisites="prerequisite_checks" in writer_interventions,
+                    setup_probe="setup_probe" in writer_interventions,
                 )
             if shared_repair:
                 from .generation.shared_repair import repair_before_fork

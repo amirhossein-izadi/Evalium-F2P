@@ -31,6 +31,8 @@ def generation_arms(*, contrast=False, judge=False, refinement_protocol="legacy"
         raise ValueError("restore_teardown requires progress_repair")
     if "progress_repair" in writer_interventions and "iterative_repair" not in writer_interventions:
         raise ValueError("progress_repair requires iterative_repair")
+    if "setup_probe" in writer_interventions and "iterative_repair" not in writer_interventions:
+        raise ValueError("setup_probe requires iterative_repair")
     if "prerequisite_checks" in writer_interventions and "iterative_repair" not in writer_interventions:
         raise ValueError("prerequisite_checks requires iterative_repair")
     if "iterative_repair" in writer_interventions and "failure_repair" not in writer_interventions:

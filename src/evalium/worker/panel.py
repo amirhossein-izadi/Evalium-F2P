@@ -8,7 +8,7 @@ import sys
 import traceback
 from unittest.mock import patch
 
-from ..developer_selectors import django_result
+from ..developer_selectors import unittest_command_result
 from ..failure_paths import causal_product_exception, exception_fields, production_frames
 from ..native_runner.recipes import COMMAND_RUNNERS, panel_function_selectors
 from .assertion_evidence import assertion_evidence
@@ -40,17 +40,18 @@ def run_native_panel(selectors, *, inline, body_context):
         from ..native_runner.unittest_results import run_unittest_panel
 
         return run_unittest_panel(selectors, body_context, lambda: run_native(selectors["command"], env))
+    exact = "django_selectors" in selectors
     if inline:
         command = selectors["command"]
         flag = recipe.get("inline_flag")
         if flag and flag not in command:
             command = [*command[:2], flag, *command[2:]]
-        proc = run_native(command, env)
+        proc = run_native(command, env, split_streams=exact)
     else:
         proc = subprocess.run(selectors["command"], stdout=subprocess.PIPE, env=env,
-                              stderr=subprocess.STDOUT, universal_newlines=True)
-    if "django_selectors" in selectors:
-        return django_result(proc.stdout, proc.returncode, selectors["django_selectors"])
+                              stderr=subprocess.PIPE if exact else subprocess.STDOUT, universal_newlines=True)
+    if exact:
+        return unittest_command_result(proc, selectors["django_selectors"])
     patterns = {"django": r"Ran [1-9]\d* tests?", "sympy": r"(?:tests finished:\s*[1-9]\d* passed\b|\b[1-9]\d* tests? passed\b)",
                 "tox": r"[1-9]\d* passed"}
     passed = proc.returncode == 0 and re.search(patterns[selectors["family"]], proc.stdout)

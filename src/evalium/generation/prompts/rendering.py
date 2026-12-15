@@ -268,6 +268,12 @@ def prompt_manifest(profile: PromptProfile, refinement_protocol="legacy", judge=
     if "restore_teardown" in writer_interventions:
         module = files("evalium.generation").joinpath("teardown.py")
         manifest["restore_teardown_sha256"] = sha256(module.read_bytes()).hexdigest()
+    if "setup_probe" in writer_interventions:
+        manifest["setup_probe_sha256"] = {
+            name: sha256(files("evalium").joinpath(name).read_bytes()).hexdigest()
+            for name in ("generation/tools/setup_probe.py", "generation/repair_loop.py",
+                         "worker/setup_probe.py", "worker/observe.py", "worker/candidate.py")
+        }
     if "prerequisite_checks" in writer_interventions:
         manifest["prerequisites_sha256"] = {
             name: sha256(files("evalium").joinpath(name).read_bytes()).hexdigest()

@@ -4,3 +4,8 @@ tool = "Prerequisite check (diagnostic only). Base examples are setup hints. A p
 transaction_conflict = "The fixture operation conflicts with an active transaction. Check the superclass wrapping the test. Use a compatible transactional fixture or a plain unittest with explicit setup and cleanup."
 observed_missing_command = "The executable in the command argument list was unavailable. Use an in-process library to create a real fixture. Check that the production entry point actually consumes it."
 unavailable_fixture = "Class setup requested a component absent from the test environment. Check the cited class setting. Remove optional registration lists or use a self-contained fixture. Preserve the actual behavior and assertion."
+
+probe = "Setup probe only. Ran discovery and fixtures with a placeholder test body on each revision. Check cited candidate lines. Omitted guards refer to a diagnostic copy. No result here establishes correctness. Preserve the behavior and assertions."
+imports = "This test runs as a standalone file. Replace imports of repository test helpers, including relative and fallback imports, with minimal fixtures defined in this file using available product APIs. Do not edit sys.path or guess another test-package path."
+bootstrap = "Both workers reached the placeholder without the listed initialization guards. Prefer existing worker defaults if sufficient. Remove only redundant setup and retain any configuration required by the issue."
+body = "The fixtures reached the placeholder on both revisions. Keep working imports and setup. Check calls in the test body, including assertion methods supported by its superclass."

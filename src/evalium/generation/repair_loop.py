@@ -52,6 +52,15 @@ def repair_prompt(step, *, restore=None):
         parts += [draft_route_guidance(contracts="base_api_contracts" in route), json.dumps(route, sort_keys=True)]
     else:
         parts += [hints[evidence["kind"]], json.dumps(evidence, sort_keys=True)]
+    if probe := step.get("setup_probe"):
+        parts.extend([template["probe"], json.dumps(probe, sort_keys=True)])
+        outcomes = {r["status"] for r in probe["observed"].values()}
+        if evidence["kind"] in {"import", "relative_import"}:
+            parts.append(template["imports"])
+        if outcomes == {"setup_ready"} and probe["omitted_guards"]:
+            parts.append(template["bootstrap"])
+        elif outcomes == {"setup_ready"}:
+            parts.append(template["body"])
     check = step.get("prerequisites")
     if check and check["status"] != "not_applicable":
         parts += [template["tool"], json.dumps(check, sort_keys=True)]
@@ -83,7 +92,7 @@ def _step(reviewer, row, evidence, *, after_import, prerequisites, api_contracts
 
 
 def repair_loop(conversation, reviewer, anchor, *, mechanical, prerequisites, api_contracts,
-                progress=False, teardown=False, retain_trigger=False):
+                progress=False, teardown=False, retain_trigger=False, setup_probe=False):
     """The next input may change on failure. Checkpoints never receive behavioral credit."""
     llm = conversation.agent.llm
     start = len(llm._dispatches)
@@ -116,6 +125,15 @@ def repair_loop(conversation, reviewer, anchor, *, mechanical, prerequisites, ap
         restore = (reviewer.output / resume["artifact"]).read_bytes() if resume else None
         if progress:
             step["progress"] = note
+        if setup_probe and restore is None:
+            from .tools.setup_probe import inspect_setup
+
+            source = (reviewer.output / row["artifact"]).read_bytes()
+            if sha(source) != row["sha256"]:
+                raise ValueError("setup source digest mismatch")
+            probe = inspect_setup(reviewer.sandbox, source.decode(), evidence)
+            if probe:
+                step["setup_probe"] = probe
         prompt = repair_prompt(step, restore=restore)
         step["prompt_sha256"] = sha(prompt.encode())
         steps.append(step)

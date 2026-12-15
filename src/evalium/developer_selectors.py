@@ -116,12 +116,31 @@ def _failure_detail(label, block):
             "message": exception[0][:1200], "detail": block[-3500:], "production_frames": production_frames(frames)}
 
 
+def unittest_command_result(process, selectors):
+    """Never splice startup output into a verbose test event or join partial reports."""
+    streams = {"stderr": process.stderr or "", "stdout": process.stdout or ""}
+    reports = [key for key, text in streams.items()
+               if any(DISPLAY.match(line) or re.match(r"^(?:Ran \d+ tests?\b|(?:FAIL|ERROR): |(?:OK|FAILED)(?:$| \())", line)
+                      for line in text.splitlines())]
+    if len(reports) != 1:
+        result = django_result("", process.returncode, selectors)
+        result["stream_error"] = "conflicting_reports" if reports else "missing_report"
+        result["detail"] = "\n".join(text[-1900:] for text in streams.values())
+        return result
+    stream = reports[0]
+    result = django_result(streams[stream], process.returncode, selectors)
+    result["result_stream"] = stream
+    return result
+
+
 def django_result(output, exit_code, selectors):
     """Accept only a complete run whose exact node identities and totals agree."""
     result = {"status": "panel_failure", "exit_code": exit_code, "coverage_measured": False,
               "detail": output[-4000:], "calls": {}, "call_failures": {},
               "failure_details": {}, "setup_or_teardown_errors": []}
     by_label = {label: display for display, label in selectors.items()}
+    if not by_label or len(by_label) != len(selectors):
+        return result
     statuses = {}
     details = {}
     rows = output.splitlines()

@@ -9,8 +9,8 @@ from .generation.diagnostics import INTERRUPTED_FORKS
 
 _UNPAID_PHASES = {"prepare_environment", "preflight", "control"}
 _RUNNER_FAILURES = {"timeout", "runner_error"}
-# Typed assertion evidence can change stability verdicts independently of the writer.
-EVIDENCE_SCHEMA = 11
+# Native stream separation can change P2P verdicts independently of the writer.
+EVIDENCE_SCHEMA = 12
 _generation_boundary = ContextVar("evalium_generation_boundary", default=None)
 
 
