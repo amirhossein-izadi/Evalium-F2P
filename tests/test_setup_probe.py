@@ -97,3 +97,48 @@ class T(unittest.TestCase):
         source.replace("initialize()", "initialize(); assert False").encode()
     )
     assert plan(source, {"kind": "assertion"}) is None
+
+
+@pytest.mark.parametrize("kind,status,extra", [
+    ("call_contract", "error", {"test_line": 8}),
+    ("runtime", "error", {"test_line": 11}),
+    ("storage", "error", {"test_line": 3}),
+    ("assertion", "assertion_failure", {"test_line": 9}),
+    ("import", "load_error", {"revision": "base"}),
+    ("syntax", "load_error", {}),
+    ("passes_both", "passed", {}),
+])
+def test_skip_non_setup_errors_without_a_worker(kind, status, extra):
+    evidence = {"kind": kind, "status": status, **extra}
+    assert inspect_setup(None, "import unittest", evidence) is None
+    with pytest.raises(ValueError, match="unexpected"):
+        verify_setup({}, "import unittest", evidence)
+
+
+def test_in_method_import_uses_screen_instead_of_placeholder():
+    source = "def test_it():\n    from library.api import NewWidget\n"
+    evidence = {"kind": "import", "status": "error", "test_line": 2}
+    rows = [dict(revision=side, test_line=2, exception="ImportError",
+                 detail="secret\nfrom library.options import enable_new_widget")
+            for side in ("base", "head") for _ in range(2)]
+    rec = inspect_setup(None, source, evidence, rows)
+    assert "observed" not in rec and "secret" not in str(rec)
+    assert rec["registration_hint"] == {"module": "library.options", "name": "enable_new_widget"}
+    verify_setup(rec, source, evidence, rows)
+    with pytest.raises(ValueError, match="body import"):
+        verify_setup(rec, source, evidence, rows[:-1])
+    for bad in ("from other.options import enable_new_widget", "from library.opts import enable_other",
+                "from library.opts import enable_new_widget; print(0)", "from library._private import enable_new_widget"):
+        malformed = [dict(r, detail=bad) for r in rows]
+        assert "registration_hint" not in inspect_setup(None, source, evidence, malformed)
+    rows[-1]["test_line"] = 1
+    assert "registration_hint" not in inspect_setup(None, source, evidence, rows)
+
+
+def test_fixture_error_is_not_assumed_to_be_in_the_body():
+    evidence = {"kind": "call_contract", "status": "error", "revision": "head"}
+    box = SimpleNamespace(observe=lambda *args: {"status": "fixture_failed", "line": 1})
+    record = inspect_setup(box, "import unittest", evidence)
+    assert record["scope"] == "fixture"
+    assert set(record["observed"]) == {"base", "head"}
+    verify_setup(record, "import unittest", evidence)

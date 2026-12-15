@@ -63,7 +63,7 @@ def verify_iterations(record, rows, anchor, usage, limit, traces, *, prerequisit
             source = (stage / row["artifact"]).read_bytes()
             if sha(source) != row["sha256"]:
                 raise ValueError("setup source digest mismatch")
-            verify_setup(step.get("setup_probe"), source.decode(), evidence)
+            verify_setup(step.get("setup_probe"), source.decode(), evidence, row["observations"])
         elif "setup_probe" in step:
             raise ValueError("unregistered setup probe")
         target = anchor if restore is not None else row

@@ -53,14 +53,21 @@ def repair_prompt(step, *, restore=None):
     else:
         parts += [hints[evidence["kind"]], json.dumps(evidence, sort_keys=True)]
     if probe := step.get("setup_probe"):
-        parts.extend([template["probe"], json.dumps(probe, sort_keys=True)])
-        outcomes = {r["status"] for r in probe["observed"].values()}
-        if evidence["kind"] in {"import", "relative_import"}:
-            parts.append(template["imports"])
+        scope = probe["scope"]
+        parts.append(template["body_import" if scope == "body_import" else "probe"])
+        if "registration_hint" in probe:
+            parts.append(template["registration"])
+        elif scope in {"import", "body_import"}:
+            parts.append(template["imports"] if evidence["kind"] == "relative_import" else template["dependency"])
+        observations = probe.get("observed", {})
+        outcomes = {r["status"] for r in observations.values()}
         if outcomes == {"setup_ready"} and probe["omitted_guards"]:
             parts.append(template["bootstrap"])
-        elif outcomes == {"setup_ready"}:
+        elif outcomes == {"setup_ready"} and scope == "fixture":
             parts.append(template["body"])
+        elif observations.get("head", {}).get("status") == "fixture_failed":
+            parts.append(template["fixture"])
+        parts.append(json.dumps(probe, sort_keys=True))
     check = step.get("prerequisites")
     if check and check["status"] != "not_applicable":
         parts += [template["tool"], json.dumps(check, sort_keys=True)]
@@ -131,7 +138,7 @@ def repair_loop(conversation, reviewer, anchor, *, mechanical, prerequisites, ap
             source = (reviewer.output / row["artifact"]).read_bytes()
             if sha(source) != row["sha256"]:
                 raise ValueError("setup source digest mismatch")
-            probe = inspect_setup(reviewer.sandbox, source.decode(), evidence)
+            probe = inspect_setup(reviewer.sandbox, source.decode(), evidence, row["observations"])
             if probe:
                 step["setup_probe"] = probe
         prompt = repair_prompt(step, restore=restore)
