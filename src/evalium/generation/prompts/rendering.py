@@ -228,7 +228,11 @@ def prompt_manifest(profile: PromptProfile, refinement_protocol="legacy", judge=
         if manifest["stable_repair"]:
             for name in ("generation/draft_quality.py", "generation/repair_loop.py"):
                 manifest["handoff_sha256"][name] = sha256(files("evalium").joinpath(name).read_bytes()).hexdigest()
-        if manifest["branch_counterexample"] or manifest["distinguishing_input"]:
+        if "contrast_assertions" in writer_interventions:
+            manifest["contrast_assertions"] = True
+            name = "generation/contrast_inputs.py"
+            manifest["handoff_sha256"][name] = sha256(files("evalium").joinpath(name).read_bytes()).hexdigest()
+        if manifest["branch_counterexample"] or manifest["distinguishing_input"] or manifest.get("contrast_assertions"):
             for name in ("generation/output_routes.py", "sandbox.py", "patch_coordinates.py"):
                 manifest["handoff_sha256"][name] = sha256(files("evalium").joinpath(name).read_bytes()).hexdigest()
     if "traced_setup" in writer_interventions:

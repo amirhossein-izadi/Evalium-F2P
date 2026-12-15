@@ -45,7 +45,9 @@ def _routed_flags(stage, record, events, flags):
 
     from ..generation.output_routes import output_route
 
-    late = bool({"branch_counterexample", "distinguishing_input"}.intersection(flags))
+    from ..generation.contrast_inputs import contrast_route
+
+    late = bool({"branch_counterexample", "distinguishing_input", "contrast_assertions"}.intersection(flags))
     if not late and "adaptive_counterexample" not in flags:
         if "counterexample_route" in record:
             raise ValueError("Unexpected counterexample route")
@@ -67,6 +69,8 @@ def _routed_flags(stage, record, events, flags):
     text = prompt.removesuffix(suffix)
     start = len(text) - size
     classify = output_route if late else route
+    if "contrast_assertions" in flags:
+        classify = contrast_route
     if not text[:start].endswith("\nProduction diff:\n") or classify(text[start:]) != decision:
         raise ValueError("Counterexample route does not match the public patch")
     return [*flags, "counterexample_plan"] if not late and decision["enabled"] else flags

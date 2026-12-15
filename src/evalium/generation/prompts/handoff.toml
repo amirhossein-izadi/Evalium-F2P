@@ -50,3 +50,18 @@ input_layout = "If permitted, vary indentation style within the same fixture so 
 input_fields = "Choose distinct non-default values for independent results. Avoid identity values such as a unit scale when a different valid scale exposes a constant or swapped result."
 input_boundary = "If supported, check the exact boundary and one neighboring input with different expected behavior. Change just the discriminating argument."
 input_branch = "If a constant answer would pass, reuse the same call with one argument changed so that the expected outcome differs. Keep other inputs fixed."
+
+contrast_check = '''
+Keep the primary reproduction. At the change near line $line, consider one incomplete fix that would pass it.
+$axis
+In the same test, reuse setup and vary one input. Assert each public result against its own justified
+expectation (not merely inequality or no exception). Check a preserved effect if relevant. Derive
+expectations from the issue or established public behavior. Skip unsupported checks.'''
+axis_override = "Compare an explicit non-default override with the ordinary fallback. Would always taking one path pass?"
+axis_category = "Try a newly supported category and a previously valid sibling. Use distinct values so a dropped or stale field is observable."
+axis_missing = "Distinguish absence from a valid false-like or boundary value. Keep unrelated conditions fixed."
+axis_membership = "Contrast a member with a near miss, or two valid members that a single-example fix would treat differently."
+axis_boundary = "Use the exact boundary and its nearest legal neighbor, holding the other arguments fixed."
+axis_match = "Hold the other guards true. Check a match and a near miss that should preserve prior behavior."
+axis_fallback = "Contrast a meaningful primary value with a case that needs the fallback. Make the two outcomes distinguishable."
+axis_alternatives = "Use a non-default value for each supported form and check the transformed result, including any retained data."

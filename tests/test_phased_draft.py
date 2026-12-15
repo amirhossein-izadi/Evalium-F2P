@@ -446,3 +446,30 @@ def test_stable_repair_audits_drift_and_charged_narrowing(tmp_path):
     f.write_text(json.dumps(u))
     with pytest.raises(ValueError, match="catalog"):
         audit(tmp_path, flags)
+
+
+def test_contrast_draft_is_auditable_and_scoped_to_planned_file(tmp_path):
+    flags = [*FLAGS, "contrast_assertions", "stable_repair"]
+    patch = "--- a/{0}\n+++ b/{0}\n@@ -1 +1 @@\n-old\n+{1}\n"
+    diff = patch.format("elsewhere.py", "return a or b") + "diff --git a/lib.py b/lib.py\n" + patch.format(
+        "lib.py", "if x is None: return 0")
+    _, requests, _ = run(tmp_path, [
+        ("ready_to_write_test", PLAN),
+        ("submit_test", {"behavior": "Check equality", "source": "fixed"}),
+    ], flags=flags, diff=diff)
+    assert len(requests) == 2
+    hint = "Distinguish absence"
+    message = str(requests[-1]["messages"][-1])
+    assert hint in message and hint not in str(requests[0]["messages"])
+    assert "each public result" in message and "meaningful primary" not in message
+    audit(tmp_path, flags)
+    manifest = prompt_manifest("testing", "matched", writer_interventions=flags)
+    assert manifest["contrast_assertions"] and "generation/contrast_inputs.py" in manifest["handoff_sha256"]
+    with pytest.raises(ValueError):
+        validate_draft_policy([*flags, "distinguishing_input"], "grounded_v3", 6)
+    path = tmp_path / "draft/handoff.json"
+    evidence = json.loads(path.read_bytes())
+    evidence["counterexample_route"]["contrasts"]["lib.py"]["line"] += 1
+    path.write_text(json.dumps(evidence))
+    with pytest.raises(ValueError, match="public patch"):
+        audit(tmp_path, flags)

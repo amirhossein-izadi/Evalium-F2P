@@ -154,7 +154,12 @@ def writing_instruction(status, flags=(), decision=None, plan=None):
         if focus and focus["path"] == plan["location"]:
             cue = f"{focus['kind']} around new line {focus['line']}"
         text += handoff_message("output_check", cue=cue)
-    if status == "ready" and "distinguishing_input" in flags:
+    if status == "ready" and "contrast_assertions" in flags:
+        cue = decision["contrasts"].get(plan["location"])
+        if cue:
+            return text + handoff_message("contrast_check", line=cue["line"],
+                                          axis=handoff_message("axis_" + cue["axis"]))
+    if status == "ready" and {"distinguishing_input", "contrast_assertions"}.intersection(flags):
         focus = decision["focus"]
         # Require structural evidence in the *planned* production file.
         if focus and focus["path"] == plan["location"]:
@@ -185,6 +190,10 @@ def investigate(conversation, sandbox, usage, output, flags):
         decision = route(patch)
         if decision["enabled"]:
             flags = [*flags, "counterexample_plan"]
+    elif "contrast_assertions" in flags:
+        from .contrast_inputs import contrast_route
+
+        decision = contrast_route(patch)
     elif {"branch_counterexample", "distinguishing_input"}.intersection(flags):
         from .output_routes import output_route
 
