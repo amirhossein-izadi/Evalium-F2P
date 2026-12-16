@@ -18,6 +18,7 @@ from ..patch_coordinates import apply_patch
 from ..sandbox import Sandbox, added_lines
 from ..study import VERIFIED_PARQUET_SHA256
 from .build_artifacts import provision_artifacts
+from .image_cache import image_lease
 from .issue_text import present_issue
 
 PYTHON = "/opt/miniconda3/envs/testbed/bin/python"
@@ -76,9 +77,18 @@ def mode_only_changes(raw_delta):
 @contextmanager
 def prepare_verified(cache, row, pull=False, *, source="published", policy="missing", pinned=None):
     spec = recipe(cache, row, source)
-    with span("image.resolve", source=source, policy=policy) as fields:
-        image = resolve(cache, spec, source=source, policy="refresh" if pull else policy, pinned=pinned)
-        fields.update(action=image.action, image_id=image.image_id)
+    policy = "refresh" if pull else policy
+    with image_lease(cache, spec.instance_image_key, source, policy) as register:
+        with span("image.resolve", source=source, policy=policy) as fields:
+            image = resolve(cache, spec, source=source, policy=policy, pinned=pinned)
+            fields.update(action=image.action, image_id=image.image_id)
+        register(image)
+        with _snapshot(cache, row, image) as prepared:
+            yield prepared
+
+
+@contextmanager
+def _snapshot(cache, row, image):
     image_id = image.image_id
     revision = row["base_commit"]
     # An instance image can add a SWE-bench commit without changing the source tree.

@@ -10,7 +10,9 @@ IMAGE = "evalium-dev:py39-pytest835"
 
 def build_parser():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--cache", type=Path, default=Path(".evalium-cache"))
+    parser.add_argument("--cache", type=Path, default=Path(".evalium-cache"),
+                        help="Share between workers. Evalium trims its own published Docker images "
+                             "under disk pressure (EVALIUM_IMAGE_MIN_FREE_GIB=16, 0 disables).")
     parser.add_argument("--image", default=IMAGE)
     parser.add_argument("--instance", choices=available_cases(), default=INSTANCE)
     parser.add_argument("--output", type=Path)

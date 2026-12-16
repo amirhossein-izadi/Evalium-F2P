@@ -125,6 +125,16 @@ def _pull_mirror(mirror):
     return item
 
 
+def _restore_published(reference, digest):
+    # Never use a mutable tag to recover an evicted, frozen environment.
+    target = f"{reference.rsplit(':', 1)[0]}@{digest}"
+    subprocess.run(["docker", "pull", "--platform", PLATFORM, target], check=True, timeout=3600)
+    item = inspect(target)
+    if not item or _official_manifest_digest(reference, item) != digest:
+        raise ValueError(f"Restored image lacks the recorded official manifest digest: {target}")
+    return item
+
+
 def _resolve_pin(reference, pinned, source, policy):
     image_id = pinned.image_id if isinstance(pinned, ImagePin) else pinned
     digest = pinned.manifest_digest if isinstance(pinned, ImagePin) else None
@@ -136,6 +146,9 @@ def _resolve_pin(reference, pinned, source, policy):
         if mirror:
             item = _pull_mirror(mirror)
             action = "restored_mirror"
+        else:
+            item = _restore_published(reference, digest)
+            action = "restored_published"
     if item is None:
         raise ValueError(f"Required cached image unavailable: {image_id}")
     if item["Id"] != image_id:
