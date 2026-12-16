@@ -94,8 +94,12 @@ def test_branch_control_survives_restore_and_reconciles_both_forks(tmp_path):
     run_checkpoint(tmp_path, 5, False, False, invalid="short", branch=True)
 
 
-def run_checkpoint(tmp_path, limit, timeout, probe, trivial=False, invalid=False, branch=False):
-    from litellm import Timeout
+def test_checkpoint_survives_service_unavailable_and_requires_event(tmp_path):
+    run_checkpoint(tmp_path, 4, False, False, unavailable=True)
+
+
+def run_checkpoint(tmp_path, limit, timeout, probe, trivial=False, invalid=False, branch=False, unavailable=False):
+    from litellm import ServiceUnavailableError, Timeout
 
     case = Case(Instance.load(INSTANCE), tmp_path, tmp_path, tmp_path, "")
     if branch:
@@ -136,6 +140,8 @@ def run_checkpoint(tmp_path, limit, timeout, probe, trivial=False, invalid=False
             last = str(kw["messages"][-1])
             assert "working_setup" in last and "discarded edit" in last
             assert "secret value" not in last
+            if unavailable:
+                raise ServiceUnavailableError(message="upstream unavailable", model="gpt-4o-mini", llm_provider="openai")
             if timeout:
                 raise Timeout(message="timeout", model="gpt-4o-mini", llm_provider="openai")
         if draft:
@@ -231,16 +237,24 @@ def run_checkpoint(tmp_path, limit, timeout, probe, trivial=False, invalid=False
         assert record["attempts"].count(sha(b"broken_again")) == 1
     if limit == 6:
         assert record["stop"] == "no_new_submission"
-    if timeout:
-        assert record["stop"] == "model_timeout"
+    if timeout or unavailable:
+        assert record["stop"] == ("provider_unavailable" if unavailable else "model_timeout")
         from evalium.generation.diagnostics import stage_failures
         result = stage_failures(tmp_path, ["draft"])["draft"]
-        assert result["category"] == "provider_timeout"
+        assert result["category"] == ("provider_unavailable" if unavailable else "provider_timeout")
         assert result["usage_complete"] is False
-    expected = "behavioral" if limit in (4, 5) and not timeout else "working_setup"
+    expected = "behavioral" if limit in (4, 5) and not (timeout or unavailable) else "working_setup"
     for arm in arms:
         assert (tmp_path / arm / "candidate-1.py").read_text() == expected
     assert not _draft_quality_errors(tmp_path, arms, limit, iterative=True, progress=True, setup_probe=probe)
+    if unavailable:
+        usage_path = tmp_path / "draft/usage.json"
+        usage = json.loads(usage_path.read_bytes())
+        assert usage["dispatch_count"] == 4 and record["steps"][-1]["output"] is None
+        usage["sdk_turns"][-1]["last_conversation_error"]["event_id"] = "unrelated"
+        usage_path.write_text(json.dumps(usage))
+        assert _draft_quality_errors(tmp_path, arms, limit, iterative=True, progress=True)
+        return
     if probe:
         assert _draft_quality_errors(tmp_path, arms, limit, iterative=True, progress=True)
         assert "setup_probe" not in record["steps"][-1]  # repairing from a restored checkpoint

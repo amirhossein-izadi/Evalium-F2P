@@ -4,7 +4,7 @@ import tomllib
 from importlib.resources import files
 
 from openhands.sdk.conversation.exceptions import ConversationRunError
-from openhands.sdk.llm.exceptions import LLMTimeoutError
+from openhands.sdk.llm.exceptions import LLMServiceUnavailableError, LLMTimeoutError
 
 from ..artifacts import write_json
 from ..case import sha
@@ -208,12 +208,21 @@ def repair_loop(conversation, reviewer, anchor, *, mechanical, prerequisites, ap
         reviewer.reject_trivial = progress
         try:
             _retry_once(conversation, reviewer, prompt)
-        except (LLMTimeoutError, ConversationRunError) as exc:
+        except (LLMTimeoutError, LLMServiceUnavailableError, ConversationRunError) as exc:
             cause = exc.original_exception if isinstance(exc, ConversationRunError) else exc
-            if not isinstance(cause, LLMTimeoutError) or len(llm._dispatches) != before + 1:
+            # A provider failure can consume a dispatch without producing a test.
+            # Only preserve the checkpoint when no submission was appended.
+            if len(llm._dispatches) != before + 1 or attempts[-1] is not row:
                 raise
-            # This dispatch may be billable. Never retry it automatically.
-            stop = "model_timeout"
+            if isinstance(cause, LLMTimeoutError):
+                stop = "model_timeout"
+            elif isinstance(cause, LLMServiceUnavailableError):
+                error = conversation.agent._sdk_turns[-1].get("last_conversation_error", {})
+                if error.get("category") != "provider_unavailable" or not error.get("event_id"):
+                    raise
+                stop = "provider_unavailable"
+            else:
+                raise
             step.update(calls=1, output=None)
             break
         finally:

@@ -1,6 +1,7 @@
 """Reconcile every repair opportunity against its parent, prompt and SDK action."""
 
 from ..case import sha
+from ..generation.diagnostics import error_citation
 from ..generation.draft_quality import body_reach
 from ..generation.failure_repair import repair_evidence
 from ..generation.repair_loop import repair_prompt
@@ -80,6 +81,8 @@ def verify_iterations(record, rows, anchor, usage, limit, traces, *, prerequisit
             raise ValueError("unregistered setup probe")
         target = anchor if restore is not None else row
         current = events[start:start + turn["event_count"]]
+        unavailable = [error_citation(e) for e in current if e.get("kind") == "ConversationErrorEvent"
+                       and e.get("code") == "LLMServiceUnavailableError"]
         invalid = None
         if joint_repair:
             from ..generation.joint_repair import joint_hint, rejected_submit
@@ -91,7 +94,7 @@ def verify_iterations(record, rows, anchor, usage, limit, traces, *, prerequisit
             prior = steps[i - 1].get("invalid_submission") if i else None
             if step.get("retry_invalid") != prior or ("retry_invalid" in step) != bool(prior):
                 raise ValueError("incorrect rejected submission reference")
-            if not turn.get("model_timeout"):
+            if not unavailable and not turn.get("model_timeout"):
                 invalid = rejected_submit(current)
         elif {"joint", "retry_invalid", "invalid_submission"}.intersection(step):
             raise ValueError("unregistered joint repair")
@@ -117,6 +120,15 @@ def verify_iterations(record, rows, anchor, usage, limit, traces, *, prerequisit
         if (step["prompt_sha256"] != sha(prompt.encode()) or message.get("role") != "user"
                 or [part.get("text") for part in message["content"]] != [prompt]):
             raise ValueError("mismatched repair prompt")
+        if unavailable:
+            if (len(unavailable) != 1 or not unavailable[0].get("event_id")
+                    or unavailable[0] != turn.get("last_conversation_error") or turn.get("model_timeout")
+                    or usage["usage_complete"] is not False or step["calls"] != 1 or step["output"] is not None
+                    or any(e.get("kind") == "ActionEvent" for e in current)
+                    or {"invalid_submission", "duplicate", "trivial"}.intersection(step)):
+                raise ValueError("unverified provider interruption")
+            terminal = "provider_unavailable"
+            continue
         if invalid or "invalid_submission" in step:
             if (not invalid or step.get("invalid_submission") != invalid or step["calls"] != 1
                     or step["output"] is not None or {"trivial", "duplicate"}.intersection(step)):
