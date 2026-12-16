@@ -7,6 +7,7 @@ import tarfile
 
 from ..cache import digest, materialize
 from ..case import sha
+from .project_config import native_package
 
 PACKAGES = {"scikit-learn/scikit-learn": "sklearn", "matplotlib/matplotlib": "lib/matplotlib"}
 BUILD_MODULES = {"setup.py", "setupext.py", "__init__.py", "_version.py", "_build_utils.py"}
@@ -20,7 +21,7 @@ def _overlay(archive, snapshot, package):
             relative = PurePosixPath(item.name)
             if (relative.is_absolute() or ".." in relative.parts or not relative.is_relative_to(package)
                     or not item.isfile() or not (relative.suffix == ".so"
-                                                  or relative.as_posix() == "lib/matplotlib/_version.py")):
+                                                  or relative == PurePosixPath(package) / "_version.py")):
                 raise ValueError(f"Unexpected build archive entry: {item.name}")
             target = snapshot / relative
             if target.resolve() != target:
@@ -59,7 +60,7 @@ def _reuse_on_head(base, head, patch, package, artifacts):
 
 
 def provision_artifacts(cache, image_run, image, python, repo, revision, base, head, patch):
-    package = PACKAGES.get(repo)
+    package = PACKAGES.get(repo) or native_package(base)
     if package is None:
         return None
     worker = WORKER.read_text()
@@ -89,7 +90,9 @@ def provision_artifacts(cache, image_run, image, python, repo, revision, base, h
         base_archive, base_hit = build(base, revision)
         base_source = "revision_build"
     else:
-        base_source = "verified_image"
+        with tarfile.open(base_archive) as bundle:
+            pin = bundle.pax_headers.get("evalium.build_pin")
+        base_source = "verified_image" if not pin else f"verified_image_build_pin:{pin}"
     base_paths = _overlay(base_archive, base, package)
     if not any(path.suffix == ".so" for path in base_paths):
         if base_source == "revision_build":

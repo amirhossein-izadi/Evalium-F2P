@@ -98,6 +98,35 @@ class Experiment(BaseModel):
     semantic_judges: list[SemanticJudge] = Field(default_factory=list)
     semantic_aggregation: Literal["unanimous", "majority"] = "unanimous"
 
+    @model_validator(mode="before")
+    @classmethod
+    def expand_writer_profile(cls, data):
+        """Resolve the optional shorthand before hashing, budgeting or resuming."""
+        if not isinstance(data, dict) or "writer_profile" not in data:
+            return data
+        settings = dict(data)
+        if settings.pop("writer_profile") != "fixed-joint-v1":
+            raise ValueError("Unknown writer_profile (expected fixed-joint-v1)")
+        # Reserve room for the initial draft and two repairs by default.
+        # Existing manifests keep their own dispatch policy.
+        settings.setdefault("calls_per_stage", 3)
+        fixed = {
+            "refinement_protocol": "matched",
+            "draft_access_context": "grounded_v3",
+            "feedback_policy": "structured",
+            "contrast": "off",
+            "judge": False,
+            "writer_interventions": [
+                "draft_quality", "recover_submissions", "api_contracts", "single_submission",
+                "failure_repair", "iterative_repair", "progress_repair", "deduplicate_submissions",
+                "observable_repair", "joint_repair",
+            ],
+        }
+        for key, value in fixed.items():
+            if key in settings and settings[key] != value:
+                raise ValueError(f"writer_profile fixed-joint-v1 conflicts with {key}")
+        return {**settings, **fixed}
+
     @model_validator(mode="after")
     def check_inputs(self):
         validate_draft_policy(self.writer_interventions, self.draft_access_context, self.calls_per_stage)

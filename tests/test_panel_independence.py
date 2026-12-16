@@ -124,3 +124,23 @@ def test_broken_preexisting_panel_never_runs_witness_on_bad_variant(tmp_path):
     assert report["status"] == "incomplete_panel"
     assert worker.observe.call_count == 2
     assert all(row["witness_outcome"] == "not_run" for row in report["variants"])
+
+
+def test_single_witness_rejects_reformatted_or_tampered_candidate(tmp_path):
+    box = SimpleNamespace(case=SimpleNamespace(
+        instance=SimpleNamespace(instance_id="fixture", base_commit="a"), patch="patch"), image="img")
+    (tmp_path / "witness").write_bytes(b"test()")
+    panel = tmp_path / "panel.json"
+    panel.write_text(json.dumps({"instance": "fixture", "base_commit": "a", "patch_sha256": sha(b"patch"),
+                                 "witness": "witness", "witness_sha256": sha(b"test()"), "variants": [
+        {"id": "first", "role": "partial_fix", "sha256": sha(b"edit")},
+        {"id": "second", "role": "accepted_control", "sha256": sha(b"control")},
+    ]}))
+    candidate = tmp_path / "candidate.py"
+    candidate.write_bytes(b"test( )  # same AST")
+    rows = [dict(candidate=candidate.name, candidate_sha256=sha(candidate.read_bytes()))]
+    with pytest.raises(ValueError, match="Witness duplicates"):
+        measure(box, panel, tmp_path, rows)
+    candidate.write_bytes(b"changed()")
+    with pytest.raises(ValueError, match="Frozen candidate changed"):
+        measure(box, panel, tmp_path, rows)

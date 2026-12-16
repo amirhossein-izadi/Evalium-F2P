@@ -3,7 +3,7 @@
 from collections import Counter
 
 from ..developer_selectors import selector_observations
-from .outcomes import PANEL_REPEATS, outcome, variant_outcome, witness_relation
+from .outcomes import PANEL_REPEATS, outcome, variant_outcome, witness_outcome, witness_relation
 
 
 def reference_eligibility(behavioral, p2p):
@@ -148,10 +148,10 @@ def _score_developer(report, variants):
 
 def score_panel(report):
     """Regrade both origins from raw observations. Never promote missing evidence to a kill."""
-    dual = (report.get("scoring_protocol") == "shared-origin-two-witness-v1"
+    dual = (report.get("scoring_protocol") in {"shared-origin-two-witness-v1", "shared-origin-two-witness-v2"}
             or "confirmation_sha256" in report or "confirmation_reference" in report
             or any("confirmation" in v for v in report.get("variants", ())))
-    report["scoring_protocol"] = "shared-origin-two-witness-v1" if dual else "shared-origin-witness-v5"
+    report["scoring_protocol"] = "shared-origin-two-witness-v2" if dual else "shared-origin-witness-v6"
     if report.get("status") == "reference_control_failed":
         return report
     variants = {v["id"]: v for v in report["variants"]}
@@ -178,13 +178,16 @@ def score_panel(report):
                 or len(evidence) != PANEL_REPEATS):
             variant["status"] = "calibration_evidence_failed"
             continue
-        first = outcome(evidence, witness_id)
+        first = witness_outcome(evidence, witness_id, witness)
+        variant["witness_outcome"] = first
+        if first == "rejected" and evidence[0].get("status") == "error":
+            variant["calibration_basis"] = "reproduced_base_product_exception"
         if dual:
             extra = variant.get("confirmation", [])
             if (not report.get("confirmation_sha256") or not valid or len(extra) != PANEL_REPEATS):
                 variant["status"] = "calibration_evidence_failed"
                 continue
-            second = outcome(extra, confirmation_test)
+            second = witness_outcome(extra, confirmation_test, report["confirmation_reference"])
             relation = witness_relation(first, second)
             variant.update(witness_relation=relation, witness_outcome=first, confirmation_outcome=second)
             if relation == "disputed":

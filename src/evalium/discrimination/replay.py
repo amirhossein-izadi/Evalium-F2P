@@ -15,7 +15,7 @@ from ..generation.edit_identity import tree_id
 from ..images import reported_image_pin
 from ..sandbox import Sandbox
 from ..study import VERIFIED_PARQUET_SHA256, compare_instance, read_frozen
-from .outcomes import PANEL_REPEATS, outcome, witness_relation
+from .outcomes import PANEL_REPEATS, witness_outcome, witness_relation
 from .scoring import score_panel
 
 
@@ -133,28 +133,32 @@ def measure(sandbox, panel_path, frozen, entries, developer=None):
     report = {"instance": task.instance_id, "base_commit": task.base_commit,
               "production_patch_sha256": panel["patch_sha256"], "panel_sha256": sha(panel_bytes),
               "image_id": sandbox.image, "variants": [], "candidates": []}
+    report["witness_sha256"] = sha(witness)
+    witness_trees = {ast.dump(ast.parse(witness))}
+    confirmation = None
+    if "confirmation" in panel or "confirmation_sha256" in panel:
+        confirmation = panel_file(panel_path.parent, panel["confirmation"], panel["confirmation_sha256"])
+        witness_trees.add(ast.dump(ast.parse(confirmation)))
+        if len(witness_trees) != 2:
+            raise ValueError("Confirmation must differ from the witness")
+        report["confirmation_sha256"] = sha(confirmation)
+    # Formatting or comments cannot turn a candidate into independent evidence.
+    for entry in entries:
+        source = (frozen / entry["candidate"]).read_bytes()
+        if sha(source) != entry["candidate_sha256"]:
+            raise ValueError("Frozen candidate changed")
+        try:
+            candidate_tree = ast.dump(ast.parse(source))
+        except (ValueError, SyntaxError, RecursionError):
+            continue
+        if candidate_tree in witness_trees:
+            raise ValueError("Witness duplicates a candidate")
     witness_reference = final_score(sandbox, witness)
     report["witness_reference"] = witness_reference
     if not witness_reference["behavioral_candidate"] or not witness_reference["p2p"]["passed"]:
         report["status"] = "reference_control_failed"
         return score_panel(report)
-    confirmation = None
-    if "confirmation" in panel or "confirmation_sha256" in panel:
-        confirmation = panel_file(panel_path.parent, panel["confirmation"], panel["confirmation_sha256"])
-        witness_trees = {ast.dump(ast.parse(code)) for code in (confirmation, witness)}
-        if len(witness_trees) != 2:
-            raise ValueError("Confirmation must differ from the witness")
-        for entry in entries:
-            source = (frozen / entry["candidate"]).read_bytes()
-            if sha(source) != entry["candidate_sha256"]:
-                raise ValueError("Frozen candidate changed")
-            try:
-                candidate_tree = ast.dump(ast.parse(source))
-            except (ValueError, SyntaxError, RecursionError):
-                continue  # Invalid Python cannot be an eligible witness.
-            if candidate_tree in witness_trees:
-                raise ValueError("Witness duplicates a candidate")
-        report["confirmation_sha256"] = sha(confirmation)
+    if confirmation is not None:
         check = final_score(sandbox, confirmation)
         report["confirmation_reference"] = check
         if not check["behavioral_candidate"] or not check["p2p"]["passed"]:
@@ -171,6 +175,8 @@ def measure(sandbox, panel_path, frozen, entries, developer=None):
             raise ValueError("Frozen report targets a different production revision")
         feedback_edits.update(feedback_edit_keys(stored, sandbox))
         source = (frozen / entry["candidate"]).read_bytes()
+        if sha(source) != entry["candidate_sha256"]:
+            raise ValueError("Frozen candidate changed")
         reference = final_score(sandbox, source)
         row = {**entry, "reference": reference, "variants": {}}
         report["candidates"].append(row)
@@ -210,13 +216,13 @@ def measure(sandbox, panel_path, frozen, entries, developer=None):
             result.update(preexisting_panel=panel_obs, witness=witness_obs)
             expected = "accepted" if variant["role"] == "accepted_control" else "rejected"
             witness_test = witness_reference["observations"][0].get("test")
-            observed = outcome(witness_obs, witness_test)
+            observed = witness_outcome(witness_obs, witness_test, witness_reference)
             result["witness_outcome"] = observed
             if confirmation is not None:
                 # A narrow first witness must not prevent a broader second check.
                 observations = [replay.observe("head", confirmation) for _ in range(PANEL_REPEATS)]
                 confirmation_test = report["confirmation_reference"]["observations"][0]["test"]
-                confirmed = outcome(observations, confirmation_test)
+                confirmed = witness_outcome(observations, confirmation_test, report["confirmation_reference"])
                 result.update(confirmation=observations, confirmation_outcome=confirmed)
                 agreement = witness_relation(observed, confirmed)
                 result["witness_relation"] = agreement

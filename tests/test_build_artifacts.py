@@ -80,3 +80,60 @@ def test_overlay_refuses_an_archive_entry_crossing_source_symlink(tmp_path):
     with pytest.raises(ValueError, match="cross a symlink"):
         _overlay(archive, snapshot, "sklearn")
     assert list(external.iterdir()) == []
+
+
+def test_only_explicit_build_tool_pin_can_differ_from_git_blob(tmp_path):
+    file = tmp_path / "pyproject.toml"
+    original = '[build-system]\nrequires = ["setuptools", "wheel"]\n'
+    file.write_text(original)
+    revision = _repository(tmp_path)
+    pinned = original.replace("setuptools", "setuptools==68.0.0")
+    file.write_text(pinned)
+    assert matches_revision(tmp_path, revision) is None
+    metadata = {}
+    assert matches_revision(tmp_path, revision, metadata) == {Path("pyproject.toml")}
+    assert metadata == {"evalium.build_pin": "setuptools==68.0.0"}
+    for change in (pinned + "extra=1", pinned.replace("wheel", "other"), pinned.replace("==", ">=")):
+        file.write_text(change)
+        assert matches_revision(tmp_path, revision, {}) is None
+
+
+def test_native_discovery_requires_explicit_scm_path_and_cython(tmp_path):
+    from evalium.environments.project_config import native_package
+
+    project = tmp_path / "pyproject.toml"
+    config = ('[build-system]\nrequires=["Cython>=3"]\n'
+              '[tool.setuptools_scm]\nversion_file="src/demo/_version.py"\n')
+    project.write_text(config)
+    package = tmp_path / "src/demo"
+    package.mkdir(parents=True)
+    assert native_package(tmp_path) is None
+    (package / "native.pyx").touch()
+    assert native_package(tmp_path) == "src/demo"
+    for bad in ("../src/demo", "/src/demo", ".", "src/../demo"):
+        project.write_text(config.replace("src/demo", bad))
+        assert native_package(tmp_path) is None
+    project.write_text(config)
+    package.rename(tmp_path / "other")
+    package.symlink_to(tmp_path / "other", target_is_directory=True)
+    assert native_package(tmp_path) is None
+
+
+def test_project_plugins_are_explicit_and_respect_config_precedence(tmp_path):
+    from evalium.environments.project_config import pytest_settings
+
+    cfg = tmp_path / "setup.cfg"
+    cfg.write_text("[metadata]\nname = demo\n[options]\ntests_require = pytest-demo\n"
+                   "[tool:pytest]\naddopts=--doctest-rst --unrelated\n")
+    options, env = pytest_settings(tmp_path, ["-rA"], {})
+    assert options == ["-p", "pytest_demo", "-p", "pytest_doctestplus.plugin", "-rA"]
+    assert env == {"HYPOTHESIS_STORAGE_DIRECTORY": "/tmp/hypothesis"}
+    cfg.write_text(cfg.read_text().replace("pytest-demo", "pytest-unrelated"))
+    (tmp_path / "pytest.ini").write_text("[pytest]\n")
+    assert pytest_settings(tmp_path, [], {}) == ([], {})
+    (tmp_path / "pytest.ini").unlink()
+    cfg.unlink()
+    (tmp_path / "pyproject.toml").write_text('[tool.pytest.ini_options]\naddopts="--doctest-rst"')
+    options, env = pytest_settings(tmp_path, [], {"HYPOTHESIS_STORAGE_DIRECTORY": "/other"})
+    assert options == ["-p", "pytest_doctestplus.plugin"]
+    assert env["HYPOTHESIS_STORAGE_DIRECTORY"] == "/other"

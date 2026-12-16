@@ -101,8 +101,8 @@ def test_joint_repair_traces_input_and_retains_other_outputs(tmp_path):
     assert "L5" in prompt and "12345" not in prompt
     fixed = repair_prompt(dict(after_import=False, evidence=ev, progress={"earlier_outcomes": 1},
                                joint=trace, observable=observable_hint(tmp_path, first, ev)))
-    assert "The fixed revision failed here" in fixed and "Defer extra contrasts" in fixed
-    assert "partial fix" not in fixed
+    assert "Choose the stimulus and assertion together" in fixed
+    assert "plausible partial fix" in fixed and "Defer extra contrasts" not in fixed
     new = (tmp_path / first["artifact"]).read_text().splitlines()
     new = "\n".join(new[:5]).replace("api()", "api(mode=1)").encode()
     (tmp_path / "new.py").write_bytes(new)
@@ -192,7 +192,7 @@ def test_fixed_joint_targets_the_full_statement_and_never_an_unrelated_call(tmp_
     assert hint["check"] == 4 and hint["calls"] == [5]
     prompt = repair_prompt(dict(evidence=evidence, observable=observed, progress={"earlier_outcomes": 0},
                                 joint=hint, after_import=False))
-    assert "fixed revision failed here" in prompt and "L4" in prompt and "12345" not in prompt
+    assert "plausible partial fix" in prompt and "L4" in prompt and "12345" not in prompt
     assert joint_hint(tmp_path, row, row, None, evidence={"kind": "variable_assertion"}) is None
     nested, evidence = draft(tmp_path, "self.assertTrue(output)\n        if output:\n            self.assertTrue(api())",
                              line=6)

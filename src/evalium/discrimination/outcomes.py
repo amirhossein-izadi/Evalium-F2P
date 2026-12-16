@@ -77,12 +77,69 @@ def _legacy_product_exception_signature(observation, *, wrapped):
     return exception_identity({"exception": kind} if wrapped else observation), (path, line, function)
 
 
+def _direct_error(r):
+    """Never match a traceback tail, an import, a wrapper or an unqualified error."""
+    kind = r.get("exception")
+    digest = r.get("failure_fingerprint")
+    frames = r.get("production_frames")
+    if (r.get("status") != "error" or r.get("in_test_body") is not True
+            or kind not in _PRODUCT_ERRORS or r.get("exception_type") != f"builtins.{kind}"
+            or r.get("causal_product_exception", True) is not None or r.get("subtest_failure_count")
+            or r.get("subtest_failure_digest") or "assertion_scope" in r or "assertion_fingerprint" in r
+            or not isinstance(digest, str) or not re.fullmatch("[0-9a-f]{64}", digest)
+            or not isinstance(frames, list) or not frames or not isinstance(frames[-1], dict)):
+        return None
+    frame = frames[-1]
+    if (not isinstance(frame.get("path"), str) or not frame["path"]
+            or not isinstance(frame.get("function"), str) or frame["function"] in ("", "<module>")
+            or type(frame.get("line")) is not int or frame["line"] < 1):
+        return None
+    return kind, digest, frame["path"], frame["function"], frame["line"]
+
+
+def _repeated_error(rows, test, revision):
+    if len(rows) != PANEL_REPEATS or not test:
+        return None
+    line = rows[0].get("test_line")
+    if type(line) is not int or line < 1:
+        return None
+    signature = _direct_error(rows[0])
+    if signature and all(r.get("test") == test and r.get("test_line") == line
+                         and r.get("revision") == revision and _direct_error(r) == signature for r in rows):
+        return line, signature
+    return None
+
+
+def witness_outcome(observations, expected_test, reference):
+    """A partial fix may reproduce the exact uncaught product error on base."""
+    strict = outcome(observations, expected_test)
+    if (strict != "inconclusive" or reference.get("failure_kind") != "product_exception"
+            or not reference.get("stable_flip") or not reference.get("behavioral_candidate")
+            or not reference.get("p2p", {}).get("passed")):
+        return strict
+    rows = reference.get("observations", [])
+    base = [r for r in rows if r.get("revision") == "base"]
+    passed = [r for r in rows if r.get("revision") == "head"
+              and r.get("test") == expected_test and r.get("status") == "passed"]
+    if len(rows) != 2 * PANEL_REPEATS or len(passed) != PANEL_REPEATS:
+        return strict
+    original = _repeated_error(base, expected_test, "base")
+    if original and original == _repeated_error(observations, expected_test, "head"):
+        return "rejected"
+    return strict
+
+
 def variant_outcome(observations, expected_test, witness):
     strict = outcome(observations, expected_test)
     if strict != "inconclusive" or len(observations) < 2 or len(witness) < 2 or not expected_test:
         return strict
     if any(o.get("test") != expected_test for o in observations):
         return strict
+    # Only used after witness calibration. The candidate has its own test line.
+    direct = _repeated_error(witness, witness[0].get("test"), "head")
+    if direct:
+        candidate = _repeated_error(observations, expected_test, "head")
+        return "rejected" if candidate and candidate[1] == direct[1] else strict
     signatures = {product_exception_signature(o) for o in observations}
     reference = {product_exception_signature(o, wrapped=True) for o in witness}
     if len(signatures) == 1 and None not in signatures and signatures == reference:

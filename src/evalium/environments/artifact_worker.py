@@ -3,6 +3,7 @@
 import hashlib
 import importlib.machinery
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -11,7 +12,13 @@ import tarfile
 import tempfile
 
 
-def matches_revision(root, revision):
+def _blob_matches(data, expected):
+    header = b"blob " + str(len(data)).encode() + b"\0"
+    digest = hashlib.sha1 if len(expected) == 40 else hashlib.sha256
+    return digest(header + data).hexdigest().encode() == expected
+
+
+def matches_revision(root, revision, metadata=None):
     listing = subprocess.check_output(["git", "ls-tree", "-r", "-z", revision], cwd=str(root))
     tracked = set()
     for row in listing.split(b"\0"):
@@ -28,21 +35,25 @@ def matches_revision(root, revision):
             data = path.read_bytes()
         else:
             return None
-        header = b"blob " + str(len(data)).encode() + b"\0"
-        digest = hashlib.sha1 if len(expected) == 40 else hashlib.sha256
-        if digest(header + data).hexdigest().encode() != expected:
-            return None
+        if not _blob_matches(data, expected):
+            # Some official builds pin the first build requirement in place.
+            # Verify every byte against the Git blob after undoing only that pin.
+            match = re.match(br'\A\[build-system\]\s+requires\s*=\s*\[\s*"setuptools(==[0-9]+(?:\.[0-9]+)*)"', data)
+            if (metadata is None or name != b"pyproject.toml" or mode != b"100644" or not match
+                    or not _blob_matches(data[:match.start(1)] + data[match.end(1):], expected)):
+                return None
+            metadata["evalium.build_pin"] = "setuptools" + match.group(1).decode()
         tracked.add(path.relative_to(root))
     return tracked
 
 
-def export(root, package, tracked):
+def export(root, package, tracked, metadata=None):
     package_dir = root / package
     if package_dir.resolve() != package_dir or not package_dir.is_dir():
         return
     suffixes = importlib.machinery.EXTENSION_SUFFIXES
-    generated_version = Path("lib/matplotlib/_version.py")
-    with tarfile.open(fileobj=sys.stdout.buffer, mode="w|") as archive:
+    generated_version = Path(package) / "_version.py"
+    with tarfile.open(fileobj=sys.stdout.buffer, mode="w|", format=tarfile.PAX_FORMAT, pax_headers=metadata) as archive:
         for path in sorted(package_dir.rglob("*")):
             relative = path.relative_to(root)
             name = path.name.partition(".")[0]
@@ -57,11 +68,12 @@ def main():
     package, revision = sys.argv[1:]
     if revision:
         root = Path("/testbed")
-        tracked = matches_revision(root, revision)
+        metadata = {}
+        tracked = matches_revision(root, revision, metadata)
         if tracked is None:
             # Signal that the image's files cannot be attributed to this revision.
             sys.exit(3)
-        export(root, package, tracked)
+        export(root, package, tracked, metadata)
     else:
         with tempfile.TemporaryDirectory(prefix="evalium-build-") as temp:
             root = Path(temp) / "source"

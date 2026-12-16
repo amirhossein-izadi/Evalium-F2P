@@ -4,6 +4,7 @@ import re
 import shlex
 from pathlib import PurePosixPath
 
+from .environments.project_config import pytest_settings
 from .environments.swebench import require_swebench
 from .native_runner.recipes import COMMAND_FAMILIES, FUNCTION_RUNNERS, REPOSITORY_FAMILIES
 
@@ -109,6 +110,8 @@ def retarget(panel, target):
 def proposals(row, base, limit=5):
     paths = (p.relative_to(base).as_posix() for p in base.rglob("*.py") if p.is_file() and not p.is_symlink())
     family, command, env = runner(row)
+    if family == "pytest":
+        options, env = pytest_settings(base, command[1:], env)
     panel = []
     for path in rank_files(row, paths)[:30]:
         try:
@@ -119,7 +122,7 @@ def proposals(row, base, limit=5):
         for target in candidates[:2]:
             parts = target.split("::")
             if family == "pytest":
-                value = {"pytest": [target], "options": command[1:]}
+                value = {"pytest": [target], "options": options}
             elif family == "django":
                 label = ".".join([path.removeprefix("tests/")[:-3].replace("/", "."), *parts[1:]])
                 value = {"command": [TESTBED_PYTHON, *command, label], "family": family,

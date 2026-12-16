@@ -6,7 +6,7 @@ from fractions import Fraction
 from pathlib import Path
 
 from .case import sha
-from .discrimination.outcomes import outcome, variant_outcome
+from .discrimination.outcomes import variant_outcome, witness_outcome
 from .discrimination.scoring import candidate_reference
 from .study import read_frozen
 
@@ -53,8 +53,17 @@ def compare_panel(panel, report, model, arm_pair=ARMS):
         if (calibration.get("status") != "calibrated" or not witness_reference.get("behavioral_candidate")
                 or not witness_reference.get("p2p", {}).get("passed")
                 or calibration.get("preexisting_panel", {}).get("status") != "passed"
-                or len(witness) != PANEL_REPETITIONS or outcome(witness, witness_test) != expected):
+                or len(witness) != PANEL_REPETITIONS
+                or witness_outcome(witness, witness_test, witness_reference) != expected):
             return "inconclusive"
+        if ("confirmation_sha256" in report or "confirmation_reference" in report
+                or "confirmation" in calibration or str(report.get("scoring_protocol")).startswith("shared-origin-two-witness-")):
+            confirmation = report.get("confirmation_reference") or {}
+            selector, eligible = candidate_reference(confirmation)
+            extra = calibration.get("confirmation", [])
+            if (not report.get("confirmation_sha256") or not eligible or len(extra) != PANEL_REPETITIONS
+                    or witness_outcome(extra, selector, confirmation) != expected):
+                return "inconclusive"
         observations = candidate["variants"].get(variant, {}).get("observations", [])
         if len(observations) != PANEL_REPETITIONS:
             return "inconclusive"

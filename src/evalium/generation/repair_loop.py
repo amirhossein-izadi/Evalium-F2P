@@ -47,11 +47,7 @@ def repair_prompt(step, *, restore=None):
             parts.extend(guidance(step, adaptive))
         elif "joint" in step:
             joint = step["joint"]
-            # joint_hint matches the full statement span, including a traceback
-            # pointing inside a multi-line assertion.
-            recheck = "observable" in step and "joint_mode" not in step
-            pair = "recheck" if recheck else "pair"
-            for key, rule in (("check", pair), ("defaults", "defaults"), ("before_failure", "earlier"),
+            for key, rule in (("check", "pair"), ("defaults", "defaults"), ("before_failure", "earlier"),
                               ("related", "related"), ("changed_from_first", "changed")):
                 if joint.get(key):
                     parts.append(rules[rule].format(**joint))

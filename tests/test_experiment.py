@@ -162,3 +162,39 @@ class ExperimentTests(unittest.TestCase):
             path.write_text(MANIFEST.replace("fake-two", "fake-one"))
             with self.assertRaisesRegex(ValueError, "unique"):
                 load_experiment(path)
+
+
+def test_fixed_joint_profile_pins_the_expanded_configuration(tmp_path):
+    from evalium.benchmark import generation_arms
+    from evalium.experiment.manifest import Experiment
+
+    path = tmp_path / "experiment.toml"
+    path.write_text(MANIFEST.replace('contrast = "disagreement"', 'writer_profile = "fixed-joint-v1"'))
+    plan, _, frozen = load_experiment(path)
+    assert plan.calls_per_stage == 3 and plan.feedback_policy == "structured"
+    assert plan.draft_access_context == "grounded_v3"
+    assert plan.refinement_protocol == "matched" and plan.contrast == "off"
+    assert not plan.judge
+    assert generation_arms(refinement_protocol=plan.refinement_protocol,
+                           writer_interventions=plan.writer_interventions) == ["baseline", "guided"]
+    assert "joint_repair" in plan.writer_interventions
+    assert not {"adaptive_joint_repair", "branch_repair", "focused_refinement"} & set(plan.writer_interventions)
+    assert frozen["writer_interventions"] == plan.writer_interventions
+    assert "joint_repair.toml" in frozen["prompts"]["asset_sha256"]
+    assert Experiment.model_validate(plan.model_dump()) == plan
+    path.write_text("calls_per_stage = 7\n" + path.read_text())
+    assert load_experiment(path)[0].calls_per_stage == 7
+    path.write_text(MANIFEST)
+    legacy, _, legacy_manifest = load_experiment(path)
+    assert not legacy.writer_interventions and "writer_interventions" not in legacy_manifest
+
+
+def test_fixed_joint_profile_rejects_conflicting_or_unknown_options(tmp_path):
+    import pytest
+
+    path = tmp_path / "experiment.toml"
+    for header in ('writer_profile = "other"', 'writer_profile = "fixed-joint-v1"',
+                   'writer_profile = "fixed-joint-v1"\nwriter_interventions = []'):
+        path.write_text(header + "\n" + MANIFEST)
+        with pytest.raises(ValueError, match="writer_profile"):
+            load_experiment(path)
