@@ -11,6 +11,7 @@ from pathlib import Path
 
 from .case import Instance, available_cases, prepare, sha
 from .coverage import stable_coverage
+from .environments.evidence import replay_options
 from .images import reported_image_pin
 from .observability import span
 from .sandbox import Sandbox, reference_verdict
@@ -108,12 +109,14 @@ def coverage_summary(generated: dict, developer: dict):
 
 
 @contextmanager
-def comparison_sandbox(instance_id, cache, image, official, *, pinned=None, source="published"):
+def comparison_sandbox(instance_id, cache, image, official, *, pinned=None, source="published", reports=()):
     if official:
         from .verified import load_public, prepare_verified
         public, = load_public(cache, [instance_id])
         with prepare_verified(cache, public, pinned=pinned, source=source) as (_, sandbox, options):
-            yield sandbox, (options[0] if options else {})
+            options = replay_options(sandbox, options, reports)
+            sandbox.native_panel = options[0] if options else None
+            yield sandbox, sandbox.native_panel or {}
     else:
         with prepare(cache, Instance.load(instance_id)) as case:
             yield Sandbox(case, image), {"pytest": case.instance.panel, "options": []}
@@ -270,7 +273,8 @@ def _compare_original(frozen, rows, original, cache, image, official):
         for (_, source), matches in groups.items():
             matched, reports = zip(*matches, strict=True)
             pinned = reported_image_pin(reports) if official else None
-            with comparison_sandbox(instance_id, cache, image, official, pinned=pinned, source=source) as (sandbox, native):
+            with comparison_sandbox(instance_id, cache, image, official, pinned=pinned,
+                                    source=source, reports=reports) as (sandbox, native):
                 from .sandbox import replay_deadline
 
                 replay_deadline(sandbox, reports)

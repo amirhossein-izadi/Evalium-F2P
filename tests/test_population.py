@@ -69,6 +69,18 @@ def test_equal_counts_on_different_lines_are_not_comparable(tmp_path):
     assert summarize(tmp_path)["comparisons"][0]["comparable_coverage_pairs"] == 0
 
 
+def test_model_pairing_checks_preflight_identity_even_for_same_image_and_panel(tmp_path):
+    path = fixture(tmp_path)
+    record = json.loads(path.read_bytes())
+    write_json(path, dict(record, preflight_sha256="a" * 64))
+    first = summarize(tmp_path)
+    write_json(path, dict(record, preflight_sha256="b" * 64))
+    second = summarize(tmp_path)
+    for result in compare_models({"a": first, "b": second}):
+        assert result["counts"]["incomparable_environment"] == 1
+        assert result["all_assigned_delivery"]["assigned"] == 3
+
+
 def test_model_pairing_rejects_duplicate_rows_and_mismatched_environment(tmp_path):
     path = fixture(tmp_path)
     study = summarize(tmp_path)

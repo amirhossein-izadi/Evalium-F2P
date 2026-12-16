@@ -9,8 +9,8 @@ from .generation.diagnostics import INTERRUPTED_FORKS
 
 _UNPAID_PHASES = {"prepare_environment", "preflight", "control"}
 _RUNNER_FAILURES = {"timeout", "runner_error"}
-# Native stream separation can change P2P verdicts independently of the writer.
-EVIDENCE_SCHEMA = 14
+# Snapshot build inputs and deterministic P2P selection affect measured outcomes.
+EVIDENCE_SCHEMA = 15
 _generation_boundary = ContextVar("evalium_generation_boundary", default=None)
 
 

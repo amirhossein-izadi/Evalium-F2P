@@ -12,7 +12,9 @@ def build_parser():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cache", type=Path, default=Path(".evalium-cache"),
                         help="Share between workers. Evalium trims its own published Docker images "
-                             "under disk pressure (EVALIUM_IMAGE_MIN_FREE_GIB=16, 0 disables).")
+                             "under disk pressure (EVALIUM_IMAGE_MIN_FREE_GIB=16, 0 disables). "
+                             "Optional EVALIUM_BUILD_DEPS_FILE points to a trusted JSON lock of "
+                             "build wheels and source cache entries by repository (URL + SHA-256).")
     parser.add_argument("--image", default=IMAGE)
     parser.add_argument("--instance", choices=available_cases(), default=INSTANCE)
     parser.add_argument("--output", type=Path)

@@ -16,6 +16,8 @@ from .cache import digest, file_lock
 from .case import sha
 from .sandbox import configure_deadline, execution_timeout
 from .cohort import EVIDENCE_SCHEMA, delivered, protocol_revision, track_generation
+from .environments.build_inputs import lock_identity
+from .environments.evidence import environment_digest
 from .environments.swebench import require_swebench
 from .environments.verified import (
     DATASET_REVISION,
@@ -101,7 +103,8 @@ def evaluate_instance(args, row, case_dir, provider, control):
                 record["panel_attempts"].append({"panel": option, "observations": observations})
                 checkpoint()
                 if all(r["status"] == "passed" for r in observations):
-                    record.update(status="ready", preflight=observations, panel=option)
+                    record.update(status="ready", preflight=observations, panel=option,
+                                  preflight_sha256=environment_digest(sandbox, option))
                     break
             if record["status"] == "ready" and args.control:
                 candidate = control
@@ -116,7 +119,8 @@ def evaluate_instance(args, row, case_dir, provider, control):
                 checkpoint()
                 provenance = {
                     key: record[key] for key in (
-                        "instance", "dataset_revision", "base_commit", "patch_sha256", "image", "image_id", "image_source"
+                        "instance", "dataset_revision", "base_commit", "patch_sha256", "image", "image_id",
+                        "image_source", "preflight_sha256"
                     )
                 }
                 if "sandbox_timeout_seconds" in record:
@@ -227,6 +231,7 @@ def verified(args, output, *, schedule=None):
         spec["review_protocol"]["shared_repair_call_limit"] = 1
         spec["review_protocol"]["repair_within_draft_limit"] = True
     spec["image_source"] = getattr(args, "image_source", "published")
+    spec.update(lock_identity())
     spec["sandbox"] = {"network": "none", "read_only": True, "user": "65534:65534",
                        "memory_limit": "256m", "cpus": 1, "pids_limit": 64,
                        "timeout_seconds": execution_timeout(getattr(args, "sandbox_timeout_seconds", None)),
@@ -241,7 +246,8 @@ def verified(args, output, *, schedule=None):
         manifest_path = output / "cohort.json"
         previous = json.loads(manifest_path.read_text()) if args.resume else {}
         if args.resume and (
-            previous.get("feedback_policy") != feedback_policy
+            previous.get("build_inputs_sha256") != spec.get("build_inputs_sha256")
+            or previous.get("feedback_policy") != feedback_policy
             or previous.get("draft_access_context", False) != draft_access
             or previous.get("writer_interventions", []) != interventions
             or any(previous.get(k, "published" if k == "image_source" else None) != v for k, v in spec.items())

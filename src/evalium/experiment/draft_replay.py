@@ -66,7 +66,9 @@ def replay_interrupted_draft(directory: Path, cache: Path) -> dict:
         raise ValueError("Draft replay revision mismatch")
     with prepare_verified(cache, public, source=record["image_source"], policy="cached",
                           pinned=reported_image_pin([record])) as (_, box, options):
-        if box.image != record["image_id"] or record["panel"] not in options:
+        from ..environments.evidence import replay_options
+
+        if box.image != record["image_id"] or record["panel"] not in replay_options(box, options, [record]):
             raise ValueError("Draft replay environment mismatch")
         replay_deadline(box, [record])
         box.native_panel = record["panel"]

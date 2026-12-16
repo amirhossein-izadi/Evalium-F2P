@@ -283,6 +283,7 @@ def replay_panel(args, evaluate=None, *, instance_id=None):
         developer, = pq.read_table(args.developer_dataset, columns=["instance_id", "test_patch", "FAIL_TO_PASS"],
                                    filters=[("instance_id", "=", instance_id)]).to_pylist()
     if args.official:
+        from ..environments.evidence import replay_options
         from ..verified import load_public, prepare_verified
         row, = load_public(args.cache, [instance_id])
         reports = [json.loads((args.frozen / entry["report"]).read_bytes()) for entry in matching]
@@ -295,7 +296,7 @@ def replay_panel(args, evaluate=None, *, instance_id=None):
             from ..sandbox import replay_deadline
 
             replay_deadline(sandbox, reports)
-            for option in options:
+            for option in replay_options(sandbox, options, reports):
                 sandbox.native_panel = option
                 if all(sandbox.observe(side, b"", "panel")["status"] == "passed" for side in ("base", "head")):
                     break

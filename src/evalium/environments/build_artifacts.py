@@ -7,7 +7,8 @@ import tarfile
 
 from ..cache import digest, materialize
 from ..case import sha
-from .project_config import native_package
+from .build_inputs import build_inputs, build_lock
+from .project_config import discovered_sibling, native_package
 
 PACKAGES = {"scikit-learn/scikit-learn": "sklearn", "matplotlib/matplotlib": "lib/matplotlib"}
 BUILD_MODULES = {"setup.py", "setupext.py", "__init__.py", "_version.py", "_build_utils.py"}
@@ -48,12 +49,22 @@ def _reuse_on_head(base, head, patch, package, artifacts):
         if len(fields) != 3 or not fields[2] or b"-" in fields[:2]:
             return False
         path = PurePosixPath(fields[2].decode())
-        if (not path.is_relative_to(package) or ".." in path.parts or path.suffix != ".py"
+        if (path.is_absolute() or ".." in path.parts or path.suffix != ".py"
                 or path.name in BUILD_MODULES or path in extensions or "_build_utils" in path.parts):
             return False
         before, after = base / path, head / path
-        if not (before.is_file() and after.is_file()) or before.is_symlink() or after.is_symlink():
+        if any(p.resolve() != root.resolve() / path or not p.is_file()
+               for root, p in ((base, before), (head, after))):
             return False
+        if not path.is_relative_to(package):
+            if not discovered_sibling(base, package, path):
+                return False
+            # Sibling native artifacts aren't included in the main package export.
+            sibling = base.joinpath(*path.parts[:2])
+            if any(p.suffix in {".pyx", ".pxd", ".pxi", ".so", ".c", ".cpp", ".h", ".rs"}
+                   or p.name in {"setup.py", "meson.build", "CMakeLists.txt"} or p.is_symlink()
+                   for p in sibling.rglob("*")):
+                return False
         if any(b"cython" in p.read_bytes().lower() for p in (before, after)):
             return False
     return bool(changes)
@@ -64,14 +75,20 @@ def provision_artifacts(cache, image_run, image, python, repo, revision, base, h
     if package is None:
         return None
     worker = WORKER.read_text()
+    locked = build_lock().get(repo, {})
+
     def archive(snapshot, source_revision, source_digest):
-        key = sha(json.dumps([image, package, source_revision, source_digest, sha(worker.encode())]).encode())
+        key = sha(json.dumps([image, package, source_revision, source_digest, sha(worker.encode()),
+                              locked if not source_revision else {}], sort_keys=True).encode())
 
         def export(stream):
-            mounts = () if source_revision else ((snapshot, "/build-source"),)
-            image_run(image, python, "-c", worker, package, source_revision,
-                      mounts=mounts, timeout=900 if mounts else 120, stdout=stream,
-                      stderr=subprocess.PIPE)
+            cmd = (image, python, "-c", worker, package, source_revision)
+            if source_revision:
+                image_run(*cmd, mounts=(), timeout=120, stdout=stream, stderr=subprocess.PIPE)
+                return
+            with build_inputs(cache, image_run, image, python, package, base, locked) as inputs:
+                image_run(*cmd, mounts=((snapshot, "/build-source"), *inputs), timeout=900,
+                          stdout=stream, stderr=subprocess.PIPE)
 
         return materialize(cache / "build-artifacts" / (key + ".tar"), export)
 
@@ -79,8 +96,11 @@ def provision_artifacts(cache, image_run, image, python, repo, revision, base, h
         try:
             return archive(snapshot, "", source_digest)
         except subprocess.CalledProcessError as exc:
-            detail = (exc.stderr or b"").decode(errors="replace").strip().splitlines()[-1:]
-            raise ValueError(f"Build artifacts could not be rebuilt for {repo}: {' '.join(detail)[-300:]}") from exc
+            lines = (exc.stderr or b"").decode(errors="replace").strip().splitlines()
+            cause = next((s for s in reversed(lines) if "error:" in s.lower()
+                          and "CalledProcessError" not in s), lines[-1] if lines else "unknown build error")
+            raise ValueError(f"Offline build failed for {repo}: {cause[:500]}. "
+                             "Check pinned dependencies in EVALIUM_BUILD_DEPS_FILE.") from exc
 
     try:
         base_archive, base_hit = archive(base, revision, revision)
@@ -111,7 +131,16 @@ def provision_artifacts(cache, image_run, image, python, repo, revision, base, h
     head_paths = _overlay(head_archive, head, package)
     if not any(path.suffix == ".so" for path in head_paths):
         raise ValueError(f"No native build artifacts produced for {repo} head")
-    return {
-        "base": {"source": base_source, "sha256": digest(base_archive), "files": len(base_paths), "cache_hit": base_hit},
-        "head": {"source": head_source, "sha256": digest(head_archive), "files": len(head_paths), "cache_hit": head_hit},
-    }
+
+    def receipt(source, file, paths, hit):
+        result = {"source": source, "sha256": digest(file), "files": len(paths), "cache_hit": hit}
+        if source == "revision_build":
+            with tarfile.open(file) as bundle:
+                result["build_inputs"] = {k: v for k, v in bundle.pax_headers.items()
+                                          if k in {"evalium.cache_inputs", "evalium.eggs", "evalium.wheels"}}
+            result["pinned_inputs"] = {name: spec["sha256"] for name, spec in locked.items()}
+        return result
+
+    return {"base": receipt(base_source, base_archive, base_paths, base_hit),
+            "head": receipt(head_source, head_archive, head_paths, head_hit),
+            "reused_base_on_head": base_archive == head_archive}

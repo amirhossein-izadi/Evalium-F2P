@@ -22,6 +22,7 @@ _MATCHED_SETTINGS = (
     ("writer_settings", "Model comparison requires matching writer settings"),
     ("sandbox", "Model comparison requires matching sandbox settings"),
     ("image_source", "Model comparison requires matching image sources"),
+    ("build_inputs_sha256", "Model comparison requires matching build dependency locks"),
     ("dataset_revision", "Model comparison requires matching dataset revisions"),
 )
 
@@ -113,7 +114,7 @@ def compare_models(models):
                     cells["missing_or_unevaluated"] += 1
                     continue
                 if not row.get("image_id") or any(row.get(k) != partner.get(k) for k in (
-                        "image_id", "base_commit", "patch_sha256", "panel")):
+                        "image_id", "base_commit", "patch_sha256", "panel", "preflight_sha256")):
                     cells["incomparable_environment"] += 1
                     continue
                 pairs.append((a, b))

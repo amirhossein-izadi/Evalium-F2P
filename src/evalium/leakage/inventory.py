@@ -196,6 +196,7 @@ def _inventory(root):
         if (cohort["model"] != model["model"] or cohort["instances"] != instances
                 or cohort["arms"] != arms
                 or cohort.get("evidence_schema") != manifest.get("evidence_schema")
+                or cohort.get("build_inputs_sha256") != manifest.get("build_inputs_sha256")
                 or cohort.get("prompts") != _writer_prompts(manifest)
                 or cohort.get("draft_access_context") != manifest.get("draft_access_context")
                 or cohort.get("feedback_policy") != manifest.get("feedback_policy")

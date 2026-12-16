@@ -116,7 +116,7 @@ def summarize(root: Path):
         statuses[status] += 1
         row = {"instance": instance, "issue_has_python_test_definition": record.get("issue_has_python_test_definition"),
                "base_commit": record.get("base_commit"), "patch_sha256": record.get("patch_sha256"),
-               "panel": record.get("panel"),
+               "panel": record.get("panel"), "preflight_sha256": record.get("preflight_sha256"),
                "infrastructure_status": status, "phase": phase, "image_id": record.get("image_id"),
                "error_type": record.get("error_type"), "seconds": record.get("seconds"), "arms": {}}
         if "conversation_cause" in record:

@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from ..case import sha
 from ..cohort import EVIDENCE_SCHEMA, protocol_revision
+from ..environments.build_inputs import lock_identity
 from ..environments.verified import DATASET_REVISION
 from ..generation.access_context import DraftAccess
 from ..generation.interventions import WriterIntervention, validate_draft_policy
@@ -188,6 +189,7 @@ def load_experiment(path):
         panels[instance] = (panel, sha(raw))
     revision = protocol_revision(plan.refinement_protocol, any(m.writer_settings for m in plan.models))
     manifest.update(
+        **lock_identity(),
         protocol_revision=revision,
         evidence_schema=EVIDENCE_SCHEMA,
         dataset_revision=DATASET_REVISION,

@@ -59,11 +59,12 @@ def backfill(root: Path, instance: str, cache: Path, output: Path):
     records = _failed_records(root, instance, labels, public, _load(root / "images.json")[instance])
     original, = developer_rows(cache / "verified.parquet", [instance])
     with prepare_verified(cache, public, pinned=reported_image_pin(records)) as (_, sandbox, options):
+        from .environments.evidence import replay_options
         from .sandbox import replay_deadline
 
         replay_deadline(sandbox, records)
         panel = records[0]["panel"]
-        if panel not in options or sandbox.image != records[0]["image_id"]:
+        if panel not in replay_options(sandbox, options, records) or sandbox.image != records[0]["image_id"]:
             raise ValueError("Cannot reproduce recorded image and preflight panel")
         sandbox.native_panel = panel
         comparison = compare_instance(frozen, (), original, sandbox, panel)

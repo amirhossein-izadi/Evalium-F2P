@@ -1,6 +1,8 @@
 """Read only base checkout metadata needed for isolated builds and tests."""
 
+import ast
 import configparser
+from fnmatch import fnmatchcase
 import re
 import shlex
 import tomllib
@@ -30,6 +32,51 @@ def _get(mapping, *path):
             return None
         mapping = mapping.get(name)
     return mapping
+
+
+def discovered_sibling(root, package, path):
+    """Require a common, explicit package discovery root. Never run setup.py."""
+    parent = PurePosixPath(package).parent
+    if parent.as_posix() not in {"lib", "src"} or not path.is_relative_to(parent):
+        return False
+    names = path.parent.relative_to(parent).parts
+    if not names or not all(n.isidentifier() for n in names):
+        return False
+    try:
+        tree = ast.parse(_read(root, "setup.py"))
+    except (SyntaxError, ValueError, RecursionError):
+        return False
+    calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)
+             and n.func.id == "setup"]
+    if len(calls) != 1:
+        return False
+    fields = {kw.arg: kw.value for kw in calls[0].keywords}
+    discovery = fields.get("packages")
+    if not isinstance(discovery, ast.Call) or not isinstance(discovery.func, ast.Name):
+        return False
+    finder = discovery.func.id
+    if finder not in {"find_packages", "find_namespace_packages"}:
+        return False
+    try:
+        options = {kw.arg: ast.literal_eval(kw.value) for kw in discovery.keywords}
+        if len(discovery.args) == 1 and "where" not in options:
+            options["where"] = ast.literal_eval(discovery.args[0])
+        elif discovery.args:
+            return False
+        if (ast.literal_eval(fields["package_dir"]) != {"": str(parent)}
+                or options.pop("where", None) != str(parent) or options.keys() - {"include", "exclude"}):
+            return False
+    except (KeyError, ValueError, TypeError, RecursionError):
+        return False
+    for patterns in options.values():
+        if not isinstance(patterns, (list, tuple)) or not all(isinstance(p, str) for p in patterns):
+            return False
+    for i in range(1, len(names) + 1):
+        if finder == "find_packages" and not (root / parent.joinpath(*names[:i]) / "__init__.py").is_file():
+            return False
+        if any(fnmatchcase(".".join(names[:i]), p) for p in options.get("exclude", ())):
+            return False
+    return any(fnmatchcase(".".join(names), p) for p in options.get("include", ("*",)))
 
 
 def native_package(root):

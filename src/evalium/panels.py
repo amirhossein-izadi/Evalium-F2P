@@ -2,6 +2,7 @@
 import ast
 import re
 import shlex
+from itertools import islice
 from pathlib import PurePosixPath
 
 from .environments.project_config import pytest_settings
@@ -107,19 +108,47 @@ def retarget(panel, target):
     return None
 
 
+def _unique_keywords(targets):
+    """Exclude ambiguous substring filters from native file-runner proposals."""
+    names = [t.split("::")[-1] for t in targets]
+    for i, target in enumerate(targets):
+        if target.count("::") == 1 and not any(names[i] in n for j, n in enumerate(names) if i != j):
+            yield target
+
+
+def _panel_files(row, paths):
+    """Prefer exact package-local tests in diff order, then use lexical rank.
+
+    Token overlap alone overweights long paths in multi-package patches.
+    Keep the independent writer retrieval ranking unchanged.
+    """
+    exact = {}
+    for path in re.findall(r"^\+\+\+ b/(.+\.py)$", row["patch"], re.M):
+        module = PurePosixPath(path)
+        for name in (f"test_{module.name}", f"{module.stem}_test.py"):
+            for folder in (module.parent / "tests", module.parent):
+                exact.setdefault(str(folder / name), len(exact))
+    return sorted(rank_files(row, paths), key=lambda p: exact.get(p, len(exact)))
+
+
 def proposals(row, base, limit=5):
     paths = (p.relative_to(base).as_posix() for p in base.rglob("*.py") if p.is_file() and not p.is_symlink())
     family, command, env = runner(row)
     if family == "pytest":
         options, env = pytest_settings(base, command[1:], env)
     panel = []
-    for path in rank_files(row, paths)[:30]:
+    alternates = []
+    for path in _panel_files(row, paths)[:30]:
         try:
             source = (base / path).read_text()
         except UnicodeError:
             continue
         candidates = selectors(path, source, row)
-        for target in candidates[:2]:
+        if family in FUNCTION_RUNNERS:
+            # Native -k filters match substrings. Never credit a passing sibling
+            # for a skipped or missing test, or inadvertently run a second case.
+            candidates = _unique_keywords(candidates)
+        for index, target in enumerate(islice(candidates, 2)):
             parts = target.split("::")
             if family == "pytest":
                 value = {"pytest": [target], "options": options}
@@ -131,7 +160,9 @@ def proposals(row, base, limit=5):
                 value = {"command": [TESTBED_PYTHON, *command, path, "-k", parts[-1]], "family": family}
             else:
                 value = {"command": [TESTBED_PYTHON, "-m", *command, target], "family": family}
-            panel.append({"target": target, "env": env, **value})
+            # A broken import or an incompatible fixture often affects a whole
+            # file. Try distinct ranked files before taking a second test per file.
+            (alternates if index else panel).append({"target": target, "env": env, **value})
             if len(panel) == limit:
                 return panel
-    return panel
+    return (panel + alternates)[:limit]

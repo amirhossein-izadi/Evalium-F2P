@@ -47,6 +47,39 @@ def matches_revision(root, revision, metadata=None):
     return tracked
 
 
+def prepare_dependencies(root, temp, inputs=Path("/build-inputs"), testbed=Path("/testbed")):
+    """Seed a private build directory. Nothing here is installed into the test interpreter."""
+    env = dict(os.environ, PIP_NO_INDEX="1", PIP_DISABLE_PIP_VERSION_CHECK="1")
+    metadata = {}
+    if (inputs / "cache").is_dir():
+        cache = Path(temp) / "cache"
+        shutil.copytree(str(inputs / "cache"), str(cache))
+        env["XDG_CACHE_HOME"] = str(cache)
+        metadata["evalium.cache_inputs"] = ",".join(sorted(p.name for p in cache.glob("*/*")))
+    wheels = sorted((inputs / "wheels").glob("*.whl"))
+    if wheels:
+        target = str(Path(temp) / "dependencies")
+        subprocess.run([sys.executable, "-m", "pip", "--isolated", "install", "--no-index",
+                        "--no-deps", "--no-compile", "--target", target] + [str(w) for w in wheels],
+                       cwd=temp, stdout=sys.stderr, check=True, env=env)
+        env["PYTHONPATH"] = target
+        metadata["evalium.wheels"] = ",".join(w.name for w in wheels)
+    # Older setuptools builds keep resolved setup_requires here, outside Git.
+    # Do not merge into (or follow a symlink from) a checkout-supplied directory.
+    eggs = testbed / ".eggs"
+    dest = root / ".eggs"
+    if not os.path.lexists(str(dest)) and eggs.is_dir() and eggs.resolve() == eggs:
+        copied = []
+        for egg in sorted(eggs.glob("*.egg")):
+            if egg.is_symlink() or not egg.is_dir() or any(p.is_symlink() for p in egg.rglob("*")):
+                continue
+            shutil.copytree(str(egg), str(dest / egg.name))
+            copied.append(egg.name)
+        if copied:
+            metadata["evalium.eggs"] = ",".join(copied)
+    return env, metadata
+
+
 def export(root, package, tracked, metadata=None):
     package_dir = root / package
     if package_dir.resolve() != package_dir or not package_dir.is_dir():
@@ -78,9 +111,10 @@ def main():
         with tempfile.TemporaryDirectory(prefix="evalium-build-") as temp:
             root = Path(temp) / "source"
             shutil.copytree("/build-source", str(root), symlinks=True)
+            env, metadata = prepare_dependencies(root, temp)
             subprocess.run([sys.executable, "setup.py", "build_ext", "--inplace"],
-                           cwd=str(root), stdout=sys.stderr, check=True)
-            export(root, package, set())
+                           cwd=str(root), stdout=sys.stderr, check=True, env=env)
+            export(root, package, set(), metadata)
 
 
 if __name__ == "__main__":
