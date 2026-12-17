@@ -8,6 +8,12 @@ EXTRA_ARMS = ("guided_refresh", "guided_assertions")
 
 
 def validate_trial(flags, protocol, arms):
+    scenarios = {"scenario_extension", "preserve_on_gain"}.intersection(flags)
+    if scenarios and (
+        len(scenarios) != 1 or protocol != "matched" or set(arms) != {"baseline", "guided"} or len(arms) != 2
+        or {"paired_refinement", "check_test", "paired_focus", "coverage_context"}.intersection(flags)
+    ):
+        raise ValueError("Choose only one of scenario_extension and preserve_on_gain, with matched baseline/guided only")
     if "paired_refinement" not in flags:
         if set(EXTRA_ARMS).intersection(arms):
             raise ValueError("Experimental forks require paired_refinement")

@@ -108,6 +108,12 @@ class Result(unittest.TestResult):
                       detail=self._exc_info_to_string(err, test)[-3500:], **exception_fields(err[1]))
         if in_body and operands:
             record["assertion_operands"] = operands
+        if in_body and status == "assertion_failure":
+            # Keep the outer call site for replay matching. The independent
+            # assertion diagnostic needs the check inside the helper instead.
+            site = next(f.lineno for f in reversed(frames) if f.filename == self.candidate)
+            if site != record["test_line"]:
+                record["assertion_line"] = site
         return record
 
 
@@ -133,6 +139,7 @@ def run_suite(suite, candidate, body_context, *, diagnose=False):
         # Store one readable representative trace and the exact identity of all
         # failures. Replay matching compares the digest across base/variant runs.
         failure = cases[0].copy()
+        failure.pop("assertion_line", None)  # A representative may cover multiple checks.
         lines = {case["test_line"] for case in cases}
         failure.update(test_line=next(iter(lines)) if len(lines) == 1 else None,
                        subtest_failure_digest=digest, subtest_failure_count=len(keys),

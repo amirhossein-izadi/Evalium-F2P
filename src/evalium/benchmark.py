@@ -93,10 +93,11 @@ def generation_arms(*, contrast=False, judge=False, refinement_protocol="legacy"
         arms.append("guided_context")
     if "paired_focus" in writer_interventions:
         arms.append("guided_focused")
-    if "paired_refinement" in writer_interventions:
+    if {"scenario_extension", "preserve_on_gain", "paired_refinement"}.intersection(writer_interventions):
         from .generation.refinement_trial import EXTRA_ARMS, validate_trial
 
-        arms.extend(EXTRA_ARMS)
+        if "paired_refinement" in writer_interventions:
+            arms.extend(EXTRA_ARMS)
         validate_trial(writer_interventions, refinement_protocol, arms)
     return arms
 

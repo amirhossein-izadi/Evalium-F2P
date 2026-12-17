@@ -50,6 +50,7 @@ class SourceLineage:
     def __init__(self):
         self._reads = {}
         self._submissions = {}
+        self._sources = {}
         self._displays = defaultdict(list)
         self._responses = {}
         self._proofs = None
@@ -69,7 +70,9 @@ class SourceLineage:
                 source = document["action"].get("source")
                 if isinstance(source, str):
                     # A later resubmission must never explain the original candidate.
-                    self._submissions.setdefault((trace, sha(source.encode())), location)
+                    digest = sha(source.encode())
+                    self._submissions.setdefault((trace, digest), location)
+                    self._sources[digest] = source
             return
 
         action_id = document.get("action_id")
@@ -93,28 +96,46 @@ class SourceLineage:
                 if isinstance(line, str) and line.strip()[:100] in developer_lines:
                     self._displays[trace, line.strip()].append((index, source, action.get("llm_response_id")))
 
-    def _target(self, case, artifact):
+    def _submission(self, stage, digest):
+        trace, turns = _submission_trace(stage, digest)
+        match = self._submissions.get((trace, digest))
+        if match and any(
+            turn["start_event_index"] <= match[1] < turn["start_event_index"] + turn["event_count"]
+            for turn in turns
+        ):
+            return match
+        return None
+
+    def _target(self, case, artifact, line):
         if location := _location(artifact):
             return location
         # Aggregate metadata has no single producer event. Leave such hits for review.
         if artifact.suffix != ".py" or artifact.parent.parent != case or artifact.is_symlink():
             return None
         try:
-            digest = sha(artifact.read_bytes())
-            trace, turns = _submission_trace(artifact.parent, digest)
-            match = self._submissions.get((trace, digest))
-            if match and any(
-                turn["start_event_index"] <= match[1] < turn["start_event_index"] + turn["event_count"]
-                for turn in turns
-            ):
-                return match
-            return None
-        except (OSError, TypeError, ValueError, KeyError, AttributeError):
+            data = artifact.read_bytes()
+            digest = sha(data)
+            stage = artifact.parent
+            screening = stage / "screening.json"
+            if stage.name != "draft" and screening.is_file():
+                for row in json.loads(screening.read_bytes()):
+                    if row["sha256"] != digest or not {"scenario_extension", "preserved_from"}.intersection(row):
+                        continue
+                    from .scenario import scenario_origin
+
+                    protocol = json.loads((stage / "protocol.json").read_bytes())
+                    inputs, origin = scenario_origin(data, row, protocol, self._sources, line)
+                    targets = [self._submission(stage, key) for key in inputs]
+                    return targets[origin] if all(targets) else None
+            return self._submission(stage, digest)
+        except (OSError, TypeError, ValueError, KeyError, AttributeError, SyntaxError, RecursionError):
             return None
 
     def explain(self, case: Path, cache: Path, artifact: Path, full_lines):
-        target = self._target(case, artifact)
-        if not target or not self._displays:
+        if not self._displays:
+            return []
+        targets = {line: self._target(case, artifact, line) for line in full_lines}
+        if not all(targets.values()):
             return []
         if self._proofs is None:
             displayed = defaultdict(set)
@@ -123,10 +144,10 @@ class SourceLineage:
                     displayed[source].add(line)
             self._proofs = corroborated_lines(case, cache, displayed, by_path=True)
 
-        trace, end = target
-        response = self._responses.get(target)
         result = []
-        for line in sorted(full_lines):
+        for line, target in sorted(targets.items()):
+            trace, end = target
+            response = self._responses.get(target)
             for index, source, read_response in self._displays.get((trace, line), ()):
                 # The read observation itself is public. Sibling calls within one
                 # assistant response cannot have consumed each other's output.

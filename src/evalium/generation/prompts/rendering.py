@@ -72,6 +72,10 @@ def shared_repair_guidance() -> str:
     return _assets("shared_repair.md").decode().strip()
 
 
+def scenario_extension_guidance():
+    return _assets("scenario_extension.md").decode().strip()
+
+
 def final_submission_guidance(remaining: int) -> str:
     return Template(_assets("final_submission.md").decode().strip()).substitute(remaining=remaining)
 
@@ -152,6 +156,8 @@ def prompt_manifest(profile: PromptProfile, refinement_protocol="legacy", judge=
         names.append("focused_refinement.md")
     if "paired_refinement" in writer_interventions:
         names.append("strengthen_assertions.md")
+    if "scenario_extension" in writer_interventions:
+        names.append("scenario_extension.md")
     if "isolated_assertions" in writer_interventions:
         names.append("isolated_assertions.md")
     if "final_submission" in writer_interventions:
@@ -217,6 +223,9 @@ def prompt_manifest(profile: PromptProfile, refinement_protocol="legacy", judge=
         "asset_sha256": {name: sha256(_assets(name)).hexdigest() for name in names},
         "writer_tool_sha256": writer_tool_digest(),
     }
+    if {"scenario_extension", "preserve_on_gain"}.intersection(writer_interventions):
+        module = files("evalium.generation").joinpath("scenario.py")
+        manifest["scenario_extension_sha256"] = sha256(module.read_bytes()).hexdigest()
     if "phased_draft" in writer_interventions:
         manifest["phase_only"] = "phase_only" in writer_interventions
         for option in ("post_plan_lookup", "reserve_plan_lookup", "negative_contract"):

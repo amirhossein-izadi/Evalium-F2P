@@ -69,6 +69,7 @@ def validate_draft_policy(flags, mode, calls):
 
 
 WriterIntervention = Literal[
+    "scenario_extension", "preserve_on_gain",
     "post_plan_lookup", "reserve_plan_lookup", "negative_contract",
     "stable_repair", "distinguishing_input", "contrast_assertions",
     "counterexample_plan", "adaptive_counterexample", "branch_counterexample", "stable_tools", "dynamic_tools",

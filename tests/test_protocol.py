@@ -49,6 +49,43 @@ class ProtocolTest(unittest.TestCase):
 @unittest.skipUnless(os.getenv("EVALIUM_DOCKER_TESTS") == "1" and shutil.which("docker"),
                      "Container integration is enabled with EVALIUM_DOCKER_TESTS=1")
 class FeedbackIntegrationTest(unittest.TestCase):
+    def test_extension_preserves_get_and_checks_post_before_selection(self):
+        from evalium.generation.final_selection import score_screened
+        from evalium.generation.selection import head_coverage
+
+        draft = (ROOT / "examples/requests-1142/test_bodyless_get.py").read_text()
+        post = '''import unittest
+from requests import Request
+class Post(unittest.TestCase):
+    def test_no_body(self):
+        post = Request("POST", "http://example.org/").prepare()
+        self.assertEqual(post.headers["Content-Length"], "0")
+'''
+        with tempfile.TemporaryDirectory() as tmp, prepare(
+            ROOT / ".evalium-cache", Instance.load("psf__requests-1142")
+        ) as snapshots:
+            box = Sandbox(snapshots, IMAGE)
+            stage = Path(tmp)
+            reviewer = CandidateReviewer(box, stage, guided=False)
+            reviewer(SubmitTest(behavior="Bodyless GET omits the header.", source=draft))
+            reviewer.scenario_anchor = draft.encode()
+            reviewer(SubmitTest(behavior="Bodyless POST sends zero length.", source=post))
+            anchor, combined = reviewer.attempts
+            selected, _ = select_candidate(reviewer.attempts, prefer_revision_on_tie=True)
+            self.assertIs(selected, combined)
+            self.assertLess(head_coverage(anchor)[1], head_coverage(combined)[1])
+            _, score = score_screened(box, stage, selected)
+            self.assertTrue(score["behavioral_candidate"] and score["p2p"]["passed"])
+            self.assertEqual(score["assertion_audit"]["status"], "base_passes_without_check")
+            wrong = stage / "wrong"
+            wrong.mkdir()
+            invalid = CandidateReviewer(box, wrong, guided=False)
+            invalid.attempts.append(anchor)
+            invalid.scenario_anchor = draft.encode()
+            invalid(SubmitTest(behavior="Deliberately wrong POST expectation.", source=post.replace('"0"', '"1"')))
+            self.assertFalse(invalid.attempts[-1]["behavioral_candidate"])
+            self.assertIs(select_candidate(invalid.attempts, prefer_revision_on_tie=True)[0], anchor)
+
     def test_partial_stdout_does_not_hide_the_worker_result(self):
         source = b"""import unittest
 class OutputTest(unittest.TestCase):

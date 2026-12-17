@@ -190,6 +190,98 @@ def test_focused_context_and_preview_through_openhands(tmp_path):
     assert inputs["focused", "guided"] < inputs["full", "guided"]
 
 
+@pytest.mark.parametrize("focused", [False, True])
+@pytest.mark.parametrize("policy", ["scenario_extension", "preserve_on_gain"])
+def test_scenario_extension_screens_and_audits_the_composed_file(tmp_path, focused, policy):
+    from evalium.generation.selection import select_candidate
+    from evalium.leakage.lineage import SourceLineage
+    from evalium.leakage.scenario import verify_extension, verify_preservation
+
+    draft = """import unittest
+class Original(unittest.TestCase):
+    def test_issue(self):
+        self.assertEqual(len([1]), 1)
+        return
+"""
+    addition = """import unittest
+from math import sqrt
+class Extra(unittest.TestCase):
+    def test_boundary(self):
+        self.assertEqual(sqrt(0), 0)
+"""
+    requests = []
+
+    def respond(**request):
+        requests.append(request)
+        args = {"source": draft if len(requests) == 1 else addition, "behavior": "Check the public result."}
+        message = {"role": "assistant", "tool_calls": [{
+            "id": f"call-{len(requests)}", "type": "function",
+            "function": {"name": "submit_test", "arguments": json.dumps(args)},
+        }]}
+        return ModelResponse(choices=[{"message": message, "finish_reason": "tool_calls"}],
+                             usage={"prompt_tokens": 20, "completion_tokens": 5})
+
+    case = SimpleNamespace(base=tmp_path, head=tmp_path, patch="Public patch.",
+                           instance=SimpleNamespace(context=[], issue="Fix the public result."))
+    box = Mock(case=case, changed={"feature.py": {2, 3}})
+    def observe(source, repeats):
+        observations = _observations(repeats)
+        if b"sqrt" in source:
+            for ob in observations:
+                if ob["revision"] == "head":
+                    ob["changed_lines"]["feature.py"]["hit"] = [2, 3]
+        return reference_verdict(observations, None)
+
+    box.verify.side_effect = observe
+    flags = [policy] + (["focused_refinement"] if focused else [])
+    with patch("openhands.sdk.llm.llm.litellm_completion", side_effect=respond):
+        histories = generate_pair(box, Provider("gpt-4o-mini", SecretStr("fixture"), {}), tmp_path,
+                                  refinement_protocol="matched", writer_interventions=flags,
+                                  dispatch_limit=2, draft_dispatch_limit=2)
+    assert len(requests) == 3
+    lineage = SourceLineage()
+    for event in sorted(tmp_path.glob("*/trajectory/*/events/event-*.json")):
+        lineage.record(event, json.loads(event.read_bytes()), {})
+    for arm in ("baseline", "guided"):
+        stage = tmp_path / arm
+        rows = histories[arm]
+        assert len(rows) == (3 if policy == "preserve_on_gain" else 2)
+        assert select_candidate(rows, prefer_revision_on_tie=True)[0] is rows[-1]
+        combined = stage / rows[-1]["artifact"]
+        box.verify.assert_any_call(combined.read_bytes(), repeats=2)
+        protocol = json.loads((stage / "protocol.json").read_text())
+        original = "self.assertEqual(len([1]), 1)"
+        extra = "self.assertEqual(sqrt(0), 0)"
+        before = lineage._target(tmp_path, combined, original)
+        after = lineage._target(tmp_path, combined, extra)
+        assert before[0].parent.name == protocol["draft_conversation"]
+        assert after[0].parent.name == protocol["revision_conversation"]
+        assert lineage._target(tmp_path, combined, "import unittest") is None
+        # A revision-only read must not clear a marker inherited from the draft.
+        lineage._proofs = {("example.py", line): line for line in (original, extra)}
+        for line in (original, extra):
+            lineage._displays[after[0], line].append((after[1] - 1, "example.py", "earlier"))
+        assert lineage.explain(tmp_path, tmp_path, combined, {extra}) == [extra]
+        assert not lineage.explain(tmp_path, tmp_path, combined, {original})
+        if policy == "preserve_on_gain":
+            verify_preservation(stage, rows)
+            assert rows[-1]["preserved_from"] == [sha(draft.encode()), sha(addition.encode())]
+            with pytest.raises(ValueError):
+                verify_preservation(stage, rows[:2])
+            combined.write_text(addition)
+            with pytest.raises(ValueError, match="Invalid preservation"):
+                verify_preservation(stage, rows)
+            continue
+        assert rows[1]["scenario_extension"]["submission_sha256"] == sha(addition.encode())
+        usage = json.loads((stage / "usage.json").read_text())
+        traces = _verify_trace(stage, usage)
+        verify_extension(stage, protocol, rows, usage["sdk_turns"], traces)
+        combined.write_text(addition)
+        rows[1]["sha256"] = sha(addition.encode())
+        with pytest.raises(ValueError, match="recorded submission"):
+            verify_extension(stage, protocol, rows, usage["sdk_turns"], traces)
+
+
 def test_annotated_guidance_is_a_separate_arm_with_the_same_draft(tmp_path):
     base, head = tmp_path / "base", tmp_path / "head"
     for root in (base, head):

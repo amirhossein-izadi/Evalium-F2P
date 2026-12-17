@@ -51,6 +51,7 @@ class CandidateReviewer(ToolExecutor):
         self.attempts = []
         self.previews = []
         self.preview_cache = {}
+        self.scenario_anchor = None
         self.limit = 2
         self.deduplicate = False
         self.last_duplicate = None
@@ -80,6 +81,16 @@ class CandidateReviewer(ToolExecutor):
         if rejected := self._private_feedback(action.source):
             return rejected
         candidate = action.source.encode()
+        if self.scenario_anchor is not None:
+            from ..scenario import extend_scenario
+
+            try:
+                candidate = extend_scenario(self.scenario_anchor, candidate)
+            except (ValueError, SyntaxError, RecursionError):
+                return Feedback(payload=json.dumps({
+                    "screened": False,
+                    "repair": "Use a distinct, compact unittest.TestCase with imports, one plain test and an assertion.",
+                }))
         if self.reject_trivial:
             from ..repair_progress import trivial_submission
 
@@ -103,6 +114,9 @@ class CandidateReviewer(ToolExecutor):
             "artifact": artifact, "sha256": sha(candidate),
             "behavior": action.behavior, **verification,
         }
+        if self.scenario_anchor is not None:
+            row["scenario_extension"] = {"draft_sha256": sha(self.scenario_anchor),
+                                         "submission_sha256": sha(action.source.encode())}
         self.attempts.append(row)
         self.save_screening()
         return Feedback(payload=json.dumps(self.feedback(verification)))

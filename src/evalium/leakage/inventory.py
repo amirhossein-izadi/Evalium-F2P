@@ -492,6 +492,15 @@ def _stage_errors(root, case, stages, no_draft, *, instance=None, refinement_pro
                     try:
                         verify_selection_replays(stage, entries, enabled=enabled, behavioral=behavioral, hardening=hardening,
                                                  expected_preference=expected_preference, instance=instance)
+                        # Selection verification checks artifact paths and hashes before reconstruction.
+                        if "preserve_on_gain" in writer_flags:
+                            from .scenario import verify_preservation
+
+                            verify_preservation(stage, entries)
+                        if "scenario_extension" in writer_flags:
+                            from .scenario import verify_extension
+
+                            verify_extension(stage, protocol, entries, usage["sdk_turns"], traces)
                     except ValueError as exc:
                         problems.append(f"{stage.relative_to(root)}: {exc}")
         except (OSError, KeyError, TypeError, ValueError, IndexError, AttributeError) as exc:

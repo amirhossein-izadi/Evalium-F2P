@@ -8,6 +8,43 @@ An OpenHands harness for generating regression tests for pull requests in SWE-be
 2. Run the submitted test on both revisions in Docker. Fork a shared draft to compare ordinary refinement with changed-line and branch coverage feedback. An optional reviewer can identify a missing behavior before the writer's final revision.
 3. Freeze the selected tests. Replay them against both revisions, compare with the developer tests, and evaluate them against independently calibrated partial fixes.
 
+### Experimental: preserve a verified scenario
+
+To try additive refinement, set these top-level fields in a copy of an
+experiment manifest (use explicit settings instead of `writer_profile`):
+
+```toml
+refinement_protocol = "matched"
+contrast = "off"
+judge = false
+draft_access_context = "grounded_v3"
+feedback_policy = "structured"
+writer_interventions = ["scenario_extension"]
+```
+
+For a behavioral draft with one plain `unittest.TestCase` method, both arms
+ask the writer for a separate example. The harness keeps the original check
+first and puts the new example in a second local function within the same
+test. Local variables are separate; process state and the test instance are
+shared. An early return from the first example continues to the second; a
+failure stops the test. The additional example does not earn separate F2P
+credit. Unsupported drafts use ordinary refinement.
+
+The combined file must pass the usual screening and coverage selection.
+Inspect `screening.json` for the draft and submission hashes, and compare
+the selected file against the original draft. For an ablation, remove only
+`scenario_extension` in a second run with the same model and budget. This is
+an opt-in generation policy, not a claim of improved fault detection.
+
+Alternatively, use `writer_interventions = ["preserve_on_gain"]` with the
+same settings. This leaves the revision prompt alone. Only when a screened
+revision strictly improves changed-line or branch coverage without losing
+prior hits does the harness try to combine it with the original. A compatible
+pair costs one extra screen (two executions per revision) and no additional
+model request. The ordinary revision stays in the selection pool if the
+combined test fails screening or loses coverage. The `preserved_from` field
+records the two source hashes. The two policies are mutually exclusive.
+
 ## Results included here
 
 | Question | Observation | Evidence |

@@ -57,7 +57,7 @@ def audit_assertion(sandbox, source, score):
     before = [r for r in score["observations"] if r["revision"] == "base"]
     if not before or any(r["status"] != "assertion_failure" for r in before):
         return {"status": "exception_before_assertion"}
-    sites = {r.get("test_line") for r in before}
+    sites = {r.get("assertion_line", r.get("test_line")) for r in before}
     if len(sites) != 1 or None in sites:
         return {"status": "unresolved_assertion_site"}
     line = sites.pop()

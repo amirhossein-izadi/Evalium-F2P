@@ -15,10 +15,11 @@ from .interventions import HARDENING_ARMS
 from .prompts import refinement
 from .prompts.rendering import (
     annotated_coverage_guidance, deduplication_guidance, final_submission_guidance,
-    focused_refinement_context, secondary_scenario_guidance,
+    focused_refinement_context, scenario_extension_guidance, secondary_scenario_guidance,
 )
 from .refinement_trial import EXTRA_ARMS, continuation
 from .runtime import create_conversation, create_model, run_turn
+from .scenario import screen_preservation, supports_extension
 from .tools.submission import CandidateReviewer
 from .triage import writer_triage
 from .usage import save_model_usage, save_usage
@@ -171,7 +172,11 @@ def refine_arm(source, sandbox, provider, output, arm, draft, settings):
         if excerpt:
             prompt += "\n" + annotated_coverage_guidance(excerpt)
     triage = None
-    if settings.adaptive_writer:
+    if ("scenario_extension" in interventions and anchor["behavioral_candidate"]
+            and supports_extension(draft.source)):
+        reviewer.scenario_anchor = draft.source
+        prompt += "\n" + scenario_extension_guidance()
+    elif settings.adaptive_writer:
         if anchor["behavioral_candidate"]:
             prompt += "\n" + secondary_scenario_guidance()
         else:
@@ -280,4 +285,6 @@ def refine_arm(source, sandbox, provider, output, arm, draft, settings):
                             run_turn(branch)
         finally:
             save_usage(branch, provider, output)
+    if "preserve_on_gain" in interventions:
+        screen_preservation(reviewer)
     return reviewer.attempts
