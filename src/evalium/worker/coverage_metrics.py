@@ -4,7 +4,7 @@ import inspect
 import os
 from glob import escape
 
-from .assertion_keys import UUIDOrigins
+from .assertion_keys import AssertionOrigins
 
 
 COVERAGE_ERROR = os.environ.get("EVALIUM_COVERAGE_UNAVAILABLE")
@@ -28,7 +28,7 @@ class TestBodyContext(CoveragePlugin):
         self.entered = False
         self.calls = 0
         self.complete = True
-        self.origins = UUIDOrigins()
+        self.origins = AssertionOrigins()
 
     def expect(self, method):
         # Decorated methods can share a wrapper's code object with setUp or

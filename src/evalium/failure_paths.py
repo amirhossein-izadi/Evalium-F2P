@@ -44,7 +44,7 @@ _NAMED_TEMP = re.compile(_TEMP_ROOT, re.ASCII)
 _IN_MESSAGE = re.compile(
     r"(?:(?<![\w/.-])|(?<=(?<!\\)\\[nrt]))(" + _TEMP_ROOT + r")(/[\w./-]*)", re.ASCII,
 )
-_temp_directories = set()
+_temp_directories = {}
 _temp_files = set()
 # Keep the suffix and the caller's prefix. Never infer a temp file from
 # its spelling alone, even when it looks like a default tempfile name.
@@ -69,7 +69,22 @@ def track_temp_directory(event, args):
         return
     parent, _, leaf = path.rpartition("/")
     if _NAMED_TEMP.fullmatch(path) or (parent in _temp_directories and _NESTED_TEMP.fullmatch(leaf)):
-        _temp_directories.add(path)
+        _temp_directories.setdefault(path, len(_temp_directories))
+
+
+def path_identity(path):
+    """Preserve creation order and every unobserved component of a Path operand."""
+    parts = path.parts
+    if len(parts) < 3 or parts[:2] != ("/", "tmp"):
+        return ("literal", str(path))
+    key = []
+    parent = "/tmp"
+    for part in parts[2:]:
+        parent += "/" + part
+        if parent not in _temp_directories:
+            break
+        key.append((part[:-8], _temp_directories[parent]))
+    return ("path", tuple(key), parts[2 + len(key):])
 
 
 def _named_temp_paths(message):

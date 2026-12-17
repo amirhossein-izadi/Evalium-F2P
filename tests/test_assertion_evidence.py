@@ -249,3 +249,172 @@ def test_uuid_none_requires_actual_generation_and_same_return_site():
         assert sys.getprofile() is profiler
     finally:
         sys.setprofile(initial)
+
+
+class Product:
+    pass
+
+
+class OtherProduct:
+    pass
+
+
+def factory_failure(mode="", cls=Product):
+    class Example(unittest.TestCase):
+        def test_identity(self):
+            def make():
+                if mode == "different_return":
+                    return cls()
+                return cls()
+
+            def other():
+                return cls()
+
+            expected = other if mode == "other" else make
+            if mode == "repeat":
+                expected()
+            actual = expected()
+            if mode == "unrelated":
+                actual = cls()
+            if mode == "swap":
+                expected, actual = actual, expected
+            self.assertIs(actual, expected, "extra" if mode == "msg" else None)
+
+    return candidate.run_suite(unittest.TestSuite([Example("test_identity")]), __file__, BodyContext())
+
+
+def test_identity_keeps_factory_site_result_type_and_direction():
+    a, b = factory_failure(), factory_failure()
+    assert a["assertion_scope"] == "factory-identity-v1"
+    assert score(a, b)["behavioral_candidate"]
+    assert outcome([a, b], a["test"]) == "rejected"
+    inconsistent(a, factory_failure(cls=OtherProduct))
+    for mode in ("other", "different_return", "swap", "repeat", "unrelated", "msg"):
+        inconsistent(a, factory_failure(mode))
+
+
+def test_factory_ambiguous_returns_custom_repr_and_unobserved_objects_abstain():
+    class Custom:
+        def __repr__(self):
+            return "<Product object at 0x0123456789>"
+
+    for mode in ("repeat", "unrelated", "msg"):
+        assert "assertion_scope" not in factory_failure(mode)
+    assert "assertion_scope" not in factory_failure(cls=Custom)
+    assert "assertion_scope" not in factory_failure(cls=object)
+    assert "assertion_scope" not in observe(lambda case: case.fail("<function f at 0x0123456789>"))
+
+
+def path_failure(roots, leaf="a", member=0, msg=None, kind=set):
+    from pathlib import Path
+
+    def check(case):
+        paths = [Path(roots[0]), Path(roots[1]) / leaf]
+        case.assertNotIn(paths[member], kind(paths), msg)
+
+    return observe(check)
+
+
+def test_path_membership_checks_the_whole_set_and_observed_root_aliases(monkeypatch):
+    from evalium import failure_paths
+
+    a, b = "/tmp/tmpabcdefgh", "/tmp/tmpbcdefghi"
+    monkeypatch.setattr(failure_paths, "_temp_directories", {})
+    inconsistent(path_failure([a, a]), path_failure([b, b]))
+    failure_paths.track_temp_directory("tempfile.mkdtemp", (a,))
+    first = path_failure([a, a], msg="rule")
+    assert first["assertion_scope"] == "path-set-membership-v1"
+    monkeypatch.setattr(failure_paths, "_temp_directories", {})
+    failure_paths.track_temp_directory("tempfile.mkdtemp", (b,))
+    later = path_failure([b, b], msg="rule")
+    assert first["failure_fingerprint"] != later["failure_fingerprint"]
+    assert score(first, later)["behavioral_candidate"]
+    assert outcome([first, later], first["test"]) == "rejected"
+    for changes in (dict(leaf="b"), dict(member=1), dict(kind=frozenset)):
+        inconsistent(first, path_failure([b, b], msg="rule", **changes))
+    inconsistent(first, path_failure([b, b], msg="other"))
+    failure_paths.track_temp_directory("tempfile.mkdtemp", (a,))
+    inconsistent(first, path_failure([b, a], msg="rule"))
+    inconsistent(first, path_failure([a, a], msg="rule"))
+    inconsistent(first, path_failure([b, "/tmp/tmpzzzzzzzz"], msg="rule"))
+
+
+def test_path_like_strings_do_not_gain_operand_evidence():
+    assert "assertion_scope" not in observe(lambda case: case.assertNotIn("/tmp/tmpabcdefgh", {"/tmp/tmpabcdefgh"}))
+
+
+def test_factory_and_temp_paths_replay_in_independent_workers(tmp_path):
+    import json
+    import subprocess
+    import sys
+
+    script = """
+import json, sys, tempfile, unittest
+from pathlib import Path
+from evalium.failure_paths import track_temp_directory
+from evalium.worker.candidate import run_suite
+from evalium.worker.coverage_metrics import TestBodyContext
+
+sys.addaudithook(track_temp_directory)
+class Value:
+    pass
+
+class Example(unittest.TestCase):
+    def test_factory(self):
+        def create():
+            return Value()
+        result = create()
+        self.assertIs(result, create)
+
+    def test_paths(self):
+        with tempfile.TemporaryDirectory(dir='/tmp') as tmp:
+            root = Path(tmp)
+            self.assertNotIn(root, {root, root / sys.argv[1]}, "missing exclusion")
+
+print(json.dumps([run_suite(unittest.TestSuite([Example(method)]), __file__, TestBodyContext())
+                  for method in ('test_factory', 'test_paths')]))
+"""
+
+    probe = tmp_path / "probe.py"
+    probe.write_text(script)
+
+    def execute(name):
+        return json.loads(subprocess.check_output([sys.executable, str(probe), name]))
+
+    first, second, changed = execute("templates"), execute("templates"), execute("other")
+    for a, b in zip(first, second):
+        assert a["assertion_fingerprint"] == b["assertion_fingerprint"]
+        assert score(a, b)["behavioral_candidate"]
+        assert outcome([a, b], a["test"]) == "rejected"
+    inconsistent(first[1], changed[1])
+
+
+def test_callable_factory_requires_the_same_observed_receiver_and_product():
+    def run(mode):
+        class Example(unittest.TestCase):
+            def test_identity(self):
+                class Factory:
+                    def __call__(self):
+                        return Product()
+
+                first, second = Factory(), Factory()
+                factory = second if mode == "second" else first
+                value = factory()
+                if mode == "other_receiver":
+                    factory = second
+                if mode == "other_result":
+                    value = Product()
+                if mode == "repeat":
+                    factory()
+                self.assertIs(value, factory)
+
+        return candidate.run_suite(unittest.TestSuite([Example("test_identity")]), __file__, BodyContext())
+
+    a, b = run("normal"), run("normal")
+    assert a["assertion_scope"] == "factory-identity-v1"
+    assert score(a, b)["behavioral_candidate"]
+    inconsistent(a, run("second"))
+    for mode in ("repeat", "other_receiver", "other_result"):
+        changed = run(mode)
+        assert "assertion_scope" not in changed
+        inconsistent(a, changed)

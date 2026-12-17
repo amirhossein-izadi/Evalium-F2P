@@ -7,8 +7,9 @@ import re
 from time import time
 from unittest import TestCase
 
-from .assertion_keys import NOT_CALLED, membership_key, mock_key, none_key
+from .assertion_keys import NOT_CALLED, factory_key, membership_key, mock_key, none_key, path_set_key
 
+_IS = TestCase.assertIs.__code__
 _NONE = TestCase.assertIsNone.__code__
 _EQUAL = TestCase.assertEqual.__code__
 _SET = TestCase.assertSetEqual.__code__
@@ -67,7 +68,7 @@ def assertion_evidence(error, tb, started=None):
     caller = None
     while tb is not None:
         code = tb.tb_frame.f_code
-        if code is _SET or code is _NOT_IN or code is _NONE or code is NOT_CALLED:
+        if code is _IS or code is _SET or code is _NOT_IN or code is _NONE or code is NOT_CALLED:
             break
         if code is not _EQUAL:
             caller = tb
@@ -75,13 +76,27 @@ def assertion_evidence(error, tb, started=None):
     if tb is None or caller is None:
         return {}
     values = tb.tb_frame.f_locals
-    if code is not NOT_CALLED and (values.get("msg") is not None or type(values.get("standardMsg")) is not str
-            or values["standardMsg"] != error.args[0]
-            or tb.tb_next is None or tb.tb_next.tb_frame.f_code is not _FAIL or tb.tb_next.tb_next):
-        return {}
+    paths = code is _NOT_IN and (type(values.get("container")) is set or type(values.get("container")) is frozenset)
+    if code is not NOT_CALLED:
+        standard, msg = values.get("standardMsg"), values.get("msg")
+        if (type(standard) is not str or tb.tb_next is None
+                or tb.tb_next.tb_frame.f_code is not _FAIL or tb.tb_next.tb_next):
+            return {}
+        if msg is not None:
+            if not paths or type(msg) is not str:
+                return {}
+            standard += " : " + msg
+        if standard != error.args[0]:
+            return {}
     try:
         if code is NOT_CALLED:
             scope, key = "mock-call-v1", mock_key(values, error.args[0]) if tb.tb_next is None else None
+        elif code is _IS:
+            scope, key = "factory-identity-v1", factory_key(values, caller.tb_frame)
+        elif paths:
+            scope, key = "path-set-membership-v1", path_set_key(values)
+            if key is not None:
+                key = key, msg
         elif code is _NONE:
             scope, key = "generated-uuid-none-v1", none_key(values)
         elif code is _NOT_IN and type(values.get("container")) is list:

@@ -2,9 +2,13 @@
 
 import re
 import sys
+from pathlib import PosixPath, PurePosixPath
 from types import CodeType
 from unittest.mock import MagicMock, Mock, NonCallableMock
 from uuid import UUID, uuid4
+
+from ..failure_paths import path_identity
+from .factory_identity import factory_codes, match_factory, record_return
 
 
 def _literal(value, depth=0):
@@ -29,28 +33,39 @@ def _uses_generator(code):
     )
 
 
-class UUIDOrigins:
-    """Observe uuid4 returns only in tests using both uuid4 and assertIsNone."""
+class AssertionOrigins:
+    """Observe only the generators needed by the current test's identity checks."""
 
     def __init__(self):
         self.seen = {}
+        self.factories = {}
 
     def start(self, code):
-        if code and "assertIsNone" in code.co_names and _uses_generator(code) and sys.getprofile() is None:
+        if not code or sys.getprofile() is not None:
+            return
+        if "assertIs" in code.co_names:
+            self.factories = dict.fromkeys(factory_codes(code))
+        if self.factories or ("assertIsNone" in code.co_names and _uses_generator(code)):
             sys.setprofile(self)
 
     def __call__(self, frame, event, result):
-        if event != "return" or frame.f_code is not _UUID4 or type(result) is not UUID:
+        if event != "return":
             return
+        code = frame.f_code
         caller = frame.f_back
-        if caller and len(self.seen) < 128:
+        if code is _UUID4 and type(result) is UUID and caller and len(self.seen) < 128:
             site = (caller.f_code.co_filename, caller.f_code.co_firstlineno, caller.f_lasti)
             self.seen[id(result)] = result, site, len(self.seen)
+        elif self.factories and id(code) in self.factories:
+            # A second return from the same factory is ambiguous.
+            first = self.factories[id(code)] is None
+            self.factories[id(code)] = record_return(frame, result) if first else False
 
     def stop(self):
         if sys.getprofile() is self:
             sys.setprofile(None)
         self.seen.clear()
+        self.factories.clear()
 
 
 _UUID4 = uuid4.__code__
@@ -58,7 +73,7 @@ _UUID4 = uuid4.__code__
 
 def none_key(values):
     obj, origins = values.get("obj"), sys.getprofile()
-    if type(obj) is UUID and obj.version == 4 and type(origins) is UUIDOrigins:
+    if type(obj) is UUID and obj.version == 4 and type(origins) is AssertionOrigins:
         entry = origins.seen.get(id(obj))
         if entry and entry[0] is obj and values["standardMsg"] == "%r is not None" % obj:
             return entry[1:]
@@ -96,3 +111,31 @@ def _plain_mock(value):
     # unittest.mock gives each instance its own subclass.
     bases = type.__getattribute__(type(value), "__bases__")
     return len(bases) == 1 and (bases[0] is MagicMock or bases[0] is Mock)
+
+
+def factory_key(values, caller):
+    """Prove that assertIs compared a local factory with its own single return."""
+    origins = sys.getprofile()
+    if type(origins) is not AssertionOrigins:
+        return None
+    return match_factory(values, caller, origins.factories)
+
+
+def path_set_key(values):
+    """An unordered set of exact pathlib values, including the prohibited path."""
+    member, items = values["member"], values["container"]
+    if not 0 < len(items) <= 128:
+        return None
+
+    def supported(path):
+        return type(path) is PosixPath or type(path) is PurePosixPath
+
+    if not supported(member) or not all(map(supported, items)) or member not in items:
+        return None
+    if values["standardMsg"] != "%r unexpectedly found in %r" % (member, items):
+        return None
+
+    def key(path):
+        return type(path).__name__, path_identity(path)
+
+    return type(items).__name__, key(member), sorted(map(key, items))

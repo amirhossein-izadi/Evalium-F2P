@@ -10,7 +10,7 @@ from .generation.diagnostics import INTERRUPTED_FORKS
 _UNPAID_PHASES = {"prepare_environment", "preflight", "control"}
 _RUNNER_FAILURES = {"timeout", "runner_error"}
 # Snapshot build inputs and deterministic P2P selection affect measured outcomes.
-EVIDENCE_SCHEMA = 16
+EVIDENCE_SCHEMA = 18
 _generation_boundary = ContextVar("evalium_generation_boundary", default=None)
 
 

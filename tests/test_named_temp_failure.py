@@ -2,7 +2,7 @@ from evalium import failure_paths
 
 
 def test_only_registered_tempfile_components_normalize(monkeypatch):
-    monkeypatch.setattr(failure_paths, "_temp_directories", set())
+    monkeypatch.setattr(failure_paths, "_temp_directories", {})
     first, other = "/tmp/run-a2345678", "/tmp/run-b2345678"
     paths = [first, other, "/tmp/export-b2345678"]
     fp = failure_paths.failure_fingerprint
@@ -38,7 +38,7 @@ with tempfile.TemporaryDirectory(dir='/tmp', prefix='output-test-') as path:
 
 
 def test_escaped_line_breaks_only_expose_observed_temp_paths(monkeypatch):
-    monkeypatch.setattr(failure_paths, "_temp_directories", set())
+    monkeypatch.setattr(failure_paths, "_temp_directories", {})
     fp = failure_paths.failure_fingerprint
     for prefix in ("tmp", "out-"):
         a, b = ("/tmp/" + prefix + token for token in ("z1at0a89", "8i01vq0_"))
@@ -56,7 +56,7 @@ def test_escaped_line_breaks_only_expose_observed_temp_paths(monkeypatch):
 
 
 def test_nested_temp_paths_require_a_complete_observed_chain(monkeypatch):
-    monkeypatch.setattr(failure_paths, "_temp_directories", set())
+    monkeypatch.setattr(failure_paths, "_temp_directories", {})
     left = "/tmp/runner_a1234567/tmpb1234567/tmpc1234567"
     right = "/tmp/runner_d1234567/tmpe1234567/tmpf1234567"
     fp = failure_paths.failure_fingerprint
