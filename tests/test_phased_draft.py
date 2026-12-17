@@ -603,3 +603,42 @@ def test_oracle_design_requires_single_structured_policy(other):
         validate_draft_policy([*FLAGS, "oracle_design", other], "grounded_v3", 6)
     with pytest.raises(ValueError):
         validate_draft_policy(["oracle_design"], "grounded_v3", 6)
+
+
+@pytest.mark.parametrize("factors", [
+    ["oracle_selection"], ["input_partition"], ["oracle_selection", "input_partition"],
+])
+def test_design_factors_share_investigation_and_compose(tmp_path, factors):
+    from evalium.generation.handoff import writing_instruction
+    from evalium.generation.prompts.rendering import handoff_message
+
+    flags = [*FLAGS, *factors]
+    _, requests, record = run(tmp_path, [
+        ("ready_to_write_test", PLAN),
+        ("submit_test", {"behavior": "Reject strict comparison at equality", "source": "fixed"}),
+    ], flags=flags)
+    assert record["plan"] == PLAN and len(requests) == 2
+    expected = writing_instruction("ready", FLAGS)
+    manifest = prompt_manifest("testing", "matched", False, writer_interventions=flags)
+    for factor in ("input_partition", "oracle_selection"):
+        message = handoff_message(factor)
+        assert message.splitlines()[0] not in str(requests[0]["messages"])
+        assert manifest.get(factor, False) is (factor in factors)
+        if factor in factors:
+            expected += "\n" + message
+    assert requests[1]["messages"][-1]["content"][0]["text"] == expected
+    assert writing_instruction("ready", flags[::-1]) == expected
+    assert writing_instruction("fallback", flags) == writing_instruction("fallback", FLAGS)
+    audit(tmp_path, flags)
+    with pytest.raises(ValueError, match="Unverified writing instruction"):
+        audit(tmp_path, flags[:-1])
+
+
+@pytest.mark.parametrize("factor", ["oracle_selection", "input_partition"])
+def test_design_factors_require_plan_without_competing_policy(factor):
+    with pytest.raises(ValueError):
+        validate_draft_policy([factor], "grounded_v3", 6)
+    for other in ("phase_only", "oracle_design", "counterexample_plan", "negative_contract",
+                  "contrast_assertions", "distinguishing_input", "adaptive_counterexample", "branch_counterexample"):
+        with pytest.raises(ValueError):
+            validate_draft_policy([*FLAGS, factor, other], "grounded_v3", 6)

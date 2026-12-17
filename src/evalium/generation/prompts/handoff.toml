@@ -103,3 +103,22 @@ state or exception from the issue or established public contract. Check only the
 Successful execution, truthiness or inequality alone rarely verifies a result. Never copy the
 implementation or assert incidental formatting. Omit the extra check if unsupported or risky.
 In behavior, briefly explain what incorrect behavior the check would catch and why.'''
+
+input_partition = '''
+Input design. Preserve the planned reproduction and its setup. Identify the smallest split
+of valid inputs where a plausible incomplete fix works on one side only. Consider a boundary
+and its neighbor, omitted versus explicit arguments, mixed versus uniform elements, or
+overlapping versus distinct values. Choose only the split justified by this issue.
+If a distinct case is supported, vary just that dimension in the same method and apply the
+same public rule to both. Avoid interchangeable values that hide a lost or swapped result.
+Skip unsupported cases. In behavior, name the distinction exercised.'''
+
+oracle_selection = '''
+Oracle selection. For each planned case, identify the public observation and its independent
+basis in the issue, documented contract, or an independently known relationship. Select the
+least restrictive check that still rejects the reported defect. Use an exact value only if
+specified or independently derivable. Otherwise check a promised relation, state transition,
+or documented exception. For a crash alone, completing the reported operation can suffice.
+Separate what must change from what must remain valid. Allow legitimate alternative results
+and leave unspecified details unchecked. Never compute the expected result by copying the
+patch. In behavior, name each check's kind and the evidence justifying it.'''

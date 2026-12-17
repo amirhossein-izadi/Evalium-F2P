@@ -48,12 +48,16 @@ def validate_draft_policy(flags, mode, calls):
         raise ValueError("stable_repair requires a stable phased draft catalog")
     challenges = {"counterexample_plan", "adaptive_counterexample",
                   "branch_counterexample", "distinguishing_input", "contrast_assertions", "oracle_design"}.intersection(flags)
-    if (challenges or {"open_writing", "phase_only", "stable_tools", "dynamic_tools"}.intersection(flags)) and "phased_draft" not in flags:
+    # The two factors compose with one another, never with a competing design policy.
+    design = {"input_partition", "oracle_selection"}.intersection(flags)
+    if design and (challenges or "negative_contract" in flags):
+        raise ValueError("Independent test design factors cannot be mixed with other design policies")
+    if (design or challenges or {"open_writing", "phase_only", "stable_tools", "dynamic_tools"}.intersection(flags)) and "phased_draft" not in flags:
         raise ValueError("Phase ablations require phased_draft")
     if len(challenges) > 1 or {"dynamic_tools", "stable_tools"}.issubset(flags):
         raise ValueError("Choose only one counterexample and one tool catalog policy")
-    if challenges and "phase_only" in flags:
-        raise ValueError("Counterexamples need a structured plan")
+    if (design or challenges) and "phase_only" in flags:
+        raise ValueError("Design interventions need a structured plan")
     if {"post_plan_lookup", "negative_contract"}.intersection(flags):
         if "phased_draft" not in flags or "phase_only" in flags:
             raise ValueError("Post-plan interventions require a structured phased draft")
@@ -69,7 +73,7 @@ def validate_draft_policy(flags, mode, calls):
 
 
 WriterIntervention = Literal[
-    "scenario_extension", "preserve_on_gain",
+    "scenario_extension", "preserve_on_gain", "input_partition", "oracle_selection",
     "post_plan_lookup", "reserve_plan_lookup", "negative_contract",
     "stable_repair", "distinguishing_input", "contrast_assertions", "oracle_design",
     "counterexample_plan", "adaptive_counterexample", "branch_counterexample", "stable_tools", "dynamic_tools",
