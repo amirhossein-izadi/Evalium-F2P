@@ -572,3 +572,34 @@ def test_reserved_lookup_uses_existing_budget_and_audits_patch(tmp_path, calls, 
 def test_reservation_requires_lookup():
     with pytest.raises(ValueError, match="requires post_plan_lookup"):
         validate_draft_policy([*FLAGS, "reserve_plan_lookup"], "grounded_v3", 6)
+
+
+def test_oracle_design_only_changes_writing_after_valid_plan(tmp_path):
+    from evalium.generation.handoff import writing_instruction
+    from evalium.generation.prompts.rendering import handoff_message
+
+    flags = [*FLAGS, "oracle_design"]
+    _, requests, record = run(tmp_path, [
+        ("ready_to_write_test", PLAN),
+        ("submit_test", {"behavior": "Reject strict comparison at equality", "source": "fixed"}),
+    ], flags=flags)
+    hint = handoff_message("oracle_design").strip()
+    assert record["plan"] == PLAN and len(requests) == 2
+    assert hint.splitlines()[0] not in str(requests[0]["messages"])
+    assert hint in requests[1]["messages"][-1]["content"][0]["text"]
+    assert hint not in writing_instruction("ready", FLAGS)
+    assert writing_instruction("fallback", flags) == writing_instruction("fallback", FLAGS)
+    assert not _draft_quality_errors(tmp_path, [], 4, iterative=True)
+    manifest = prompt_manifest("testing", "matched", False, writer_interventions=flags)
+    assert manifest["oracle_design"] and manifest["asset_sha256"]["handoff.toml"]
+    audit(tmp_path, flags)
+    with pytest.raises(ValueError, match="Unverified writing instruction"):
+        audit(tmp_path, FLAGS)
+
+
+@pytest.mark.parametrize("other", ["phase_only", "contrast_assertions", "counterexample_plan"])
+def test_oracle_design_requires_single_structured_policy(other):
+    with pytest.raises(ValueError):
+        validate_draft_policy([*FLAGS, "oracle_design", other], "grounded_v3", 6)
+    with pytest.raises(ValueError):
+        validate_draft_policy(["oracle_design"], "grounded_v3", 6)

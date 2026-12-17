@@ -157,6 +157,8 @@ def writing_instruction(status, flags=(), decision=None, plan=None, *, lookup=Fa
         text += handoff_message(lookup_key if lookup else "submit_now")
     if "negative_contract" in flags:
         text += handoff_message("negative_contract")
+    if status == "ready" and "oracle_design" in flags:
+        text += "\n" + handoff_message("oracle_design")
     if status == "ready" and "counterexample_plan" in flags:
         text += handoff_message("apply_challenge")
     if status == "ready" and "branch_counterexample" in flags and decision["enabled"]:
@@ -189,7 +191,6 @@ def investigate(conversation, sandbox, usage, output, flags):
     limit = investigation_limit(model._call_limit, flags)
     model._handoff_limit = limit
     transition = "phase_only" in flags
-    open_tools = "open_writing" in flags
     boundary = TRANSITION if transition else HANDOFF
     from ..patch_coordinates import source_patch
 
@@ -250,6 +251,16 @@ def investigate(conversation, sandbox, usage, output, flags):
         write_json(output / "handoff.json", record)
     if status == "no_valid_plan":
         return False
+    return submit_from_plan(conversation, status, flags, decision, limit)
+
+
+def submit_from_plan(conversation, status, flags, decision, limit):
+    """Write from the completed investigation without repeating discovery."""
+    from .prompts.rendering import handoff_message as render
+    from .runtime import run_turn
+
+    model = conversation.agent.llm
+    open_tools = "open_writing" in flags
     used = len(model._dispatches)
     lookup = lookup_available(flags, status, used, model._call_limit)
     model._submit_only = not (open_tools or lookup) or status == "fallback"

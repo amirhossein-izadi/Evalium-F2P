@@ -47,7 +47,7 @@ def validate_draft_policy(flags, mode, calls):
     if "stable_repair" in flags and not stable_catalog(flags):
         raise ValueError("stable_repair requires a stable phased draft catalog")
     challenges = {"counterexample_plan", "adaptive_counterexample",
-                  "branch_counterexample", "distinguishing_input", "contrast_assertions"}.intersection(flags)
+                  "branch_counterexample", "distinguishing_input", "contrast_assertions", "oracle_design"}.intersection(flags)
     if (challenges or {"open_writing", "phase_only", "stable_tools", "dynamic_tools"}.intersection(flags)) and "phased_draft" not in flags:
         raise ValueError("Phase ablations require phased_draft")
     if len(challenges) > 1 or {"dynamic_tools", "stable_tools"}.issubset(flags):
@@ -71,7 +71,7 @@ def validate_draft_policy(flags, mode, calls):
 WriterIntervention = Literal[
     "scenario_extension", "preserve_on_gain",
     "post_plan_lookup", "reserve_plan_lookup", "negative_contract",
-    "stable_repair", "distinguishing_input", "contrast_assertions",
+    "stable_repair", "distinguishing_input", "contrast_assertions", "oracle_design",
     "counterexample_plan", "adaptive_counterexample", "branch_counterexample", "stable_tools", "dynamic_tools",
     "phased_draft", "traced_setup", "open_writing", "phase_only",
     "behavioral_rivals", "writer_hardening", "targeted_rivals", "gap_assertions",

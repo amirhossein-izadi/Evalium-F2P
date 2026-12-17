@@ -92,3 +92,14 @@ In trigger, name one concrete, reproducible public call and its minimal setup on
 In assertions, pair that input with the public result that the old code gets wrong and the
 issue-backed reason. Check a required precondition before comparing a generated value, and
 keep the exact comparison. If the setup is known, finish the plan now and save calls for repair."""
+
+oracle_design = '''
+Keep the planned reproduction. Before submitting, imagine a wrong fix that passes that example
+(e.g. suppresses the error but loses data, handles one form only, or always returns a default).
+Choose ONE additional observation that would actually distinguish it. Prefer a second promised
+effect of the same call, otherwise reuse setup and change one input. Use distinct non-default
+values when a constant or swapped result could pass. Predict the specific public value, relation,
+state or exception from the issue or established public contract. Check only the relevant property.
+Successful execution, truthiness or inequality alone rarely verifies a result. Never copy the
+implementation or assert incidental formatting. Omit the extra check if unsupported or risky.
+In behavior, briefly explain what incorrect behavior the check would catch and why.'''
