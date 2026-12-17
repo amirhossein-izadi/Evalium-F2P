@@ -1,7 +1,9 @@
 import unittest
+from copy import deepcopy
 from unittest.mock import patch
 
-from openhands.sdk import LLM
+from litellm import ModelResponse
+from openhands.sdk import LLM, Message
 from pydantic import SecretStr
 
 from evalium.auxiliary import embed
@@ -11,6 +13,38 @@ from evalium.provider import GO, Provider, go_rates
 
 
 class GatewayTests(unittest.TestCase):
+    def test_capped_responses_count_visible_context_without_rewriting_history(self):
+        request = {"instructions": "Write a test", "input": [
+            {"role": "user", "content": "Check this file"},
+            {"type": "reasoning", "id": "r1", "encrypted_content": "opaque" * 20000, "summary": []},
+            {"type": "function_call", "name": "read", "call_id": "c1", "arguments": "{}"},
+            {"type": "function_call_output", "call_id": "c1", "output": "source"}],
+            "tools": [{"type": "function", "name": "read", "description": "read source",
+                       "parameters": {"type": "object"}}]}
+        for case in ("normal", "instructions", "tool", "output", "paid", "unknown"):
+            payload = deepcopy(request)
+            if case == "instructions":
+                payload["instructions"] *= 20000
+            elif case == "tool":
+                payload["tools"][0]["description"] *= 20000
+            elif case == "output":
+                payload["input"][-1]["output"] *= 20000
+            rate = 0.001 if case == "paid" else 0
+            pricing = {} if case == "unknown" else {"unit": "token", "prompt": rate, "completion": rate}
+            provider = Provider("opencode-go/test", SecretStr("offline"), pricing,
+                                GO + "/openai/v1", "responses", input_cap=16384)
+            llm = create_model(provider)
+            with self.subTest(case=case), patch.object(LLM, "_build_responses_call_kwargs", return_value=payload):
+                if case == "normal":
+                    sent = llm._build_responses_call_kwargs()
+                    self.assertEqual(sent["input"], request["input"])
+                    self.assertTrue(0 < llm._dispatches[0] <= 16384)
+                    self.assertNotIn("opaque", str(llm._responses_dispatches))
+                else:
+                    with self.assertRaisesRegex(DispatchLimitError, "estimated_input_limit"):
+                        llm._build_responses_call_kwargs()
+                    self.assertEqual(llm._dispatches, [])
+
     def test_read_only_model_catalog_retries_transient_errors_only(self):
         from io import BytesIO
         from unittest.mock import Mock
@@ -93,7 +127,7 @@ class GatewayTests(unittest.TestCase):
         self.assertFalse(repair["stable_tools"])
         self.assertFalse(model._chat_dispatches)
 
-    def test_uncapped_transports_remove_sdk_limits_and_forward_reasoning(self):
+    def test_uncapped_transports_remove_sdk_limits(self):
         provider = Provider("opencode-go/muse-ember-1.1-free", SecretStr("offline"), {},
                             GO + "/openai/v1", "responses", input_cap=None, output_cap=None, effort="low")
         llm = create_model(provider)
@@ -101,22 +135,24 @@ class GatewayTests(unittest.TestCase):
              patch("evalium.generation.model.token_counter", return_value=100_000):
             request = llm._build_responses_call_kwargs()
             self.assertNotIn("max_output_tokens", request)
-            self.assertEqual(request["reasoning"], {"effort": "low"})
         with patch.object(LLM, "_prepare_transport_kwargs", return_value={"messages": [], "max_tokens": 12,
                                                                          "max_completion_tokens": 1800}):
             request = llm._prepare_transport_kwargs()
             self.assertFalse({"max_tokens", "max_completion_tokens"} & request.keys())
-            self.assertEqual(request["reasoning_effort"], "low")
 
     def test_deepseek_review_and_writer_follow_configured_effort(self):
+        from evalium.generation.behavior_judge import RecordReviewTool
+        from evalium.generation.tools.submission import SubmitTestTool
+
         provider = Provider("opencode-go/deepseek-v4.1-flash", SecretStr("fixture"), {},
                             GO + "/openai/v1", effort="low")
         llm = create_model(provider)
-        for name in ("record_review", "record_probe", "record_contract", "submit_test"):
-            request = {"messages": [], "tools": [{"function": {"name": name}}],
-                       "extra_body": {"fixture": True}}
-            with patch.object(LLM, "_prepare_transport_kwargs", return_value=request):
-                actual = llm._prepare_transport_kwargs()
+        for tool in (RecordReviewTool, SubmitTestTool):
+            reply = ModelResponse(choices=[{"message": {"role": "assistant", "content": "ok"}}])
+            with patch("openhands.sdk.llm.llm.litellm_acompletion", return_value=reply) as send:
+                llm.generate(messages=[Message(role="user", content="test")],
+                             extra_body={"fixture": True}, tools=tool.create(None))
+            actual = send.call_args.kwargs
             self.assertTrue(actual["extra_body"]["fixture"])
             self.assertEqual(actual["reasoning_effort"], "low")
             self.assertNotIn("thinking", actual["extra_body"])

@@ -3,6 +3,7 @@
 import json
 from pathlib import Path
 
+from ..case import sha
 from ..generation.interventions import investigation_limit
 from ..generation.handoff import (
     BOUNDARIES, HANDOFF, LOOKUPS, TRANSITION, canonical_plan, lookup_available, plan_fields, writing_instruction,
@@ -88,16 +89,29 @@ def _verify_repair_catalog(usage, events, before):
         raise ValueError("Missing repair catalog records")
     fallback = any(e.get("kind") == "ConversationErrorEvent" and
                    e.get("detail") == "inactive_phase_tool" for e in events)
-    first = rows[0].get("tools_sha256")
+    summaries = {e["id"] for e in events if e.get("kind") == "Condensation" and e.get("id")}
+    first = None
     narrow = None
     for i, row in enumerate(rows):
         digest = row.get("tools_sha256")
+        if row.get("purpose") == "compaction":
+            if (row.get("summary_status") == "failed" and "condensation_id" not in row
+                    and digest == sha(b"[]") and not row.get("returned_tools")):
+                continue
+            if row.get("condensation_id") not in summaries or digest != sha(b"[]"):
+                raise ValueError("Unverified compaction in repair catalog")
+            summaries.remove(row["condensation_id"])
+            continue
+        if first is None:
+            first = digest
         if row.get("stable_tools") is True and digest == first and narrow is None and digest:
             continue
         if (not fallback or i < before + 1 or row.get("stable_tools") is not False
                 or not digest or digest == first or (narrow is not None and digest != narrow)):
             raise ValueError("Unexpected repair catalog change")
         narrow = digest
+    if first is None or summaries:
+        raise ValueError("Incomplete repair catalog")
 
 
 def verify_handoff(stage, usage, traces, *, enabled, flags=()):

@@ -47,20 +47,20 @@ def test_guided_uses_ties_without_losing_training_detections(monkeypatch):
                                                       (True, "none", "none"), (True, "high", "high")])
 def test_review_effort_does_not_change_writer(monkeypatch, supported, explicit, effort):
     provider = SimpleNamespace(supports_low_effort=supported, writer_thinking="default")
-    llm = SimpleNamespace(evalium_effort=explicit, _no_provider_reasoning=False, _dispatches=[])
+    llm = SimpleNamespace(reasoning_effort=explicit, _no_provider_reasoning=False, _dispatches=[])
     def observe(*args, compact):
-        assert compact and llm.evalium_effort == effort
+        assert compact and llm.reasoning_effort == effort
         return {"status": "abstain"}
     monkeypatch.setattr(contract_probe, "review_training", observe)
     result = contract_probe.economical_review(llm, provider, None, None)
-    assert result["effort"] == effort and llm.evalium_effort == explicit
+    assert result["effort"] == effort and llm.reasoning_effort == explicit
     assert chat_purpose({"tools": [{"function": {"name": "record_challenge"}}]}) == "reviewer"
     def timeout(*args, **kwargs):
         raise TimeoutError
     monkeypatch.setattr(contract_probe, "review_training", timeout)
     with pytest.raises(TimeoutError):
         contract_probe.economical_review(llm, provider, None, None)
-    assert llm.evalium_effort == explicit
+    assert llm.reasoning_effort == explicit
 
 
 def test_compact_schema_removes_constant_without_permitting_another_change():

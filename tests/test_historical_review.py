@@ -79,7 +79,7 @@ class HistoricalReview(unittest.TestCase):
                                       verify=lambda *args, **kwargs: {"behavioral_candidate": False,
                                           "observations": [{"revision": s, "status": "passed"} for s in ("base", "head")]})
             arms = generation_arms(judge=True, refinement_protocol="historical")
-            with patch("openhands.sdk.llm.llm.litellm_completion", side_effect=answer):
+            with patch("openhands.sdk.llm.llm.litellm_acompletion", side_effect=answer):
                 generate_pair(sandbox, Provider("gpt-4o-mini", SecretStr("fixture"), {}), root, arms,
                               direct_draft=True, dispatch_limit=6, draft_dispatch_limit=6,
                               refinement_protocol="historical")

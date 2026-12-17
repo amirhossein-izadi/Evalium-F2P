@@ -131,7 +131,7 @@ class OutputTest(unittest.TestCase):
             root = Path(tmp)
             sandbox = Sandbox(case, IMAGE)
             provider = Provider("gpt-4o-mini", SecretStr("fixture"), {})
-            with patch("openhands.sdk.llm.llm.litellm_completion", side_effect=submit_control):
+            with patch("openhands.sdk.llm.llm.litellm_acompletion", side_effect=submit_control):
                 histories = generate_pair(sandbox, provider, root, direct_draft=True,
                                           refinement_protocol="matched", draft_access_context="dynamic",
                                           feedback_policy="structured")

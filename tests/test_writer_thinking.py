@@ -35,7 +35,7 @@ class WriterThinkingTests(unittest.TestCase):
                     "role": "assistant", "tool_calls": [{"id": "1", "type": "function",
                                                          "function": {"name": "record_probe", "arguments": "{}"}}]}}]),
             ]
-            with patch("openhands.sdk.llm.llm.litellm_completion", side_effect=replies) as send:
+            with patch("openhands.sdk.llm.llm.litellm_acompletion", side_effect=replies) as send:
                 for name in ("submit_test", "record_probe"):
                     llm._transport_call(messages=[{"role": "user", "content": "x"}], tools=[tool(name)])
             writer, reviewer = [c.kwargs for c in send.call_args_list]

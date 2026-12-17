@@ -13,6 +13,56 @@ from evalium.generation.tools.submission import SubmitTestTool
 from evalium.provider import Provider
 
 
+@pytest.mark.parametrize(("levels", "expected"), [
+    (["low", "none", "minimal"], "minimal"), (["none"], None), (["none", "low"], "low"),
+    (["max", "high", "low"], "low"), (["high"], None), (None, None), ("low", None),
+])
+def test_lowest_supported_requires_verified_effort_and_reaches_wire(monkeypatch, levels, expected):
+    monkeypatch.setenv("OPENCODE_API_KEY", "fixture")
+    monkeypatch.setenv("EVALIUM_MAX_OUTPUT_TOKENS", "8192")
+    item = {"id": "test-provider", "recommended_api": "responses",
+            "limit": {"context": 65536, "output": 16384},
+            "capabilities": {"reasoning": {"effort": levels, "default": {"value": "high"}}},
+            "cost": {"text": {"input": {"price": 0}, "output": {"price": 0}}}}
+    settings = dict(input_cap="catalog", output_cap="catalog", effort="lowest_supported")
+    with patch("evalium.provider._catalog_rows", return_value=[item]):
+        if expected is None:
+            with pytest.raises(ValueError, match="No verified"):
+                Provider.load("opencode-go/test-provider", None, writer_settings=settings)
+            return
+        provider = Provider.load("opencode-go/test-provider", None, writer_settings=settings)
+    assert provider.runtime_settings()["reasoning_effort"] == expected
+    observed = []
+
+    async def send(client, request, **kwargs):
+        observed.append(json.loads(request.content))
+        reply = {"id": "resp_1", "object": "response", "created_at": 1, "status": "completed",
+                 "model": "test-provider", "output": [{"id": "r1", "type": "reasoning",
+                 "encrypted_content": "opaque", "summary": []}, {"id": "msg_1", "type": "message",
+                 "role": "assistant", "status": "completed", "content": [
+                     {"type": "output_text", "text": "ok", "annotations": []}]}],
+                 "usage": {"input_tokens": 100, "output_tokens": 50, "total_tokens": 150,
+                           "input_tokens_details": {"cached_tokens": 0},
+                           "output_tokens_details": {"reasoning_tokens": 40}}}
+        return httpx.Response(200, json=reply, request=request)
+
+    monkeypatch.setattr(httpx.AsyncClient, "send", send)
+    llm = create_model(provider)
+    prompt = Message(role="user", content="request")
+    with patch("evalium.generation.model.token_counter") as count:
+        result = llm.generate(messages=[prompt])
+        llm.generate(messages=[prompt, result.message, Message(role="user", content="continue")])
+        count.assert_not_called()
+    assert len(observed) == 2
+    for body in observed:
+        assert body["reasoning"]["effort"] == expected
+        assert "max_output_tokens" not in body
+    assert any(i.get("encrypted_content") == "opaque" for i in observed[1]["input"])
+    assert llm._dispatches == [None, None]
+    assert [(u.prompt_tokens, u.completion_tokens, u.reasoning_tokens)
+            for u in llm.metrics.token_usages] == [(100, 50, 40)] * 2
+
+
 @pytest.mark.parametrize(("model", "path", "key", "effort"), [
     ("direct/openai/gpt-5-mini", "https://api.openai.com/v1/responses", "OPENAI_API_KEY", "low"),
     ("direct/anthropic/claude-sonnet-4-6", "https://api.anthropic.com/v1/messages", "ANTHROPIC_API_KEY", "high"),
@@ -28,7 +78,7 @@ def test_writer_wire(model, path, key, effort, override, final, native, monkeypa
     monkeypatch.setenv(key, "test-credential")
     observed = []
 
-    def send(client, request, **kwargs):
+    async def send(client, request, **kwargs):
         assert str(request.url) == path
         observed.append((request.headers, json.loads(request.content)))
         if path.endswith("/responses"):
@@ -51,7 +101,7 @@ def test_writer_wire(model, path, key, effort, override, final, native, monkeypa
         provider = Provider.load(model, None, writer_settings={"input_cap": "catalog", "output_cap": "catalog",
                                                               "effort": effort or "default"})
     llm = create_model(provider)
-    monkeypatch.setattr(httpx.Client, "send", send)
+    monkeypatch.setattr(httpx.AsyncClient, "send", send)
     llm.evalium_native_single_call = native
     llm._submit_only = not final
     llm._final_submission = final
@@ -158,7 +208,7 @@ def test_optional_named_tool_override_reaches_serialized_request(monkeypatch, ro
     llm = create_model(provider)
     captured = []
 
-    def send(client, request, **kwargs):
+    async def send(client, request, **kwargs):
         captured.append(json.loads(request.content))
         if api == "responses":
             reply = {"id": "resp_1", "object": "response", "created_at": 1, "status": "completed",
@@ -170,7 +220,7 @@ def test_optional_named_tool_override_reaches_serialized_request(monkeypatch, ro
                      "choices": [{"index": 0, "finish_reason": "stop", "message": {"role": "assistant", "content": "ok"}}]}
         return httpx.Response(200, json=reply, request=request)
 
-    monkeypatch.setattr(httpx.Client, "send", send)
+    monkeypatch.setattr(httpx.AsyncClient, "send", send)
     llm._submit_only = mode == "direct"
     llm._final_submission = mode == "last"
     llm._call_limit = 1 if mode == "direct" else 2

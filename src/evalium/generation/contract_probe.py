@@ -114,17 +114,17 @@ def probe_status(review, first):
 
 def economical_review(llm, provider, training, draft):
     """Scope effort to a single request and keep explicit writer settings intact."""
-    previous = llm.evalium_effort
+    previous = llm.reasoning_effort
     if (provider.supports_low_effort and previous is None and not llm._no_provider_reasoning
             and provider.writer_thinking == "default"):
-        llm.evalium_effort = "low"
+        llm.reasoning_effort = "low"
     try:
         slot = len(llm._dispatches)
         review = review_training(llm, training, draft, compact=True)
-        return {**review, "review_mode": "compact", "effort": llm.evalium_effort,
+        return {**review, "review_mode": "compact", "effort": llm.reasoning_effort,
                 "dispatch_index": slot}
     finally:
-        llm.evalium_effort = previous
+        llm.reasoning_effort = previous
 
 
 def review_training(llm, hardening, draft, *, compact=False):

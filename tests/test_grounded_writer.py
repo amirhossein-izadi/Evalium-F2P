@@ -203,7 +203,7 @@ class GroundedWriterTests(unittest.TestCase):
             return ModelResponse(choices=[{"message": message, "finish_reason": "tool_calls"}])
 
         with closing(create_conversation(sandbox, provider, out, None, grounded_tools=True)) as conversation:
-            with patch("openhands.sdk.llm.llm.litellm_completion", side_effect=respond):
+            with patch("openhands.sdk.llm.llm.litellm_acompletion", side_effect=respond):
                 conversation.send_message("Find the signature.")
                 run_turn(conversation)
         schemas = {tool["function"]["name"]: tool["function"]["parameters"] for tool in requests[0]["tools"]}

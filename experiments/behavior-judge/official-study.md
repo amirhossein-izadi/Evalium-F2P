@@ -20,7 +20,7 @@ Use the locked dependencies with the verified extra, an amd64 Docker host, two p
 
 ```sh
 study=experiments/behavior-judge
-export EVALIUM_MAX_INPUT_TOKENS=32768 EVALIUM_MAX_OUTPUT_TOKENS=1800
+export EVALIUM_REPLAY_TOKEN_CAPS=1 EVALIUM_MAX_INPUT_TOKENS=32768 EVALIUM_MAX_OUTPUT_TOKENS=1800
 docker pull swebench/sweb.eval.x86_64.sympy_1776_sympy-15809:latest
 docker pull swebench/sweb.eval.x86_64.sympy_1776_sympy-23262:latest
 python "$study/run.py" --design "$study/heldout-official.json" --output runs/official-default

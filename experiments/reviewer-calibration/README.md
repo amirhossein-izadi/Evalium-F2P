@@ -7,7 +7,7 @@ The writer first submits one draft from the public issue and production patch. O
 The following commands assume the locked environment, a configured OpenCode Go provider for generation, the pinned Verified dataset and cached official images. The experiment registers two fresh PRs and the hashes of their panels. Each has two deliberately incomplete implementations and one alternative valid implementation. The panel files and developer tests are outside the writer's tools.
 
 ```sh
-export EVALIUM_MAX_INPUT_TOKENS=32768 EVALIUM_MAX_OUTPUT_TOKENS=1800
+export EVALIUM_REPLAY_TOKEN_CAPS=1 EVALIUM_MAX_INPUT_TOKENS=32768 EVALIUM_MAX_OUTPUT_TOKENS=1800
 uv run python experiments/reviewer-calibration/calibrate.py --cache /data/cache --output /data/calibration
 uv run python experiments/reviewer-calibration/retention.py --cache /data/cache --calibration /data/calibration
 uv run evalium --cache /data/cache --output /data/study experiment experiments/reviewer-calibration/verified.toml --execute

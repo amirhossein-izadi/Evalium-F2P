@@ -160,6 +160,8 @@ def summarize(root: Path):
                     "recorded_responses": len(usage.get("calls", [])), "usage_complete": usage.get("usage_complete"),
                     "blocked_reason": usage.get("blocked_reason"), "undiscounted_estimate_usd": cost,
                     "cache_adjusted_estimate_usd": adjusted}
+                if "usage_profile" in usage:
+                    row["stage_usage"][stage]["usage_profile"] = usage["usage_profile"]
                 if "skip_reason" in usage:
                     row["stage_usage"][stage]["skip_reason"] = usage["skip_reason"]
                 if usage.get("usage_complete") is False and isinstance(usage.get("dispatch_count"), int):

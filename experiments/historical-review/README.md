@@ -22,7 +22,7 @@ From this checkout on the worker, use the existing locked Python environment and
 
 ```bash
 set -eu
-export PYTHONPATH="$PWD/src" EVALIUM_MAX_INPUT_TOKENS=32768 EVALIUM_MAX_OUTPUT_TOKENS=1800
+export PYTHONPATH="$PWD/src" EVALIUM_REPLAY_TOKEN_CAPS=1 EVALIUM_MAX_INPUT_TOKENS=32768 EVALIUM_MAX_OUTPUT_TOKENS=1800
 export OPENHANDS_SUPPRESS_BANNER=1 LITELLM_LOCAL_MODEL_COST_MAP=True
 : "${RUN:?Set RUN to a fresh private output path}"
 py=/srv/evalium/workspace/.venv/bin/python

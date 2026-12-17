@@ -45,6 +45,25 @@ def check_effort_supported(model, effort, supported, *, thinking_off_translation
         raise ValueError(f"Unsupported reasoning effort {effort!r} for {model}")
 
 
+def resolve_effort(model, effort, reasoning, *, thinking_off_translation=False):
+    """Resolve the opt-in low-reasoning policy before reserving or dispatching."""
+    supported = reasoning.get("effort")
+    if effort == "lowest_supported":
+        if reasoning.get("supported", True) is True:
+            if isinstance(supported, (list, tuple)) and all(isinstance(s, str) for s in supported):
+                for level in ("minimal", "low"):
+                    if level in supported:
+                        return level
+        raise ValueError(f"No verified minimal/low reasoning level for {model}; "
+                         "choose an explicit effort or default")
+    if effort and (reasoning.get("supported") is False or
+                   (supported is not None and (not isinstance(supported, (list, tuple))
+                                               or not all(isinstance(s, str) for s in supported)))):
+        raise ValueError(f"Unsupported reasoning effort {effort!r} for {model}")
+    check_effort_supported(model, effort, supported, thinking_off_translation=thinking_off_translation)
+    return effort
+
+
 class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, *args):
         return None
@@ -122,8 +141,15 @@ class Provider:
     request_timeout_seconds: int = DEFAULT_REQUEST_TIMEOUT_SECONDS
     single_tool_choice: str | None = None
     supports_low_effort: bool = False
+    compact_at_percent: int = 85
 
     def __post_init__(self):
+        for name in ("catalog_input", "catalog_output", "input_cap", "output_cap"):
+            value = getattr(self, name)
+            if value is not None and (type(value) is not int or value <= 0):
+                raise ValueError(f"Invalid {name} for {self.model}")
+        if type(self.compact_at_percent) is not int or not 1 <= self.compact_at_percent <= 100:
+            raise ValueError("compact_at_percent must be an integer from 1 to 100")
         if self.single_tool_choice not in {None, "auto"}:
             raise ValueError("single_tool_choice may only override a named tool with auto")
         if type(self.request_timeout_seconds) is not int or self.request_timeout_seconds < 1:
@@ -142,9 +168,25 @@ class Provider:
             if self.effort not in {None, "none"}:
                 raise ValueError("Disabled writer thinking conflicts with the requested reasoning effort")
 
+    @property
+    def input_estimator(self):
+        if self.input_cap is None:
+            return "off"
+        if self.api_mode == "chat":
+            return "chat"
+        # Never relax the existing estimate on a metered or unknown route.
+        if (self.endpoint == f"{GO}/openai/v1"
+                and self.token_rate("prompt") == self.token_rate("completion") == 0
+                and self.reserved_dispatch_cost_usd(1) == 0):
+            return "responses"
+        return "legacy_responses"
+
     def runtime_settings(self):
         return {"input_cap": self.input_cap, "output_cap": self.output_cap, "reasoning_effort": self.effort,
-                "writer_thinking": self.writer_thinking, "transport_policy": 2,
+                "writer_thinking": self.writer_thinking, "transport_policy": 6,
+                "catalog_input": self.catalog_input, "catalog_output": self.catalog_output,
+                "compact_at_percent": self.compact_at_percent,
+                "input_estimator": self.input_estimator,
                 **({"single_tool_choice": self.single_tool_choice} if self.single_tool_choice else {}),
                 "request_timeout_seconds": self.request_timeout_seconds}
 
@@ -204,8 +246,17 @@ class Provider:
                 raise ValueError(f"Model missing from selected catalog: {model}")
         limits = item.get("limit") or {}
         context = limits.get("context") or item.get("context_length")
-        catalog_input = limits.get("input") or context
-        catalog_output = limits.get("output") or (item.get("top_provider") or {}).get("max_completion_tokens") or context
+        capacities = [c for c in (limits.get("input"), context) if c is not None]
+        if any(type(c) is not int or c <= 0 for c in capacities):
+            raise ValueError(f"Invalid input capacity for {model}")
+        catalog_input = min(capacities, default=None)
+        catalog_output = limits.get("output")
+        if catalog_output is None:
+            catalog_output = (item.get("top_provider") or {}).get("max_completion_tokens")
+        if catalog_output is None:
+            catalog_output = context
+        if catalog_output is not None and (type(catalog_output) is not int or catalog_output <= 0):
+            raise ValueError(f"Invalid output capacity for {model}")
         if settings is not None:
             def optional_cap(key):
                 value = settings.get(key)
@@ -216,21 +267,23 @@ class Provider:
                     raise ValueError(f"{key} must be positive or none")
                 return number
 
-            input_cap = optional_cap("EVALIUM_MAX_INPUT_TOKENS")
-            output_cap = optional_cap("EVALIUM_MAX_OUTPUT_TOKENS")
+            # Old study shells often export these globally. Never silently
+            # truncate a new run because of a previous reproduction session.
+            replay = settings.get("EVALIUM_REPLAY_TOKEN_CAPS") == "1"
+            input_cap = optional_cap("EVALIUM_MAX_INPUT_TOKENS") if replay else None
+            output_cap = optional_cap("EVALIUM_MAX_OUTPUT_TOKENS") if replay else None
+            compact_at = int(settings.get("EVALIUM_COMPACT_AT_PERCENT", "85"))
             effort = normalize_effort(overrides.get(model, settings.get("EVALIUM_REASONING_EFFORT")) or None)
-            supported = item.get("capabilities", {}).get("reasoning", {}).get("effort")
-            check_effort_supported(model, effort, supported,
-                                   thinking_off_translation=model == "opencode-go/deepseek-v4.1-flash")
             thinking = "default"
         else:
             keys = set(writer_settings)
-            if not {"input_cap", "output_cap"} <= keys <= {
-                    "input_cap", "output_cap", "writer_thinking", "effort", "request_timeout_seconds", "single_tool_choice"}:
-                raise ValueError("Pinned writer settings require input_cap and output_cap")
+            if not keys <= {"input_cap", "output_cap", "writer_thinking", "effort",
+                            "request_timeout_seconds", "single_tool_choice", "compact_at_percent"}:
+                raise ValueError("Unknown pinned writer setting")
+            compact_at = writer_settings.get("compact_at_percent", 85)
 
             def pinned_cap(name, catalog_cap):
-                value = writer_settings[name]
+                value = writer_settings.get(name, "catalog")
                 if value == "catalog":
                     return None
                 if type(value) is not int or value < 1 or (catalog_cap is not None and value > catalog_cap):
@@ -245,10 +298,16 @@ class Provider:
                 writer_settings.get("effort", "none" if thinking == "disabled" else "default"))
             if thinking == "disabled" and effort is None:
                 effort = "none"
-            supported = item.get("capabilities", {}).get("reasoning", {}).get("effort")
-            check_effort_supported(model, effort, supported,
-                                   thinking_off_translation=model == "opencode-go/deepseek-v4.1-flash")
-        options = dict(supports_low_effort="low" in (supported or ()), input_cap=input_cap, output_cap=output_cap, catalog_input=catalog_input,
+        reasoning = (item.get("capabilities") or {}).get("reasoning") or {}
+        if not isinstance(reasoning, dict):
+            reasoning = {}
+        effort = resolve_effort(model, effort, reasoning, thinking_off_translation=(
+            model == "opencode-go/deepseek-v4.1-flash" and item.get("recommended_api") == "chat-completions"))
+        supported = reasoning.get("effort")
+        options = dict(compact_at_percent=compact_at,
+                       supports_low_effort=reasoning.get("supported", True) is True
+                       and isinstance(supported, (list, tuple)) and "low" in supported,
+                       input_cap=input_cap, output_cap=output_cap, catalog_input=catalog_input,
                        catalog_output=catalog_output, effort=effort, writer_thinking=thinking)
         if writer_settings and "single_tool_choice" in writer_settings:
             options["single_tool_choice"] = writer_settings["single_tool_choice"]

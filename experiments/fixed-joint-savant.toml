@@ -1,0 +1,14 @@
+version = 1
+instances = ["django__django-11885", "sympy__sympy-15875"]
+writer_profile = "fixed-joint-v1"
+calls_per_stage = 3
+image_source = "published"
+image_policy = "missing"
+compare_originals = true
+
+[[models]]
+label = "savant"
+model = "opencode-go/subq-savant-1.4-free"
+budget_usd = 0.000001
+# Leave token limits to the provider. Keep a finite transport watchdog.
+writer_settings = { effort = "low", request_timeout_seconds = 900, single_tool_choice = "auto" }

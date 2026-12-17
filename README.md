@@ -69,6 +69,84 @@ uv run evalium experiment experiments/verified.toml
 
 [Django/SymPy writer calibration](experiments/writer-calibration/README.md) · [Verified study policies and worker runbook](docs/verified-study.md) · [Reproduce a run](docs/reproduce.md) · [Provider configuration template](.env.example) · [Official multi-model manifest](experiments/opencode-go.toml)
 
+### Getting a runnable test before tuning cost
+
+For Savant 1.4 Free, start with [Fixed Joint with Savant](experiments/fixed-joint-savant.toml).
+It pins `low` for reproducibility, uses the provider's token
+limits, and keeps a 900-second request watchdog. The three-call stage budget
+and Docker test deadline are independent of this timeout.
+
+In a draft-only development check on six previously studied PRs, this
+configuration produced six drafts in each order. Four passed F2P and P2P
+in the first round and five in reverse order. Both previously successful
+controls passed twice. This checks draft delivery, not the effect of
+coverage feedback or of changing reasoning effort alone.
+
+For another model, use the following inside its `[[models]]` block:
+
+```toml
+writer_settings = { effort = "default", compact_at_percent = 85 }
+```
+
+`default` leaves reasoning to the provider. Pin its own effort name (for
+example `low`, `high`, `xhigh`, `max`, `xmax`) per model. Declared levels
+are checked before sending. Without a published list, a requested level is
+not a guarantee of support. `lowest_supported` requires a declared `minimal`
+or `low`, in that order. Only explicit `none`/`off` or legacy disabled
+settings request thinking off. Without a writer table, use
+`EVALIUM_REASONING_BY_MODEL` (JSON keyed by full model ID) or
+`EVALIUM_REASONING_EFFORT`.
+
+### Context, cache and cost
+
+Free and paid runs use the model's capacity. No local token estimate gates
+ordinary requests. OpenHands uses the smaller of published input/context
+limits, falling back to SDK metadata. At over 85% of a 100k window, for
+example, the SDK can summarize older turns before the next action. This is
+a trigger, not a rejection threshold. The SDK measures the working history
+locally; only provider usage is used for consumption. Set `compact_at_percent`
+from 1 to 100 or `EVALIUM_COMPACT_AT_PERCENT` for unpinned runs.
+If capacity is unknown, SDK event pressure and overflow requests still apply.
+
+Summaries use the same model, fork and call allowance. The initial task and
+system prefix are protected and original events remain in the trajectory.
+The last call is reserved for action. Empty automatic summaries retain the
+original view. Transport failures and unresolved explicit overflow surface
+as errors. A single oversized initial task cannot be solved by summarizing history.
+
+Use `usage.json` → `usage_profile` for effective capacity, peak reported
+input, summary calls, system/tool hash changes, measured cache-read share
+and reported cost when available. A stable schema does not prove a cache
+hit. `calls` and `reported_token_totals` include reasoning within output.
+Check `usage_complete` before comparing stages. Missing reported cost is
+`null`; rate-based estimates are separate. Each dispatch spends one slot,
+including a timeout. Start a fresh run for transport policy 6. Both Chat and
+Responses use the SDK's async deadline per attempt (`request_timeout_seconds`,
+300 by default). This is not a deadline for the entire stage or PR.
+
+```sh
+evalium status runs/my-experiment
+evalium status runs/my-experiment --instance django__django-11885 --timeline
+```
+
+`model_usage` groups measured totals and reporting counts by full model ID.
+Compare `reported_cost_calls` and `estimated_cost_calls` separately with
+`dispatches` to recognize partial costs. Compare
+cache shares only on measured calls. SDK counters can contain default zeros;
+the separate `cache_breakdown_complete` flag requires both read and write
+measurements before deriving uncached tokens or cache-adjusted cost.
+
+Local recording works offline. For optional Langfuse integration configure
+`OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` (full trace URL),
+`OTEL_EXPORTER_OTLP_TRACES_PROTOCOL=http/protobuf` and
+`OTEL_EXPORTER_OTLP_TRACES_HEADERS` with the receiver's credentials, then run
+`evalium trace-export runs/my-experiment --backend otlp`. Only reported cost
+is mapped to Langfuse cost details; estimates remain separate metadata.
+
+Historical reproduction only: numeric `input_cap`/`output_cap` pins retain
+the old admission and output rules. Shell caps from older study guides are
+ignored unless `EVALIUM_REPLAY_TOKEN_CAPS=1` is explicitly exported.
+
 The [calibrated reviewer study](experiments/reviewer-calibration/README.md) gives the reviewer and coverage-guided writer the same dispatch allowance. Its [scoring definitions](experiments/reviewer-calibration/measurement.md) cover attributable failures, correct controls, missing evidence and paired differences.
 
 The [matched pilot and executable-review protocol](experiments/coverage-pilot/README.md) explain the baseline, run the two-arm development cohort, and exercise the independent reviewer with a measured partial fix.

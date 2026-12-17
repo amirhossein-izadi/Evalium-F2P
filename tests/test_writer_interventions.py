@@ -159,7 +159,7 @@ def test_focused_context_and_preview_through_openhands(tmp_path):
         output.mkdir()
         requests = []
         flags = ["check_test", *(["focused_refinement"] if context == "focused" else [])]
-        with patch("openhands.sdk.llm.llm.litellm_completion", side_effect=_request_response(requests)):
+        with patch("openhands.sdk.llm.llm.litellm_acompletion", side_effect=_request_response(requests)):
             histories = generate_pair(sandbox, provider, output, writer_interventions=flags,
                                       dispatch_limit=4, draft_dispatch_limit=4, feedback_policy="structured")
         assert len(requests) == 5
@@ -234,7 +234,7 @@ class Extra(unittest.TestCase):
 
     box.verify.side_effect = observe
     flags = [policy] + (["focused_refinement"] if focused else [])
-    with patch("openhands.sdk.llm.llm.litellm_completion", side_effect=respond):
+    with patch("openhands.sdk.llm.llm.litellm_acompletion", side_effect=respond):
         histories = generate_pair(box, Provider("gpt-4o-mini", SecretStr("fixture"), {}), tmp_path,
                                   refinement_protocol="matched", writer_interventions=flags,
                                   dispatch_limit=2, draft_dispatch_limit=2)
@@ -293,7 +293,7 @@ def test_annotated_guidance_is_a_separate_arm_with_the_same_draft(tmp_path):
     sandbox.verify.side_effect = lambda _source, repeats: reference_verdict(_observations(repeats), None)
     provider = Provider("gpt-4o-mini", SecretStr("fixture"), {})
     requests = []
-    with patch("openhands.sdk.llm.llm.litellm_completion", side_effect=_request_response(requests)):
+    with patch("openhands.sdk.llm.llm.litellm_acompletion", side_effect=_request_response(requests)):
         generate_pair(sandbox, provider, tmp_path, arms=("baseline", "guided", "guided_context"),
                       writer_interventions=["check_test", "coverage_context"],
                       dispatch_limit=4, draft_dispatch_limit=4, feedback_policy="structured")
@@ -372,7 +372,7 @@ def test_paired_focus_changes_only_guided_history(tmp_path, reverse):
     if reverse:
         arms[1:] = arms[:0:-1]
     requests = []
-    with patch("openhands.sdk.llm.llm.litellm_completion", side_effect=_request_response(requests)):
+    with patch("openhands.sdk.llm.llm.litellm_acompletion", side_effect=_request_response(requests)):
         histories = generate_pair(sandbox, provider, tmp_path, arms=arms, writer_interventions=flags,
                                   dispatch_limit=4, draft_dispatch_limit=4, feedback_policy="structured")
     assert len(requests) == 6
@@ -431,7 +431,7 @@ def test_last_writer_opportunity_after_review_is_charged_once(tmp_path, separate
         return ModelResponse(choices=[{"message": message, "finish_reason": "tool_calls"}],
                              usage={"prompt_tokens": 20, "completion_tokens": 5})
 
-    with patch("openhands.sdk.llm.llm.litellm_completion", side_effect=respond):
+    with patch("openhands.sdk.llm.llm.litellm_acompletion", side_effect=respond):
         histories = generate_pair(box, provider, tmp_path, arms=["guided", "judge"],
                                   refinement_protocol="matched", dispatch_limit=2,
                                   judge_provider=provider if separate_reviewer else None,

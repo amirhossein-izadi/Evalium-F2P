@@ -129,7 +129,7 @@ def test_iteration_forks_and_trace_reconciliation(tmp_path, limit, mode, stop, c
     box.verify = verify
     flags = FLAGS[:-1] if mode == "control" else FLAGS
     arms = ("baseline", "guided")
-    with patch("openhands.sdk.llm.llm.litellm_completion", side_effect=respond):
+    with patch("openhands.sdk.llm.llm.litellm_acompletion", side_effect=respond):
         generate_pair(box, Provider("gpt-4o-mini", SecretStr("fixture"), {}), tmp_path, arms=arms,
                       refinement_protocol="matched", direct_draft=True, dispatch_limit=2,
                       draft_dispatch_limit=limit, writer_interventions=flags)

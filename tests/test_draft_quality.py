@@ -124,7 +124,7 @@ def test_shared_draft_recovery_and_provenance(tmp_path, mode, limit, action, exp
     box = SimpleNamespace(case=SimpleNamespace(base=base, head=head, instance=task, patch="public"),
                           changed={"api.py": [3]}, verify=verify)
     arms = ("baseline", "guided")
-    with patch("openhands.sdk.llm.llm.litellm_completion", side_effect=respond):
+    with patch("openhands.sdk.llm.llm.litellm_acompletion", side_effect=respond):
         generate_pair(box, Provider("gpt-4o-mini", SecretStr("fixture"), {}), tmp_path,
                       arms=arms, refinement_protocol="matched", direct_draft=True, dispatch_limit=2,
                       draft_dispatch_limit=limit, writer_interventions=["draft_quality"])

@@ -50,8 +50,11 @@ def recorded_span(row, project=None):
         attrs["langsmith.span.kind"] = "llm"
         if row["name"] == "auxiliary.embedding":
             attrs.update({"langsmith.span.kind": "embedding", "gen_ai.operation.name": "embeddings"})
+        if "reported_cost_usd" in fields:
+            attrs["langfuse.observation.cost_details"] = json.dumps({"total": fields["reported_cost_usd"]})
         counters = {"input_tokens": "input_tokens", "output_tokens": "output_tokens",
-                    "cache_read_tokens": "cache_read.input_tokens", "cache_write_tokens": "cache_write.input_tokens"}
+                    "reasoning_tokens": "reasoning.output_tokens",
+                    "cache_read_tokens": "cache_read.input_tokens", "cache_write_tokens": "cache_creation.input_tokens"}
         for field, key in counters.items():
             if field in fields:
                 attrs["gen_ai.usage." + key] = fields[field]

@@ -113,7 +113,7 @@ class BehaviorJudgeTests(unittest.TestCase):
                 },
             )
             provider = Provider("gpt-4o-mini", SecretStr("fixture"), {})
-            with patch("openhands.sdk.llm.llm.litellm_completion", side_effect=answer):
+            with patch("openhands.sdk.llm.llm.litellm_acompletion", side_effect=answer):
                 generate_pair(
                     sandbox,
                     provider,

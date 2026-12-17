@@ -24,7 +24,7 @@ CREATE INDEX IF NOT EXISTS spans_trace ON spans(trace, start_ns);
 """
 # Only operational metadata may cross the optional export boundary.
 FIELDS = frozenset("""
-model instance arm phase mode revision action image_id resumed assigned outcome error_type
+model instance arm phase mode revision action image_id resumed assigned outcome error_type purpose
 dispatched estimated_input_tokens input_tokens output_tokens cache_read_tokens cache_write_tokens
 estimated_cost_usd estimated_input_usd estimated_output_usd reported_cost_usd reasoning_tokens block_reason behavioral_candidate p2p verdict source_cache_hit source policy worker_sha256 disk_free_bytes worker_cpu_ms worker_peak_rss_bytes
 """.split())
@@ -137,6 +137,7 @@ def status(root, *, timeline=False, instance=None):
             conn.row_factory = sqlite3.Row
             yield from conn.execute("SELECT * FROM spans ORDER BY start_ns")
     tokens = Counter()
+    models = {}
     provider_errors = Counter()
     tool_errors = Counter()
     cache_known = Counter()
@@ -180,13 +181,35 @@ def status(root, *, timeline=False, instance=None):
             else:
                 auxiliary_calls["without_reported_cost"] += 1
         if row["name"] == "llm.call":
+            if "reported_cost_usd" in attrs:
+                costs["llm_reported_usd"] += attrs["reported_cost_usd"]
+            elif attrs.get("dispatched"):
+                calls["without_reported_cost"] += 1
+            if attrs.get("purpose") == "compaction":
+                calls["compaction"] += 1
             if "estimated_cost_usd" in attrs:
                 costs["llm_estimated_usd"] += attrs["estimated_cost_usd"]
+            elif attrs.get("dispatched"):
+                calls["without_estimated_cost"] += 1
             calls["started"] += 1
             if row["state"] == "error" and attrs.get("dispatched"):
                 provider_errors[attrs.get("error_type", "unknown")] += 1
             if attrs.get("dispatched"):
                 calls["dispatched"] += 1
+                model = models.setdefault(attrs.get("model", "unknown"), Counter())
+                model["dispatches"] += 1
+                if "estimated_cost_usd" in attrs:
+                    model["estimated_cost_usd"] += attrs["estimated_cost_usd"]
+                    model["estimated_cost_calls"] += 1
+                if "reported_cost_usd" in attrs:
+                    model["reported_cost_usd"] += attrs["reported_cost_usd"]
+                    model["reported_cost_calls"] += 1
+                if "input_tokens" in attrs:
+                    model["peak_input_tokens"] = max(model["peak_input_tokens"], attrs["input_tokens"])
+                for key in ("input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens", "reasoning_tokens"):
+                    if key in attrs:
+                        model[key] += attrs[key]
+                        model[key + "_measured_calls"] += 1
                 if "input_tokens" not in attrs or "output_tokens" not in attrs:
                     calls["without_complete_usage"] += 1
                 else:
@@ -218,6 +241,7 @@ def status(root, *, timeline=False, instance=None):
             except BlockingIOError:
                 owned = True
     return {**({"timeline": history} if timeline else {}), "attempts": len(attempts), "spans": sum(counts.values()),
+            "model_usage": {key: dict(value) for key, value in models.items()},
             "worker_lock_held": owned, "operations": dict(counts), "disk_free_bytes": shutil.disk_usage(root).free,
             "open_spans": open_spans, "instance_outcomes": dict(jobs), "sandbox_outcomes": dict(observations),
             "tool_errors": [{"operation": tool, "error_type": cause, "count": count}
@@ -231,5 +255,5 @@ def execution_summary(root):
     snapshot = status(root)
     return {key: snapshot[key] for key in (
         "llm_calls", "llm_dispatch_errors", "tool_errors", "cache_breakdown",
-        "reported_tokens", "costs", "sandbox_outcomes", "instance_outcomes",
+        "reported_tokens", "model_usage", "costs", "sandbox_outcomes", "instance_outcomes",
     )}

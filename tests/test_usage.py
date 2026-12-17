@@ -49,7 +49,7 @@ class DispatchTests(unittest.TestCase):
             for number, arm in enumerate(("draft", "baseline", "guided"), 1):
                 answers.append(response("submit_test", {"behavior": "Check the public return value",
                                                        "source": f"# {arm}"}, number))
-            with patch("openhands.sdk.llm.llm.litellm_completion", side_effect=answers) as send:
+            with patch("openhands.sdk.llm.llm.litellm_acompletion", side_effect=answers) as send:
                 histories = generate_pair(sandbox, priced_model(), root)
             self.assertEqual(send.call_count, 5)
             observed = [m for m in send.call_args_list[1].kwargs["messages"] if m["role"] == "tool"]
@@ -149,7 +149,7 @@ class DispatchTests(unittest.TestCase):
             (root / "module.py").write_text("VALUE = 7")
             case = SimpleNamespace(case=SimpleNamespace(head=root, base=root, instance=SimpleNamespace(context=["module.py"])))
             with (closing(create_conversation(case, priced_model(), root, None, iterations_per_turn=1)) as conv,
-                  patch("openhands.sdk.llm.llm.litellm_completion", return_value=response) as send):
+                  patch("openhands.sdk.llm.llm.litellm_acompletion", return_value=response) as send):
                 conv.send_message("Read the file.")
                 run_turn(conv)
                 save_usage(conv, priced_model(), root)
@@ -196,7 +196,7 @@ class DispatchTests(unittest.TestCase):
             sandbox = SimpleNamespace(case=SimpleNamespace(head=root, base=root, instance=SimpleNamespace(context=[])))
             with (recording(root), patch("evalium.agent.propose_draft", side_effect=seed),
                   patch("evalium.generation.model.token_counter", side_effect=[100, INPUT_LIMIT + 1, 200]),
-                  patch("openhands.sdk.llm.llm.litellm_completion", return_value=response) as send):
+                  patch("openhands.sdk.llm.llm.litellm_acompletion", return_value=response) as send):
                 histories = generate_pair(sandbox, priced_model(), root)
             ops = status(root, timeline=True)
             calls = [r for r in ops["timeline"] if r["operation"] == "llm.call"]
@@ -221,7 +221,7 @@ class DispatchTests(unittest.TestCase):
             root = Path(tmp)
             sandbox = SimpleNamespace(case=SimpleNamespace(head=root, base=root, instance=SimpleNamespace(context=[])))
             with (closing(create_conversation(sandbox, provider, root, CandidateReviewer(sandbox, root, False))) as draft,
-                  patch("openhands.sdk.llm.llm.litellm_completion", return_value=response) as send,
+                  patch("openhands.sdk.llm.llm.litellm_acompletion", return_value=response) as send,
                   patch("evalium.generation.model.token_counter", return_value=200) as count):
                 draft.send_message("Finish.")
                 draft.run()
@@ -248,7 +248,7 @@ class DispatchTests(unittest.TestCase):
                 llm._call_limit = call_limit
                 with (patch.object(LLM, "_prepare_transport_kwargs", return_value={"messages": []}),
                       patch("evalium.generation.model.token_counter", return_value=count),
-                      patch("openhands.sdk.llm.llm.litellm_completion") as send):
+                      patch("openhands.sdk.llm.llm.litellm_acompletion") as send):
                     with self.assertRaisesRegex(ValueError, reason):
                         llm._transport_call(messages=[])
                     send.assert_not_called()
@@ -258,20 +258,21 @@ class DispatchTests(unittest.TestCase):
         llm = BudgetedLLM(model="openai/gpt-4o-mini", usage_id="test", api_key="offline")
         llm._call_limit = 1
         with (patch.object(LLM, "_prepare_transport_kwargs", return_value={"messages": []}),
-              patch("evalium.generation.model.token_counter", return_value=100),
-              patch("openhands.sdk.llm.llm.litellm_completion", side_effect=TimeoutError) as send):
+              patch("evalium.generation.model.token_counter") as count,
+              patch("openhands.sdk.llm.llm.litellm_acompletion", side_effect=TimeoutError) as send):
             with self.assertRaises(TimeoutError):
                 llm._transport_call(messages=[])
             with self.assertRaisesRegex(ValueError, "dispatch_limit"):
                 llm._transport_call(messages=[])
-            self.assertEqual(llm._dispatches, [100])
+            count.assert_not_called()
+            self.assertEqual(llm._dispatches, [None])
             self.assertEqual(send.call_count, 1)
 
 
 class UsageTests(unittest.TestCase):
-    def usage(self, provider, dispatched, rows):
+    def usage(self, provider, dispatched, rows, receipts=()):
         llm = SimpleNamespace(metrics=SimpleNamespace(token_usages=rows), _dispatches=[100] * dispatched,
-                              _call_limit=20, _blocked_reason=None)
+                              _call_limit=20, _blocked_reason=None, _responses_dispatches=list(receipts))
         with TemporaryDirectory() as tmp:
             output = Path(tmp)
             save_usage(SimpleNamespace(agent=SimpleNamespace(llm=llm, _sdk_turns=[])), provider, output)
@@ -286,6 +287,16 @@ class UsageTests(unittest.TestCase):
         self.assertAlmostEqual(usage["estimated_cost_usd_with_cache_rates"], 0.00040)
         self.assertTrue(usage["usage_complete"])
         self.assertEqual(usage["reported_token_totals"]["completion_tokens"], 30)
+
+    def test_responses_receipt_supplies_missing_sdk_writes(self):
+        sdk = TokenUsage(prompt_tokens=100, completion_tokens=30, cache_read_tokens=60)
+        receipt = dict(input_tokens=100, output_tokens=30, cache_read_tokens=60, cache_write_tokens=10)
+        provider = priced_model(input_cache_read=0.000001, input_cache_write=0.000004)
+        usage = self.usage(provider, 1, [sdk], [receipt])
+        self.assertEqual(usage["calls"][0]["cache_write_tokens"], 10)
+        self.assertAlmostEqual(usage["estimated_cost_usd_with_cache_rates"], 0.00040)
+        receipt.pop("cache_write_tokens")
+        self.assertIsNone(self.usage(provider, 1, [sdk], [receipt])["estimated_cost_usd_with_cache_rates"])
 
     def test_partial_telemetry_has_no_stage_estimate(self):
         row = TokenUsage(prompt_tokens=4, completion_tokens=1)

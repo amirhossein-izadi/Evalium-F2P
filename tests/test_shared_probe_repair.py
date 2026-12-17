@@ -55,7 +55,7 @@ class SharedProbeRepairTests(unittest.TestCase):
             sandbox = SimpleNamespace(case=SimpleNamespace(base=base, head=head, instance=task, patch="public"),
                                       changed={"ops.py": [1, 2, 3]}, verify=verify)
             arms = ("baseline", "guided", "judge")
-            with patch("openhands.sdk.llm.llm.litellm_completion", side_effect=respond):
+            with patch("openhands.sdk.llm.llm.litellm_acompletion", side_effect=respond):
                 histories = generate_pair(sandbox, Provider("gpt-4o-mini", SecretStr("fixture"), {}), root,
                                           arms=arms, refinement_protocol="repair_probe", direct_draft=True,
                                           draft_dispatch_limit=6, dispatch_limit=6)

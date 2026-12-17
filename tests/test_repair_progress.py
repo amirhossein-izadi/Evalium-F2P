@@ -174,7 +174,7 @@ def run_checkpoint(tmp_path, limit, timeout, probe, trivial=False, invalid=False
 
     box.verify = verify
     arms = ("baseline", "guided")
-    with patch("openhands.sdk.llm.llm.litellm_completion", side_effect=respond):
+    with patch("openhands.sdk.llm.llm.litellm_acompletion", side_effect=respond):
         generate_pair(box, Provider("gpt-4o-mini", SecretStr("fixture"), {}), tmp_path, arms=arms,
                       refinement_protocol="matched", direct_draft=True, dispatch_limit=2,
                       draft_dispatch_limit=limit, writer_interventions=flags)
@@ -356,7 +356,7 @@ def test_teardown_is_charged_as_a_screening_and_replayed_in_audit(tmp_path, succ
 
     box.verify = verify
     arms = ("baseline", "guided")
-    with patch("openhands.sdk.llm.llm.litellm_completion", side_effect=respond):
+    with patch("openhands.sdk.llm.llm.litellm_acompletion", side_effect=respond):
         generate_pair(box, Provider("gpt-4o-mini", SecretStr("fixture"), {}), tmp_path, arms=arms,
                       refinement_protocol="matched", direct_draft=True, dispatch_limit=2,
                       draft_dispatch_limit=2, writer_interventions=flags)

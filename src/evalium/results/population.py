@@ -64,6 +64,8 @@ def population(rows, arm):
 
 def token_buckets(usage):
     """Disjoint token counts on the chat endpoint. Reject impossible cache subsets per call."""
+    if usage.get("usage_profile", {}).get("cache_breakdown_complete") is False:
+        return None
     fields = ("prompt_tokens", "cache_read_tokens", "cache_write_tokens", "completion_tokens")
     calls = usage.get("calls", [])
     if (usage.get("usage_complete") is not True or usage.get("dispatch_count") != len(calls)

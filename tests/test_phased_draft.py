@@ -41,7 +41,7 @@ def run(tmp_path, actions, arms=(), flags=FLAGS, calls=4, diff="diff"):
 
     case = SimpleNamespace(base=tmp_path, head=tmp_path, patch=diff,
                            instance=SimpleNamespace(issue="Allow equality", context=["lib.py"]))
-    with patch("openhands.sdk.llm.llm.litellm_completion", side_effect=answer):
+    with patch("openhands.sdk.llm.llm.litellm_acompletion", side_effect=answer):
         generate_pair(SimpleNamespace(case=case, changed={}, verify=verify),
                       Provider("gpt-4o-mini", SecretStr("fixture"), {}), tmp_path, arms=arms,
                       refinement_protocol="matched", direct_draft=True, dispatch_limit=calls,
@@ -141,7 +141,7 @@ def test_phased_writer_and_traced_setup_share_draft_with_real_execution(tmp_path
             tool_calls=[action]), finish_reason="tool_calls")], usage=dict(prompt_tokens=55, completion_tokens=12))
 
     with prepare(root / ".evalium-cache", instance) as case:
-        with patch("openhands.sdk.llm.llm.litellm_completion", side_effect=answer):
+        with patch("openhands.sdk.llm.llm.litellm_acompletion", side_effect=answer):
             forks = generate_pair(Sandbox(case, "evalium-dev:py39-pytest835"),
                                   Provider("gpt-4o-mini", SecretStr("fixture"), {}),
                                   tmp_path, direct_draft=True, refinement_protocol="matched",

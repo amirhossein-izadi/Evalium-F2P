@@ -45,7 +45,7 @@ def test_lookup_spends_draft_budget_but_preserves_submission_and_repair(tmp_path
     case = SimpleNamespace(base=tmp_path, head=tmp_path, patch="diff",
                            instance=SimpleNamespace(issue="Validate", context=["lib.py"]))
     box = SimpleNamespace(case=case, changed={}, verify=verify)
-    with patch("openhands.sdk.llm.llm.litellm_completion", side_effect=answer):
+    with patch("openhands.sdk.llm.llm.litellm_acompletion", side_effect=answer):
         generate_pair(box, Provider("gpt-4o-mini", SecretStr("fixture"), {}), tmp_path, arms=(),
                       refinement_protocol="matched", direct_draft=True, dispatch_limit=3,
                       draft_dispatch_limit=3, writer_interventions=FLAGS + (["explore_draft"] if explore else []))

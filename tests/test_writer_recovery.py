@@ -146,7 +146,7 @@ def test_writer_recovery_real_sdk_fork_and_budget(tmp_path, enabled):
     box = SimpleNamespace(case=case, changed={"lib/api.py": [7]}, verify=verify)
     arms = ("baseline", "guided")
     flags = ["draft_quality", "recover_submissions", "api_contracts"] if enabled else ["draft_quality"]
-    with patch("openhands.sdk.llm.llm.litellm_completion", side_effect=respond):
+    with patch("openhands.sdk.llm.llm.litellm_acompletion", side_effect=respond):
         generate_pair(box, Provider("gpt-4o-mini", SecretStr("fixture"), {}), tmp_path,
                       arms=arms, refinement_protocol="matched", direct_draft=True,
                       dispatch_limit=2, draft_dispatch_limit=2, writer_interventions=flags)
@@ -240,7 +240,7 @@ def test_short_description_through_sdk_keeps_bytes_and_cost(tmp_path):
                                   for s in ["base", "head"]] * repeats)
 
     case = SimpleNamespace(instance=SimpleNamespace(issue=ISSUE, context=[]), base=tmp_path, head=tmp_path, patch="x")
-    with patch("openhands.sdk.llm.llm.litellm_completion", side_effect=respond):
+    with patch("openhands.sdk.llm.llm.litellm_acompletion", side_effect=respond):
         generate_pair(SimpleNamespace(case=case, changed={}, verify=verify),
                       Provider("gpt-4o-mini", SecretStr("fixture"), {}), tmp_path,
                       arms=(), refinement_protocol="matched", direct_draft=True, dispatch_limit=2,

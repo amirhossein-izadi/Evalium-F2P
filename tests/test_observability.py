@@ -73,7 +73,8 @@ class TraceTests(unittest.TestCase):
         self.root.mkdir()
         with recording(self.root):
             with span("llm.call", model="demo", source_code="SENSITIVE") as fields:
-                fields.update(input_tokens=42, output_tokens=5, cache_read_tokens=20, dispatched=True)
+                fields.update(input_tokens=42, output_tokens=5, cache_read_tokens=20, dispatched=True,
+                              cache_write_tokens=3, reasoning_tokens=4, reported_cost_usd=0)
         with ThreadingHTTPServer(("127.0.0.1", 0), Receiver) as httpd:
             thread = Thread(target=httpd.serve_forever, daemon=True)
             thread.start()
@@ -94,4 +95,7 @@ class TraceTests(unittest.TestCase):
         self.assertNotIn("SENSITIVE", json.dumps(calls))
         usage = {r["key"]: r["value"] for r in spans[1]["attributes"]}
         self.assertEqual(usage["gen_ai.usage.input_tokens"], {"intValue": "42"})
+        self.assertEqual(usage["gen_ai.usage.cache_creation.input_tokens"], {"intValue": "3"})
+        self.assertEqual(usage["gen_ai.usage.reasoning.output_tokens"], {"intValue": "4"})
+        self.assertEqual(json.loads(usage["langfuse.observation.cost_details"]["stringValue"]), {"total": 0})
         self.assertEqual(status(self.root)["reported_tokens"]["input_tokens"], 42)

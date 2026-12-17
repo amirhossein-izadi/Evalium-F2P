@@ -39,7 +39,7 @@ Run in Bash in an isolated checkout of the assigned commit on the existing Linux
 set -euo pipefail
 umask 077
 export PYTHONPATH="$PWD/src" OPENHANDS_SUPPRESS_BANNER=1 LITELLM_LOCAL_MODEL_COST_MAP=True
-export EVALIUM_MAX_INPUT_TOKENS=32768 EVALIUM_MAX_OUTPUT_TOKENS=1800
+export EVALIUM_REPLAY_TOKEN_CAPS=1 EVALIUM_MAX_INPUT_TOKENS=32768 EVALIUM_MAX_OUTPUT_TOKENS=1800
 py=/srv/evalium/workspace/.venv/bin/python
 cache=/srv/evalium/cache
 job=$(mktemp -d "/srv/evalium/verified-study-XXXXXXXX")

@@ -18,7 +18,6 @@ def chat_purpose(request):
 
 def apply_chat_reasoning(request, *, base_url, model, effort, no_provider_reasoning, writer_thinking):
     request.pop("thinking", None)
-    request.pop("reasoning_effort", None)
     if base_url in {ENDPOINT, ROUTER} and model.startswith("openai/openai/"):
         # The SDK and LiteLLM strip a transport prefix. Retain the gateway's catalog prefix.
         request["model"] = model
@@ -27,15 +26,16 @@ def apply_chat_reasoning(request, *, base_url, model, effort, no_provider_reason
 
     deepseek_go = base_url == f"{GO}/openai/v1" and model == "openai/deepseek-v4.1-flash"
     if deepseek_go and (effort == "none" or writer_thinking == "disabled"):
+        request.pop("reasoning_effort", None)
         request["extra_body"] = {**(request.get("extra_body") or {}), "thinking": {"type": "disabled"}}
     elif effort and (base_url == ROUTER or base_url == ENDPOINT and no_provider_reasoning):
+        request.pop("reasoning_effort", None)
         body = {**(request.get("extra_body") or {}), "reasoning": {"effort": effort}}
         if base_url == ROUTER:
             body["provider"] = {**body.get("provider", {}), "require_parameters": True}
         request["extra_body"] = body
-    elif effort:
-        # LiteLLM translates this to native Anthropic parameters on the selected route.
-        request["reasoning_effort"] = effort
+    elif no_provider_reasoning and effort:
+        request.setdefault("reasoning_effort", effort)
 
 
 def restrict_chat_tools(request, *, base_url, model, submit_only, single_tool_choice=None):

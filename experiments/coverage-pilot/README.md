@@ -5,7 +5,7 @@ Wave 1 compares two OpenHands writers on Django #11477 and Sphinx #8721. The iss
 Run the pilot from this checkout on the official worker. Use the existing provider credentials and shared cache. Each model has a maximum of six dispatches for the direct shared draft and six for each revision fork. The per-call token settings below are also required to reproduce the pilot budget.
 
 ```sh
-export EVALIUM_MAX_INPUT_TOKENS=32768 EVALIUM_MAX_OUTPUT_TOKENS=1800
+export EVALIUM_REPLAY_TOKEN_CAPS=1 EVALIUM_MAX_INPUT_TOKENS=32768 EVALIUM_MAX_OUTPUT_TOKENS=1800
 uv run evalium experiment experiments/coverage-pilot/wave1.toml
 uv run evalium --cache /srv/evalium/cache --output runs/wave1-matched experiment experiments/coverage-pilot/wave1.toml --execute --secrets-file ~/.config/evalium/providers.env
 ```

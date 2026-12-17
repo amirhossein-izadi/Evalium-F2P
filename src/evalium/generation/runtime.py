@@ -8,7 +8,7 @@ from pathlib import Path
 from openhands.sdk import AgentContext, Conversation
 from openhands.sdk.conversation.exceptions import ConversationRunError
 from openhands.sdk.llm.exceptions import LLMTimeoutError
-from openhands.sdk.event import ActionEvent, AgentErrorEvent
+from openhands.sdk.event import ActionEvent, AgentErrorEvent, Condensation
 from openhands.sdk.event.conversation_error import ConversationErrorEvent
 from openhands.sdk.tool import Tool, register_tool
 
@@ -19,6 +19,7 @@ from ..provider import (
 )
 from ..artifacts import write_json
 from ..sandbox import Sandbox
+from .compaction import StageCondenser
 from .diagnostics import error_citation
 from .handoff import FinishInvestigationTool, ReadyToWriteTestTool
 from .model import BudgetedAgent, BudgetedLLM, DispatchLimitError
@@ -69,14 +70,17 @@ def create_model(provider: Provider):
     return BudgetedLLM(
         usage_id="evalium",
         model=("anthropic/" if provider.endpoint == ANTHROPIC else "openai/") + provider.wire_model,
-        reasoning_effort=None,
+        reasoning_effort=provider.effort,
+        capability_overrides=({"supports_reasoning_effort": True}
+                              if provider.effort or provider.supports_low_effort else {}),
         api_mode=provider.api_mode,
         base_url=provider.endpoint,
         api_key=provider.key,
         evalium_catalog_id=provider.model,
+        compact_at_percent=provider.compact_at_percent,
         evalium_input_cap=provider.input_cap,
         evalium_output_cap=provider.output_cap,
-        evalium_effort=provider.effort,
+        evalium_structured_responses=provider.input_estimator == "responses",
         evalium_writer_thinking=provider.writer_thinking,
         evalium_single_tool_choice=provider.single_tool_choice,
         input_rate=provider.token_rate("prompt"),
@@ -146,6 +150,7 @@ def create_conversation(
         tools.append(Tool(name=RouteEvidenceTool.name, params={"base": str(sandbox.case.base.resolve()), "model": evidence_router}))
     agent = BudgetedAgent(
         llm=llm,
+        condenser=StageCondenser(),
         tools=tools,
         include_default_tools=["FinishTool"],
         agent_context=source_context(reader.params["allowed"], prompt_profile, check_test=check_test,
@@ -192,6 +197,7 @@ def run_turn(conversation):
                 "conversation_id": conversation.id.hex,
                 "start_event_index": start,
                 "event_count": len(events),
+                "compactions": sum(isinstance(event, Condensation) for event in events),
                 "execution_status": state.execution_status.value,
                 "tool_actions": dict(actions),
                 "failure_kinds": dict(failures),

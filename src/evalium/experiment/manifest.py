@@ -18,7 +18,7 @@ from ..generation.prompts import PromptProfile, prompt_manifest
 TokenCeiling = Annotated[int, Field(strict=True, gt=0)] | Literal["catalog"]
 # Reasoning effort, named as in the provider catalogs and OpenHands:
 # "default" sends no override (the model's own default), "none"/"off" is no
-# thinking. Any other single token is a per-model effort name (minimal, low,
+# thinking. Except for "lowest_supported", other tokens are per-model names (minimal, low,
 # ultra, max, ...); Provider.load validates it against that model's catalog.
 Effort = Annotated[str, Field(min_length=1)]
 
@@ -30,10 +30,12 @@ class WriterSettings(BaseModel):
     are "catalog" and effort is "default" (no override sent) unless a
     manifest explicitly pins an effort level. The legacy writer_thinking
     field ("default"/"disabled") is still accepted for older manifests.
+    "lowest_supported" selects minimal or low, never disables reasoning.
     """
     model_config = ConfigDict(extra="forbid")
     writer_thinking: Literal["default", "disabled"] | None = None
     effort: Effort = "default"
+    compact_at_percent: Annotated[int, Field(strict=True, ge=1, le=100)] | None = None
     input_cap: TokenCeiling = "catalog"
     output_cap: TokenCeiling = "catalog"
     request_timeout_seconds: Annotated[int, Field(strict=True, gt=0)] | None = None

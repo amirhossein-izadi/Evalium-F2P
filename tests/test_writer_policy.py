@@ -87,7 +87,7 @@ def test_public_repair_has_no_free_retry_and_never_runs_batches(tmp_path, native
     case = SimpleNamespace(base=tmp_path, head=tmp_path, patch="diff",
                            instance=SimpleNamespace(issue="Validate", context=[]))
     box = SimpleNamespace(case=case, changed={}, verify=verify)
-    with patch("openhands.sdk.llm.llm.litellm_completion", side_effect=respond):
+    with patch("openhands.sdk.llm.llm.litellm_acompletion", side_effect=respond):
         generate_pair(box, Provider("gpt-4o-mini", SecretStr("fixture"), {}), tmp_path,
                       arms=(), refinement_protocol="matched", direct_draft=True,
                       dispatch_limit=2, draft_dispatch_limit=2,
