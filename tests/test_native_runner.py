@@ -12,6 +12,22 @@ from evalium.native_runner.selectors import resolve_function_selectors
 from evalium.worker.panel import run_panel
 
 
+def test_collection_failure_is_diagnostic_not_a_test_failure(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("PYTEST_DISABLE_PLUGIN_AUTOLOAD", "1")
+    (tmp_path / "test_uncollectable.py").write_text(
+        "raise OSError(30, 'private detail', '/private/path')\n\ndef test_missing(): pass\n"
+    )
+    selector = "test_uncollectable.py::test_missing"
+    result = run_panel([selector], Mock())
+    assert result["collection_errors"] == [
+        {"nodeid": "test_uncollectable.py", "exception": "OSError", "errno": 30}
+    ]
+    assert result["calls"] == result["call_failures"] == {}
+    assert selector_observations([result], selector)[0]["status"] == "runner_error"
+    assert "private" not in str(result)
+
+
 def resolve_legacy_functions(root, selectors, changed_files=None):
     recipe = FUNCTION_RUNNERS["sympy"]
     return resolve_function_selectors(root, selectors, changed_files,

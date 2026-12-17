@@ -1,0 +1,33 @@
+name: Harness tests
+
+on:
+  pull_request:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      LITELLM_LOCAL_MODEL_COST_MAP: "True"
+      OPENHANDS_SUPPRESS_BANNER: "1"
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Install uv
+        run: |
+          python3 -m venv "$RUNNER_TEMP/uv"
+          "$RUNNER_TEMP/uv/bin/python" -m pip install uv==0.13.5
+          echo "$RUNNER_TEMP/uv/bin" >> "$GITHUB_PATH"
+      - name: Verify lock and install test dependencies
+        run: |
+          uv lock --check --python 3.12
+          uv sync --frozen --python 3.12 --extra verified --extra test
+      - name: Run tests without live providers or Docker
+        run: .venv/bin/python -m pytest -q -rs

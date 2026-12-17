@@ -146,6 +146,24 @@ is mapped to Langfuse cost details; estimates remain separate metadata.
 Only explicit numeric `input_cap` and `output_cap` settings in a study
 manifest impose local token limits.
 
+### Comparing selection policies
+
+For a completed matched baseline/guided experiment, compare the official
+coverage-based selection with the last behavioral submission from each
+fork (the last attempt if none passed behavioral screening). The command
+uses the saved screening histories, so it isolates the
+choice of candidate from the feedback shown to the writer:
+
+```sh
+uv run python -m evalium.experiment.selection_replay path/to/experiment \
+  --cache .evalium-cache --output path/to/selection-comparison --replay-draft
+```
+
+A different selection is scored in the original pinned Docker environment.
+`--replay-draft` also scores each shared draft independently. The output
+keeps missing arms visible and records coverage overlap for valid pairs
+with the same measured scope. No model calls are made.
+
 The [calibrated reviewer study](experiments/reviewer-calibration/README.md) gives the reviewer and coverage-guided writer the same dispatch allowance. Its [scoring definitions](experiments/reviewer-calibration/measurement.md) cover attributable failures, correct controls, missing evidence and paired differences.
 
 The [matched pilot and executable-review protocol](experiments/coverage-pilot/README.md) explain the baseline, run the two-arm development cohort, and exercise the independent reviewer with a measured partial fix.

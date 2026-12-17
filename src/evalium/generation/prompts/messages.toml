@@ -3,7 +3,7 @@ Write a regression test for this pull request.
 Issue: $issue
 Production diff:
 $patch
-Source and old tests are readable with read_source. You may submit one complete
+Source and old tests are readable only when read_source is available. You may submit one complete
 unittest file, with exactly one test method and a behavior contract, using submit_test.
 Assert a public observable consequence of the issue. Keep the test deterministic
 and offline. Avoid inspecting source or versions from the test. Submit your first

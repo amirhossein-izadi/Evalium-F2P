@@ -93,8 +93,12 @@ def _oracle_effect(source, score, site, test):
     observations = audit.get("observations")
     if not observations:
         return "unmeasured"
-    removed = neutralize(source, site) if site else None
-    if (not removed or audit["line"] != site or audit["check"] != removed[1]
+    # The outer call site remains the replay identity for nested scenarios.
+    sites = {row.get("assertion_line", row.get("test_line"))
+             for row in score["observations"] if row["revision"] == "base"}
+    line = audit["line"]
+    removed = neutralize(source, line) if site and type(line) is int and line > 0 and sites == {line} else None
+    if (not removed or audit["check"] != removed[1]
             or audit["candidate_sha256"] != sha(source) or audit["diagnostic_sha256"] != sha(removed[0])
             or [o["revision"] for o in observations] != ["base", "head"] * 2):
         raise ValueError("Assertion intervention does not match frozen evidence")

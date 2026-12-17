@@ -4,7 +4,7 @@ import pytest
 
 from evalium.artifacts import write_json
 from evalium.case import sha
-from evalium.experiment.candidate_audit import audit_candidates, main
+from evalium.experiment.candidate_audit import _diagnose, audit_candidates, main
 from evalium.oracles import neutralize
 
 
@@ -108,6 +108,25 @@ def test_counterfactual_check_requires_bound_edit_and_repeats(tmp_path):
     store(tmp_path, report)
     with pytest.raises(ValueError, match="intervention"):
         audit_candidates(tmp_path)
+
+
+def test_nested_assertion_audit_keeps_the_replay_call_site(tmp_path):
+    # The real failure is in the helper at line 7; the test invokes it at line 8.
+    source = SOURCE.replace(b"        pytest.skip()\n    assert False", b"        assert False\n    helper()")
+    score = build(tmp_path)["score"]
+    for row in score["observations"]:
+        if row["revision"] == "base":
+            row["assertion_line"] = 7
+    modified, check = neutralize(source, 7)
+    removed = [dict(test="test_case", status="passed", revision=r) for r in ("base", "head") * 2]
+    score["assertion_audit"] = dict(observations=removed, candidate_sha256=sha(source), line=7,
+                                    check=check, diagnostic_sha256=sha(modified))
+    result = _diagnose(source, score)
+    assert result["base_failure_line"] == 8
+    assert result["without_failing_check"] == "flip_removed"
+    score["observations"][0]["assertion_line"] = 8
+    with pytest.raises(ValueError, match="intervention"):
+        _diagnose(source, score)
 
 
 def test_reject_false_panel_claim(tmp_path):

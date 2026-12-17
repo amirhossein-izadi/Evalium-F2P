@@ -68,6 +68,17 @@ def run_pytest_panel(selectors, options, body_context):
             self.errors = []
             self.failure_details = {}
             self.failures = {}
+            self.collection_errors = []
+
+        def pytest_collectreport(self, report):
+            if not report.failed:
+                return
+            # Keep collection diagnostics separate from test outcomes. The full
+            # traceback may include test source or captured output.
+            errors = re.findall(r"^E\s+(\w+Error):(?: \[Errno (\d+)\])?", str(report.longrepr), re.M)
+            name, number = errors[-1] if errors else (None, None)
+            self.collection_errors.append({"nodeid": report.nodeid, "exception": name,
+                                           "errno": int(number) if number else None})
 
         @pytest.hookimpl(hookwrapper=True)
         def pytest_runtest_call(self, item):
@@ -109,6 +120,7 @@ def run_pytest_panel(selectors, options, body_context):
     ) and not outcomes.errors
     passed = passed and all(status == "passed" for status in outcomes.calls.values())
     return {"status": "passed" if passed else "panel_failure", "calls": outcomes.calls,
+            **({"collection_errors": outcomes.collection_errors} if outcomes.collection_errors else {}),
             "setup_or_teardown_errors": outcomes.errors, "failure_details": outcomes.failure_details,
             "call_failures": outcomes.failures,
             "exit_code": int(code)}
