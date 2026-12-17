@@ -26,9 +26,6 @@ from evalium.provider import Provider
 
 def test_catalog_window_and_per_model_reasoning(monkeypatch):
     monkeypatch.setenv("OPENCODE_API_KEY", "offline")
-    monkeypatch.setenv("EVALIUM_MAX_INPUT_TOKENS", "32768")
-    monkeypatch.setenv("EVALIUM_MAX_OUTPUT_TOKENS", "8192")
-    monkeypatch.delenv("EVALIUM_REPLAY_TOKEN_CAPS", raising=False)
     monkeypatch.setenv("EVALIUM_REASONING_BY_MODEL", '{"opencode-go/a":"xhigh","opencode-go/b":"xmax"}')
     items = [dict(id=name, recommended_api="chat-completions",
                   limit=dict(context=100000, input=120000, output=64000),
@@ -43,9 +40,6 @@ def test_catalog_window_and_per_model_reasoning(monkeypatch):
         assert p.effort is None and create_model(p).compact_at_tokens == 75000
         with pytest.raises(ValueError, match="Unsupported reasoning"):
             Provider.load("opencode-go/a", None, writer_settings={"effort": "high"})
-        monkeypatch.setenv("EVALIUM_REPLAY_TOKEN_CAPS", "1")
-        historical = Provider.load("opencode-go/a", None)
-        assert (historical.input_cap, historical.output_cap) == (32768, 8192)
         pinned = Provider.load("opencode-go/a", None, writer_settings={"effort": "default"})
         assert pinned.input_cap is pinned.output_cap is None
 

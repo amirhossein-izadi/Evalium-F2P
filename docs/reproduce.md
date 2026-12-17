@@ -89,7 +89,7 @@ Copy [.env.example](../.env.example) to `~/.config/evalium/providers.env` with m
 uv run evalium experiment experiments/opencode-go.toml
 ```
 
-Adding `--execute` and a new `--output` directory runs the official multi-model experiment. Review the per-model spending ceilings first. With uncapped requests, the conservative reservation can exceed the example budgets and stop generation before it starts. The original DeepSeek development study used 32,768 input and 1,800 output tokens per call. Only for that historical protocol, set `EVALIUM_REPLAY_TOKEN_CAPS=1`, `EVALIUM_MAX_INPUT_TOKENS=32768` and `EVALIUM_MAX_OUTPUT_TOKENS=1800` in the reproduction process. The [study guide](../experiments/behavior-judge/README.md) includes commands for development images and keyless replay of exported tests.
+Adding `--execute` and a new `--output` directory runs the official multi-model experiment. Review the per-model spending ceilings first. With uncapped requests, the conservative reservation can exceed the example budgets and stop generation before it starts. The original DeepSeek development study used 32,768 input and 1,800 output tokens per call. Current runs use provider limits unless the manifest explicitly sets numeric limits. The [study guide](../experiments/behavior-judge/README.md) includes commands for development images and keyless replay of exported tests.
 
 ## Verify or package a checkout
 

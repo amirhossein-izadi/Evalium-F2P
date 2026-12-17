@@ -143,9 +143,8 @@ Local recording works offline. For optional Langfuse integration configure
 `evalium trace-export runs/my-experiment --backend otlp`. Only reported cost
 is mapped to Langfuse cost details; estimates remain separate metadata.
 
-Historical reproduction only: numeric `input_cap`/`output_cap` pins retain
-the old admission and output rules. Shell caps from older study guides are
-ignored unless `EVALIUM_REPLAY_TOKEN_CAPS=1` is explicitly exported.
+Only explicit numeric `input_cap` and `output_cap` settings in a study
+manifest impose local token limits.
 
 The [calibrated reviewer study](experiments/reviewer-calibration/README.md) gives the reviewer and coverage-guided writer the same dispatch allowance. Its [scoring definitions](experiments/reviewer-calibration/measurement.md) cover attributable failures, correct controls, missing evidence and paired differences.
 

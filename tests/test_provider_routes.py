@@ -19,7 +19,6 @@ from evalium.provider import Provider
 ])
 def test_lowest_supported_requires_verified_effort_and_reaches_wire(monkeypatch, levels, expected):
     monkeypatch.setenv("OPENCODE_API_KEY", "fixture")
-    monkeypatch.setenv("EVALIUM_MAX_OUTPUT_TOKENS", "8192")
     item = {"id": "test-provider", "recommended_api": "responses",
             "limit": {"context": 65536, "output": 16384},
             "capabilities": {"reasoning": {"effort": levels, "default": {"value": "high"}}},
@@ -180,7 +179,6 @@ def test_django_development_limits_reach_transport_and_fit_reservation(monkeypat
             "cost": {"text": {"input": {"price": 0.15}, "output": {"price": 0.6}},
                      "multipliers": [{"factor": 2}]}}
     monkeypatch.setenv("OPENCODE_API_KEY", "fixture")
-    monkeypatch.setenv("EVALIUM_MAX_OUTPUT_TOKENS", "1800")
     with patch("evalium.provider.build_opener") as opener:
         opener.return_value.open.return_value = BytesIO(json.dumps({"data": [item]}).encode())
         provider = Provider.load(model.model, None, writer_settings=model.writer_settings.model_dump(exclude_none=True))

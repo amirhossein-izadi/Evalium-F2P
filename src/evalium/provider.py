@@ -258,20 +258,7 @@ class Provider:
         if catalog_output is not None and (type(catalog_output) is not int or catalog_output <= 0):
             raise ValueError(f"Invalid output capacity for {model}")
         if settings is not None:
-            def optional_cap(key):
-                value = settings.get(key)
-                if not value or value.lower() == "none":
-                    return None
-                number = int(value)
-                if number < 1:
-                    raise ValueError(f"{key} must be positive or none")
-                return number
-
-            # Old study shells often export these globally. Never silently
-            # truncate a new run because of a previous reproduction session.
-            replay = settings.get("EVALIUM_REPLAY_TOKEN_CAPS") == "1"
-            input_cap = optional_cap("EVALIUM_MAX_INPUT_TOKENS") if replay else None
-            output_cap = optional_cap("EVALIUM_MAX_OUTPUT_TOKENS") if replay else None
+            input_cap = output_cap = None
             compact_at = int(settings.get("EVALIUM_COMPACT_AT_PERCENT", "85"))
             effort = normalize_effort(overrides.get(model, settings.get("EVALIUM_REASONING_EFFORT")) or None)
             thinking = "default"

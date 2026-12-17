@@ -149,7 +149,7 @@ class WriterThinkingTests(unittest.TestCase):
         pinned = {"writer_thinking": "disabled", "input_cap": "catalog", "output_cap": 4096}
         with (patch("evalium.provider.build_opener") as opener,
               patch.dict("os.environ", {"OPENCODE_API_KEY": "fixture", "EVALIUM_REASONING_BY_MODEL": "invalid-json",
-                                        "EVALIUM_MAX_OUTPUT_TOKENS": "invalid"}),
+                                        "EVALIUM_COMPACT_AT_PERCENT": "invalid"}),
               patch("evalium.provider.dotenv_values", return_value={})):
             opener.return_value.open.side_effect = lambda *args, **kwargs: BytesIO(payload)
             actual = Provider.load(self.provider.model, None, writer_settings=pinned)
