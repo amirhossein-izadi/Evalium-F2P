@@ -122,3 +122,12 @@ or documented exception. For a crash alone, completing the reported operation ca
 Separate what must change from what must remain valid. Allow legitimate alternative results
 and leave unspecified details unchecked. Never compute the expected result by copying the
 patch. In behavior, name each check's kind and the evidence justifying it.'''
+
+primary_case_first = '''
+Keep the reproduction executable. Use the smallest setup demonstrated by the base examples.
+Import the defining module explicitly. Configure required state before dependent imports.
+Run the reported case first. Assert the public result or its promised type before accessing
+type-specific attributes. For an expected result, turn only a documented or reported failure
+into an explicit failed check. Never catch general exceptions or hide setup errors.
+Exercise the distinguishing neighbor with the same call and setup. Drop only extra cases
+requiring speculative imports, unrelated types, or assumptions about display formatting.'''

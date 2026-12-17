@@ -50,6 +50,8 @@ def validate_draft_policy(flags, mode, calls):
                   "branch_counterexample", "distinguishing_input", "contrast_assertions", "oracle_design"}.intersection(flags)
     # The two factors compose with one another, never with a competing design policy.
     design = {"input_partition", "oracle_selection"}.intersection(flags)
+    if "primary_case_first" in flags and len(design) != 2:
+        raise ValueError("primary_case_first requires input_partition and oracle_selection")
     if design and (challenges or "negative_contract" in flags):
         raise ValueError("Independent test design factors cannot be mixed with other design policies")
     if (design or challenges or {"open_writing", "phase_only", "stable_tools", "dynamic_tools"}.intersection(flags)) and "phased_draft" not in flags:
@@ -73,7 +75,7 @@ def validate_draft_policy(flags, mode, calls):
 
 
 WriterIntervention = Literal[
-    "scenario_extension", "preserve_on_gain", "input_partition", "oracle_selection",
+    "scenario_extension", "preserve_on_gain", "input_partition", "oracle_selection", "primary_case_first",
     "post_plan_lookup", "reserve_plan_lookup", "negative_contract",
     "stable_repair", "distinguishing_input", "contrast_assertions", "oracle_design",
     "counterexample_plan", "adaptive_counterexample", "branch_counterexample", "stable_tools", "dynamic_tools",

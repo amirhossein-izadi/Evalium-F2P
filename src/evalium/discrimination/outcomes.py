@@ -140,6 +140,13 @@ def variant_outcome(observations, expected_test, witness):
     if direct:
         candidate = _repeated_error(observations, expected_test, "head")
         return "rejected" if candidate and candidate[1] == direct[1] else strict
+    if any(o.get("subtest_failure_count") for o in observations):
+        # Matching the witness site alone cannot establish that the same
+        # subcases failed on every run.
+        signatures = {failure_signature(o) for o in observations}
+        if (len(signatures) != 1 or not all(o.get("subtest_failure_digest") for o in observations)
+                or any(len(o.get("subtest_exception_types", [])) != 1 for o in observations)):
+            return strict
     signatures = {product_exception_signature(o) for o in observations}
     reference = {product_exception_signature(o, wrapped=True) for o in witness}
     if len(signatures) == 1 and None not in signatures and signatures == reference:

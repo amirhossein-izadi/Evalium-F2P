@@ -607,6 +607,7 @@ def test_oracle_design_requires_single_structured_policy(other):
 
 @pytest.mark.parametrize("factors", [
     ["oracle_selection"], ["input_partition"], ["oracle_selection", "input_partition"],
+    ["primary_case_first", "input_partition", "oracle_selection"],
 ])
 def test_design_factors_share_investigation_and_compose(tmp_path, factors):
     from evalium.generation.handoff import writing_instruction
@@ -620,7 +621,7 @@ def test_design_factors_share_investigation_and_compose(tmp_path, factors):
     assert record["plan"] == PLAN and len(requests) == 2
     expected = writing_instruction("ready", FLAGS)
     manifest = prompt_manifest("testing", "matched", False, writer_interventions=flags)
-    for factor in ("input_partition", "oracle_selection"):
+    for factor in ("input_partition", "oracle_selection", "primary_case_first"):
         message = handoff_message(factor)
         assert message.splitlines()[0] not in str(requests[0]["messages"])
         assert manifest.get(factor, False) is (factor in factors)
@@ -642,3 +643,8 @@ def test_design_factors_require_plan_without_competing_policy(factor):
                   "contrast_assertions", "distinguishing_input", "adaptive_counterexample", "branch_counterexample"):
         with pytest.raises(ValueError):
             validate_draft_policy([*FLAGS, factor, other], "grounded_v3", 6)
+
+@pytest.mark.parametrize("partial", [[], ["input_partition"], ["oracle_selection"]])
+def test_primary_case_first_requires_both_design_factors(partial):
+    with pytest.raises(ValueError, match="primary_case_first"):
+        validate_draft_policy([*FLAGS, *partial, "primary_case_first"], "grounded_v3", 6)

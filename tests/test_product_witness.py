@@ -74,3 +74,16 @@ def test_regrade_rechecks_witness_and_veto():
     report.update(confirmation_reference=reference, confirmation_sha256="d" * 64)
     assert score_panel(report)["status"] == "incomplete_panel"
     assert partial["status"] == "disputed"
+
+
+def test_wrapped_witness_cannot_validate_varying_product_subtests():
+    errors, _ = _case()
+    witness = [dict(e, status="assertion_failure", exception="AssertionError",
+                    causal_product_exception=dict(exception="TypeError",
+                                                  frame=e["production_frames"][-1])) for e in errors]
+    for e in errors:
+        e.update(subtest_failure_count=2, subtest_failure_digest="c" * 64,
+                 subtest_exception_types=["builtins.TypeError"])
+    assert variant_outcome(errors, "w", witness) == "rejected"
+    errors[-1]["subtest_failure_digest"] = "d" * 64
+    assert variant_outcome(errors, "w", witness) == "inconclusive"

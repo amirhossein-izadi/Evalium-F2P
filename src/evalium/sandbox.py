@@ -12,7 +12,7 @@ from . import clock_replay
 from .observability import span
 from .patch_coordinates import source_patch
 from .case import Case
-from .failure_paths import exception_identity, normalize_temp_paths
+from .failure_paths import exception_identity, normalize_temp_paths, setup_or_runtime_error
 
 
 def added_lines(patch: str) -> dict[str, list[int]]:
@@ -248,12 +248,7 @@ def classify_base_failure(observation, instance):
         if observation.get("wrapped_call_error") == "unexpected_keyword":
             return "unattributed_exception"
         return "assertion_in_test"
-    if status != "error" or set(observation.get("exception_bases", [])) & {
-            "ImportError", "SyntaxError", "MemoryError", "OSError", "RecursionError"} or exception in {
-        "ImportError", "ModuleNotFoundError", "SyntaxError", "IndentationError", "TabError", "MemoryError",
-        "PermissionError", "FileNotFoundError", "OSError", "TimeoutError", "ConnectionError", "RecursionError",
-        "ConnectionRefusedError", "ConnectionResetError", "ConnectionAbortedError", "BrokenPipeError",
-    }:
+    if status != "error" or setup_or_runtime_error(observation):
         return "setup_or_runtime_error"
     if (getattr(instance, "expected_base_status", None) == status and
             getattr(instance, "expected_base_exception", None) == exception):

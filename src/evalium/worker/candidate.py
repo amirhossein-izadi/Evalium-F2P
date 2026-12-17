@@ -10,7 +10,8 @@ import time
 import traceback
 import unittest
 
-from ..failure_paths import causal_product_exception, exception_fields, normalize_temp_paths, production_frames
+from ..failure_paths import (causal_product_exception, exception_fields, normalize_temp_paths,
+                             production_frames, setup_or_runtime_error)
 from .assertion_evidence import assertion_evidence
 from .django_candidate import configure_candidate
 from .signed_diagnostic import signed_diagnostic
@@ -117,6 +118,60 @@ class Result(unittest.TestResult):
         return record
 
 
+def _same_product_site(cases):
+    first = cases[0]
+    frames = first["production_frames"]
+    if not frames or frames[-1]["function"] == "<module>":
+        return False
+    return all(
+        case["status"] == "error" and case["production_frames"]
+        and case["production_frames"][-1] == frames[-1]
+        and not setup_or_runtime_error(case)
+        and case["causal_product_exception"] is None
+        for case in cases
+    )
+
+
+def _subtest_summary(result, unknown):
+    cases = result.subtest_failures
+    if (hasattr(result, "failure") or any(not c["in_test_body"] for c in cases)
+            or len(result.errors) + len(result.failures) != len(cases)):
+        return unknown
+    if result.errors:
+        # A single product site must represent every failing subtest, never just
+        # the first of several unrelated failures or a setup exception.
+        if result.failures or not _same_product_site(cases):
+            return unknown
+    elif any(c["status"] != "assertion_failure" for c in cases):
+        return unknown
+    keys = sorted((c["subtest"], c["occurrence"], c["test_line"], c["message"]) for c in cases)
+    identities = [(normalize_temp_paths(case["subtest"]), case["occurrence"],
+                   case["test_line"], case["failure_fingerprint"]) for case in cases]
+    if result.errors:
+        # Different inputs may cause different error types at the same
+        # product site. Bind each type to its own case before sorting.
+        normalized = ("product-subtest-v1", cases[0]["production_frames"][-1],
+                      sorted(identity + (case["exception_type"],)
+                             for identity, case in zip(identities, cases)))
+    else:
+        normalized = sorted(identities)
+    digest = sha256(json.dumps(normalized, separators=(",", ":")).encode()).hexdigest()
+    # Store one readable representative trace and the exact identity of all
+    # failures. Replay matching compares the digest across base/variant runs.
+    failure = cases[0].copy()
+    if result.errors:
+        failure["subtest_exception_types"] = sorted({c["exception_type"] for c in cases})
+    if any(case.get("wrapped_call_error") for case in cases):
+        failure["wrapped_call_error"] = "unexpected_keyword"
+    failure.pop("assertion_line", None)  # A representative may cover multiple checks.
+    lines = {case["test_line"] for case in cases}
+    failure.update(test_line=next(iter(lines)) if len(lines) == 1 else None,
+                   subtest_failure_digest=digest, subtest_failure_count=len(keys),
+                   subtest_failures=[{"id": key[0], "occurrence": key[1], "line": key[2],
+                                      "message": key[3][-500:]} for key in keys[:8]])
+    return failure
+
+
 def run_suite(suite, candidate, body_context, *, diagnose=False):
     if suite.countTestCases() != 1:
         return {"status": "invalid_test_count"}
@@ -128,24 +183,7 @@ def run_suite(suite, candidate, body_context, *, diagnose=False):
     if result.skipped or result.expectedFailures or result.unexpectedSuccesses or result.testsRun != 1:
         return unknown
     if result.subtest_failures:
-        cases = result.subtest_failures
-        if (result.errors or len(result.failures) != len(cases) or hasattr(result, "failure")
-                or any(c["status"] != "assertion_failure" or not c["in_test_body"] for c in cases)):
-            return unknown
-        keys = sorted((c["subtest"], c["occurrence"], c["test_line"], c["message"]) for c in cases)
-        normalized = sorted((normalize_temp_paths(case["subtest"]), case["occurrence"],
-                             case["test_line"], case["failure_fingerprint"]) for case in cases)
-        digest = sha256(json.dumps(normalized, separators=(",", ":")).encode()).hexdigest()
-        # Store one readable representative trace and the exact identity of all
-        # failures. Replay matching compares the digest across base/variant runs.
-        failure = cases[0].copy()
-        failure.pop("assertion_line", None)  # A representative may cover multiple checks.
-        lines = {case["test_line"] for case in cases}
-        failure.update(test_line=next(iter(lines)) if len(lines) == 1 else None,
-                       subtest_failure_digest=digest, subtest_failure_count=len(keys),
-                       subtest_failures=[{"id": key[0], "occurrence": key[1], "line": key[2],
-                                          "message": key[3][-500:]} for key in keys[:8]])
-        return failure
+        return _subtest_summary(result, unknown)
     if result.errors or result.failures:
         if hasattr(result, "failure") and len(result.errors) + len(result.failures) == 1:
             return result.failure

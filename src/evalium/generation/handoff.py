@@ -159,7 +159,7 @@ def writing_instruction(status, flags=(), decision=None, plan=None, *, lookup=Fa
         text += handoff_message("negative_contract")
     if status == "ready":
         # Use a fixed order so the combined arm is exactly the two single treatments.
-        for factor in ("input_partition", "oracle_selection"):
+        for factor in ("input_partition", "oracle_selection", "primary_case_first"):
             if factor in flags:
                 text += "\n" + handoff_message(factor)
     if status == "ready" and "oracle_design" in flags:

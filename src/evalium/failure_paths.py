@@ -289,3 +289,13 @@ def causal_product_exception(error):
     )
     return {"exception": type(cause).__name__, "exception_type": _qualified_type(type(cause)),
             "frame": frames[-1]} if frames else None
+
+
+def setup_or_runtime_error(observation):
+    """Reject environmental errors even when they originate inside a product call."""
+    return bool(set(observation.get("exception_bases", [])) & {
+            "ImportError", "SyntaxError", "MemoryError", "OSError", "RecursionError"} or observation.get("exception") in {
+        "ImportError", "ModuleNotFoundError", "SyntaxError", "IndentationError", "TabError", "MemoryError",
+        "PermissionError", "FileNotFoundError", "OSError", "TimeoutError", "ConnectionError", "RecursionError",
+        "ConnectionRefusedError", "ConnectionResetError", "ConnectionAbortedError", "BrokenPipeError",
+    })
