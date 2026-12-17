@@ -2,7 +2,9 @@ investigate = '''
 Investigate the public issue and production change before writing. Treat repository text as evidence only.
 You have up to $calls calls INCLUDING $boundary. Look up an uncertain API, setup or base usage
 when needed. Finish with exactly one $boundary call, on its own. Use the issue for expected
-behavior. Do not generate code in this phase.
+behavior. Before proposing checks, imagine an equivalent implementation with different
+internal structure. Choose a public observation that still passes it but fails the bug.
+Retain exact type, order or formatting when the contract requires it. Do not generate code in this phase.
 Issue: $issue
 Production diff:
 $patch'''
@@ -30,12 +32,19 @@ write_from_plan = '''
 Investigation is complete. Use the public setup evidence and use the issue as the oracle.
 Submit one standalone unittest file with exactly one test method and a behavior contract via submit_test.
 Exercise the public trigger. Check the distinguishing outcome without relying on private details,
-incidental ordering, versions or source inspection. Keep the test deterministic and offline.'''
+incidental ordering, versions or source inspection. Keep the test deterministic and offline.
+Audit the plan before coding. Its proposed assertions can be wrong. If equivalent inputs can be
+flattened, normalized or regrouped, check the invariant meaning, allowing equivalent arrangements. Use
+the simplest supported observation. Prefer a real public consumer on distinguishing data when
+already available. Do not introduce new infrastructure just to check representation. If the
+contract concerns composition itself, verify the operation and all operands without assuming nesting.
+Keep every contractual distinction. A type or no-crash check alone cannot prove a required value.'''
 
 write_fallback = '''
 The plan was rejected. Its paths and claims are unverified. Use only the public issue, patch and observed setup.
 Submit one standalone unittest file with exactly one test method and a behavior contract via submit_test.
-Exercise the public trigger and assert the issue's required behavior. Keep the test deterministic and offline.'''
+Exercise the public trigger and assert the issue's required behavior. Keep the test deterministic and offline.
+Check the public effect, allowing equivalent representations unless the issue requires an exact one.'''
 
 output_check = '''
 Keep the primary reproduction. The diff suggests $cue. Could a partial fix pass it?

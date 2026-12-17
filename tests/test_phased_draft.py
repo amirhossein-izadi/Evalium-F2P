@@ -679,3 +679,19 @@ def test_contract_pair_is_an_exclusive_phased_policy():
                   "contrast_assertions", "negative_contract", "counterexample_plan"):
         with pytest.raises(ValueError):
             validate_draft_policy([*FLAGS, "contract_pair", other], "grounded_v3", 6)
+
+
+def test_equivalent_representation_check_is_shared_before_and_after_planning(tmp_path):
+    from evalium.generation.handoff import writing_instruction
+
+    flags = [*FLAGS, "contract_pair"]
+    _, requests, _ = run(tmp_path, [("ready_to_write_test", PLAN), FIXED], flags=flags)
+    assert "equivalent implementation" in str(requests[0]["messages"])
+    assert "Retain exact type" in str(requests[0]["messages"])
+    for policy in [flags, [*FLAGS, "oracle_selection", "input_partition", "primary_case_first"]]:
+        instruction = writing_instruction("ready", policy)
+        assert "real public consumer" in instruction
+        assert "Do not introduce new infrastructure" in instruction
+        assert "all operands without assuming nesting" in instruction
+        assert "unless the issue requires an exact one" in writing_instruction("fallback", policy)
+    audit(tmp_path, flags)

@@ -285,6 +285,8 @@ def prompt_manifest(profile: PromptProfile, refinement_protocol="legacy", judge=
     if "progress_repair" in writer_interventions:
         module = files("evalium.generation").joinpath("repair_progress.py")
         manifest["repair_progress_sha256"] = sha256(module.read_bytes()).hexdigest()
+        checks = files("evalium.generation").joinpath("observable_repair.py")
+        manifest["repair_assertion_sites_sha256"] = sha256(checks.read_bytes()).hexdigest()
         setup = files("evalium.generation").joinpath("setup_import.py")
         manifest["setup_import_sha256"] = sha256(setup.read_bytes()).hexdigest()
     if "observable_repair" in writer_interventions:

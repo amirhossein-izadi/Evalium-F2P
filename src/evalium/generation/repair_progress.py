@@ -181,10 +181,13 @@ def _repair_site(stage, row, evidence):
     """Localize a shared blocker without inferring an oracle from either revision."""
     kind = evidence["kind"]
     line = evidence.get("test_line")
-    if (kind not in {"assertion_types", "import"} or type(line) is not int or line < 1
+    if (kind not in {"assertion", "assertion_types", "import"} or type(line) is not int or line < 1
             or evidence.get("revision") != "head"):
         return None
     observations = row["observations"]
+    if kind == "assertion":
+        # The buggy version may fail earlier, before reaching this assertion.
+        observations = [o for o in observations if o["revision"] == "head"]
     if any(o.get("test_line") != line or not o.get("in_test_body")
            or o.get("status") != evidence["status"] for o in observations):
         return None
@@ -195,7 +198,7 @@ def _repair_site(stage, row, evidence):
                 or any(o.get("assertion_operands") != observations[0].get("assertion_operands")
                        for o in observations)):
             return None
-    else:
+    elif kind == "import":
         missing = evidence.get("missing")
         if not missing or any(o.get("exception") != "ModuleNotFoundError" or
                               (o.get("detail") or "").rstrip().rpartition("\n")[2] !=
@@ -208,6 +211,8 @@ def _repair_site(stage, row, evidence):
         tree = ast.parse(source.decode())
     except (SyntaxError, ValueError, RecursionError):
         return None
+    if kind == "assertion":
+        return _structural_check(tree, line)
     calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call) and n.lineno <= line <= n.end_lineno]
     if kind == "assertion_types":
         matches = [n for n in calls if isinstance(n.func, ast.Attribute) and n.func.attr == "assertEqual"
@@ -219,4 +224,32 @@ def _repair_site(stage, row, evidence):
                                             for arg in [*n.args, *(kw.value for kw in n.keywords)])]
         if len(matches) == 1:
             return {"kind": "module_argument", "line": matches[0].lineno}
+    return None
+
+
+def _structural_check(tree, line):
+    """Flag a possible reliance on representation, never a reason to drop a check."""
+    from .observable_repair import _checks
+
+    checks = [args for cls in tree.body if isinstance(cls, ast.ClassDef)
+              for method in cls.body if isinstance(method, (ast.FunctionDef, ast.AsyncFunctionDef))
+              and method.name.startswith("test") and method.lineno <= line <= method.end_lineno
+              for _, args in _checks(method, line)]
+    if len(checks) != 1:
+        return None
+    for arg in checks[0]:
+        for node in ast.walk(arg):
+            if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Name):
+                continue
+            if node.func.id in {"vars", "repr"} and len(node.args) == 1:
+                return {"kind": "structural_check", "line": line}
+            if node.func.id in {"isinstance", "type"} and node.args:
+                if isinstance(node.args[0], (ast.Subscript, ast.Attribute)):
+                    return {"kind": "structural_check", "line": line}
+            if node.func.id in {"any", "all"} and len(node.args) == 1:
+                gen = node.args[0]
+                if (isinstance(gen, (ast.GeneratorExp, ast.ListComp))
+                        and isinstance(gen.elt, ast.Call) and isinstance(gen.elt.func, ast.Name)
+                        and gen.elt.func.id == "isinstance"):
+                    return {"kind": "structural_check", "line": line}
     return None

@@ -466,3 +466,38 @@ def test_shared_repair_sites_are_anchored_to_writer_code(tmp_path, site):
         else:
             o["detail"] = "ModuleNotFoundError: No module named 'different'"
     assert "repair_site" not in render(source)
+
+
+@pytest.mark.parametrize("check, flagged", [
+    ("self.assertTrue(any(isinstance(item, Node) for item in result.parts))", True),
+    ("assert type(result[0]) is Node", True),
+    ("self.assertEqual(repr(result), 'a')", True),
+    ("self.assertEqual(vars(result), {})", True),
+    ("self.assertIsInstance(result, Node)", False),
+    ("self.assertTrue(any(x > 0 for x in result))", False),
+    ("self.assertEqual(result.evaluate(data), 3)", False),
+    ("self.assertEqual(result, 3, repr(result))", False),
+    ("self.assertTrue(flag); self.assertEqual(repr(result), 'a')", False),
+])
+def test_structural_feedback_is_a_question_about_the_oracle(tmp_path, check, flagged):
+    from evalium.generation.failure_repair import repair_evidence
+    from evalium.generation.repair_loop import repair_prompt
+    from evalium.generation.repair_progress import progress_note
+
+    code = f"class T:\n    def test_rule(self):\n        {check}\n"
+    row = example(code)
+    row["artifact"] = "probe.py"
+    (tmp_path / row["artifact"]).write_text(code)
+    for obs in row["observations"]:
+        base = obs["revision"] == "base"
+        obs.update(status="error" if base else "assertion_failure", test_line=2 if base else 3,
+                   in_test_body=True, exception="TypeError" if base else "AssertionError",
+                   failure_fingerprint="a" * 64, detail="PRIVATE_VALUE")
+    note = progress_note([row], row, stage=tmp_path)
+    assert ("repair_site" in note) == flagged
+    prompt = repair_prompt(dict(progress=note, evidence=repair_evidence(row), after_import=False))
+    assert ("preserve the exact check" in prompt) == flagged
+    assert "PRIVATE_VALUE" not in prompt
+    assert not row["behavioral_candidate"]
+    row["observations"][-1]["test_line"] = 2
+    assert "repair_site" not in progress_note([row], row, stage=tmp_path)
