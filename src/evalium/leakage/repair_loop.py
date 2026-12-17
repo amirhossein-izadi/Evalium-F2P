@@ -4,7 +4,8 @@ from ..case import sha
 from ..generation.diagnostics import error_citation
 from ..generation.draft_quality import body_reach
 from ..generation.failure_repair import repair_evidence
-from ..generation.repair_loop import repair_prompt
+from ..generation.repair_loop import final_guidance, repair_prompt
+from ..generation.setup_import import proposal as import_proposal
 from ..generation.repair_progress import blocked_access, checkpoint, progress_note, trivial_submission
 
 
@@ -28,13 +29,34 @@ def verify_iterations(record, rows, anchor, usage, limit, traces, *, prerequisit
     cursor = int(mechanical)
     terminal = None
     repeated = None
-    for i, step in enumerate(steps):
+    imported = record.get("setup_import")
+    if "setup_import" in record and (not progress or not isinstance(imported, dict) or not imported):
+        raise ValueError("unregistered setup import")
+    used_import = False
+    for i in range(len(steps) + 1):
+        if imported and not used_import and rows[cursor]["sha256"] == imported.get("input"):
+            parent = rows[cursor]
+            proposed = import_proposal(stage, parent)
+            if (terminal or parent["behavioral_candidate"] or not proposed or proposed[1] != imported
+                    or cursor + 1 >= len(rows) or rows[cursor+1]["behavior"] != parent["behavior"]
+                    or proposed[0].encode() != (stage / rows[cursor+1]["artifact"]).read_bytes()
+                    or rows[cursor+1]["sha256"] != imported["output"]):
+                raise ValueError("invalid mechanical setup import")
+            cursor += 1
+            used_import = True
+        if i == len(steps):
+            break
+        step = steps[i]
         row = rows[cursor]
         evidence = repair_evidence(row, fixed_joint=fixed_joint)
         if (terminal or not evidence or step["input"] != row["sha256"] or step["evidence"] != evidence
                 or step["after_import"] is not (mechanical and i == 0)
                 or type(step["calls"]) is not int or step["calls"] not in (0, 1)):
             raise ValueError("invalid repair input")
+        edit = imported if used_import and imported["output"] == row["sha256"] else None
+        guidance = final_guidance(evidence, limit - before - sum(s["calls"] for s in steps[:i])) if progress else None
+        if step.get("setup_import") != edit or step.get("final_guidance") != guidance:
+            raise ValueError("incorrect setup or last dispatch evidence")
         if ("prerequisites" in step) != prerequisites:
             raise ValueError("unexpected prerequisite policy")
         if prerequisites:
@@ -171,6 +193,8 @@ def verify_iterations(record, rows, anchor, usage, limit, traces, *, prerequisit
                 or not any(sha(action["source"].encode()) == new["sha256"]
                            and action["behavior"] == new["behavior"] for action in submissions)):
             raise ValueError("unmatched repair submission")
+    if imported and not used_import:
+        raise ValueError("unaccounted setup import")
     if progress:
         anchor = checkpoint(anchor, rows[cursor], stage=stage)
     if "teardown" in record:

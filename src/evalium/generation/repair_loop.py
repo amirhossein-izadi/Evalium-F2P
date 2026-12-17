@@ -13,6 +13,20 @@ from .failure_repair import repair_evidence
 from .prompts.rendering import draft_route_guidance
 from .repair_progress import blocked_access, checkpoint, progress_note
 from .tools.prerequisites import check_prerequisites
+from .setup_import import try_import
+
+
+def final_guidance(evidence, remaining):
+    """Classify the real last dispatch before _retry_once caps the SDK turn."""
+    if remaining != 1:
+        return None
+    if evidence["kind"] == "attribution" and evidence.get("exception") in {"TypeError", "AttributeError"}:
+        return "last_attribution"
+    if evidence.get("revision") == "head" and (
+        evidence.get("status") == "load_error" or evidence["kind"] in {"import", "missing_binding", "storage"}
+    ):
+        return "last_setup"
+    return None
 
 
 def repair_prompt(step, *, restore=None):
@@ -24,6 +38,11 @@ def repair_prompt(step, *, restore=None):
     if progress := step.get("progress"):
         policy = tomllib.loads(assets.joinpath("repair_progress.toml").read_text())
         parts = [policy["repair"], json.dumps(progress, sort_keys=True)]
+        if not progress.get("restore"):
+            if info := step.get("setup_import"):
+                parts.append(policy["explicit_import"].format(**info))
+            if instruction := step.get("final_guidance"):
+                parts.append(policy[instruction])
         if "joint" in step or "retry_invalid" in step or evidence["kind"] == "variable_assertion":
             rules = tomllib.loads(assets.joinpath("joint_repair.toml").read_text())
             if "retry_invalid" in step:
@@ -141,8 +160,14 @@ def repair_loop(conversation, reviewer, anchor, *, mechanical, prerequisites, ap
     attempts = reviewer.attempts
     steps = []
     repeated = None
+    imported = None
     while True:
         row = attempts[-1]
+        # At most one extra screen. A setup failure in the final submission
+        # can still be repaired without borrowing a model call from another arm.
+        if progress and not imported and not row["behavioral_candidate"]:
+            imported = try_import(reviewer, row)
+            row = attempts[-1]
         if row["behavioral_candidate"]:
             anchor, stop = row, "behavioral"
             break
@@ -168,6 +193,10 @@ def repair_loop(conversation, reviewer, anchor, *, mechanical, prerequisites, ap
         restore = (reviewer.output / resume["artifact"]).read_bytes() if resume else None
         if progress:
             step["progress"] = note
+            if imported and row["sha256"] == imported["output"]:
+                step["setup_import"] = imported
+            if instruction := final_guidance(evidence, llm._call_limit - len(llm._dispatches)):
+                step["final_guidance"] = instruction
         if observable_repair and restore is None:
             from .observable_repair import observable_hint
 
@@ -276,6 +305,8 @@ def repair_loop(conversation, reviewer, anchor, *, mechanical, prerequisites, ap
         for step in steps:
             if control := step.get("branch_control"):
                 step["branch_result"] = branch_result(control, anchor)
+    if imported:
+        ledger["setup_import"] = imported
     path = reviewer.output / "draft-quality.json"
     write_json(path, ledger)
     return anchor, sha(path.read_bytes())

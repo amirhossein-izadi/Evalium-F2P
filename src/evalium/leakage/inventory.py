@@ -586,7 +586,7 @@ def _draft_quality_errors(case, arms, limit, *, failure_repair=False, iterative=
             or (action == "budget_exhausted" and before != limit)):
         return [f"{case.name}: invalid draft recovery accounting"]
     restored = int(iterative and teardown and "teardown" in record)
-    if (not screened <= len(rows) <= screened + extra + restored or record["attempts"] != [row["sha256"] for row in rows]
+    if (not screened <= len(rows) <= screened + extra + restored + int(iterative and progress and "setup_import" in record) or record["attempts"] != [row["sha256"] for row in rows]
             or any(row["artifact"] != f"candidate-{i}.py" or
                    sha256((stage / row["artifact"]).read_bytes()).hexdigest() != row["sha256"]
                    for i, row in enumerate(rows, 1))):
