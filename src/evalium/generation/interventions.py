@@ -47,11 +47,14 @@ def validate_draft_policy(flags, mode, calls):
     if "stable_repair" in flags and not stable_catalog(flags):
         raise ValueError("stable_repair requires a stable phased draft catalog")
     challenges = {"counterexample_plan", "adaptive_counterexample",
-                  "branch_counterexample", "distinguishing_input", "contrast_assertions", "oracle_design"}.intersection(flags)
+                  "branch_counterexample", "distinguishing_input", "contrast_assertions", "oracle_design",
+                  "contract_pair"}.intersection(flags)
     # The two factors compose with one another, never with a competing design policy.
     design = {"input_partition", "oracle_selection"}.intersection(flags)
     if "primary_case_first" in flags and len(design) != 2:
         raise ValueError("primary_case_first requires input_partition and oracle_selection")
+    if "contract_pair" in flags and "negative_contract" in flags:
+        raise ValueError("contract_pair cannot be mixed with negative_contract")
     if design and (challenges or "negative_contract" in flags):
         raise ValueError("Independent test design factors cannot be mixed with other design policies")
     if (design or challenges or {"open_writing", "phase_only", "stable_tools", "dynamic_tools"}.intersection(flags)) and "phased_draft" not in flags:
@@ -75,7 +78,7 @@ def validate_draft_policy(flags, mode, calls):
 
 
 WriterIntervention = Literal[
-    "scenario_extension", "preserve_on_gain", "input_partition", "oracle_selection", "primary_case_first",
+    "scenario_extension", "preserve_on_gain", "input_partition", "oracle_selection", "primary_case_first", "contract_pair",
     "post_plan_lookup", "reserve_plan_lookup", "negative_contract",
     "stable_repair", "distinguishing_input", "contrast_assertions", "oracle_design",
     "counterexample_plan", "adaptive_counterexample", "branch_counterexample", "stable_tools", "dynamic_tools",

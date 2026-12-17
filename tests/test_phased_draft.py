@@ -648,3 +648,34 @@ def test_design_factors_require_plan_without_competing_policy(factor):
 def test_primary_case_first_requires_both_design_factors(partial):
     with pytest.raises(ValueError, match="primary_case_first"):
         validate_draft_policy([*FLAGS, *partial, "primary_case_first"], "grounded_v3", 6)
+
+
+@pytest.mark.parametrize("rejected", [False, True])
+def test_contract_pair_only_changes_writing_and_is_audited(tmp_path, rejected):
+    from evalium.generation.handoff import writing_instruction
+    from evalium.generation.prompts.rendering import handoff_message
+
+    flags = [*FLAGS, "contract_pair"]
+    plan = dict(PLAN, location="../hidden.py") if rejected else PLAN
+    attempts = [("ready_to_write_test", plan)] * (2 if rejected else 1)
+    _, requests, record = run(tmp_path, [*attempts, FIXED], flags=flags)
+    status = "fallback" if rejected else "ready"
+    assert record["status"] == status
+    policy = handoff_message("contract_pair")
+    assert all(policy.splitlines()[0] not in str(r["messages"]) for r in requests[:-1])
+    expected = writing_instruction(status, FLAGS) + "\n" + policy
+    assert requests[-1]["messages"][-1]["content"][0]["text"] == expected
+    assert prompt_manifest("testing", "matched", False, writer_interventions=flags)["contract_pair"]
+    audit(tmp_path, flags)
+    reason = "Out-of-phase investigation action" if rejected else "Unverified writing instruction"
+    with pytest.raises(ValueError, match=reason):
+        audit(tmp_path, FLAGS)
+
+
+def test_contract_pair_is_an_exclusive_phased_policy():
+    with pytest.raises(ValueError):
+        validate_draft_policy(["contract_pair"], "grounded_v3", 6)
+    for other in ("input_partition", "oracle_selection", "phase_only", "oracle_design",
+                  "contrast_assertions", "negative_contract", "counterexample_plan"):
+        with pytest.raises(ValueError):
+            validate_draft_policy([*FLAGS, "contract_pair", other], "grounded_v3", 6)

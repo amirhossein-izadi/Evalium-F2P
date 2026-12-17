@@ -248,7 +248,7 @@ def prompt_manifest(profile: PromptProfile, refinement_protocol="legacy", judge=
         if manifest["stable_repair"]:
             for name in ("generation/draft_quality.py", "generation/repair_loop.py"):
                 manifest["handoff_sha256"][name] = sha256(files("evalium").joinpath(name).read_bytes()).hexdigest()
-        for policy in ("oracle_design", "input_partition", "oracle_selection", "primary_case_first"):
+        for policy in ("oracle_design", "input_partition", "oracle_selection", "primary_case_first", "contract_pair"):
             if policy in writer_interventions:
                 manifest[policy] = True
         if "contrast_assertions" in writer_interventions:

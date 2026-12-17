@@ -131,3 +131,21 @@ type-specific attributes. For an expected result, turn only a documented or repo
 into an explicit failed check. Never catch general exceptions or hide setup errors.
 Exercise the distinguishing neighbor with the same call and setup. Drop only extra cases
 requiring speculative imports, unrelated types, or assumptions about display formatting.'''
+
+contract_pair = '''
+Keep the reported reproduction first. Reuse demonstrated setup, configure before dependent
+imports and import the defining module explicitly. Design the input and check together.
+
+Imagine a shortcut that passes the example but violates the same public rule. Pick the
+smallest second affected input that would expose it. A normal unaffected control alone
+can miss it. For a repeated or composite input, use distinct values and check both
+positions, or vary which option is explicit. For a transformation, vary a meaningful
+representation or direction and check what must survive as well as what must change.
+Choose just one relevant distinction. Prefer one richer input if it still reproduces the bug.
+
+Predict each observable independently from the issue or established public semantics.
+Assert the promised value or relation, including a preserved effect when justified.
+If a public member or key must exist, assert presence before dereferencing it. Keep
+failure messages stable. Do not catch broad exceptions, duplicate the patch, or require
+incidental formatting. Omit unsupported extras and risky new setup. In behavior, state
+the shortcut rejected and why the expectation holds.'''

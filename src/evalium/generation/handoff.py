@@ -157,6 +157,9 @@ def writing_instruction(status, flags=(), decision=None, plan=None, *, lookup=Fa
         text += handoff_message(lookup_key if lookup else "submit_now")
     if "negative_contract" in flags:
         text += handoff_message("negative_contract")
+    # This policy depends only on public evidence, even after a rejected plan.
+    if "contract_pair" in flags:
+        text += "\n" + handoff_message("contract_pair")
     if status == "ready":
         # Use a fixed order so the combined arm is exactly the two single treatments.
         for factor in ("input_partition", "oracle_selection", "primary_case_first"):
