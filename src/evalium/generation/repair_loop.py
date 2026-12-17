@@ -39,6 +39,8 @@ def repair_prompt(step, *, restore=None):
         policy = tomllib.loads(assets.joinpath("repair_progress.toml").read_text())
         parts = [policy["repair"], json.dumps(progress, sort_keys=True)]
         if not progress.get("restore"):
+            if site := progress.get("repair_site"):
+                parts.append(policy[site["kind"]])
             if info := step.get("setup_import"):
                 parts.append(policy["explicit_import"].format(**info))
             if instruction := step.get("final_guidance"):
@@ -96,6 +98,8 @@ def repair_prompt(step, *, restore=None):
     route = step.get("route")
     if route is not None:
         parts += [draft_route_guidance(contracts="base_api_contracts" in route), json.dumps(route, sort_keys=True)]
+    elif step.get("progress", {}).get("repair_site") and not step.get("observable"):
+        parts.append(json.dumps(evidence, sort_keys=True))
     elif hint := step.get("observable"):
         rules = tomllib.loads(assets.joinpath("observable_repair.toml").read_text())
         parts.append(rules["repair"].format(**hint))

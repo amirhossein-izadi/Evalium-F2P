@@ -420,3 +420,49 @@ def test_unfinished_trigger_is_not_promoted_but_can_be_repaired_in_place():
     assert progress_note([old, latest], old, retain_trigger=True)["restore"]
     latest["observations"][-1]["test_body_coverage_measured"] = False
     assert progress_note([old, latest], old, retain_trigger=True)["restore"]
+
+
+@pytest.mark.parametrize("site", ["representation_boundary", "module_argument"])
+def test_shared_repair_sites_are_anchored_to_writer_code(tmp_path, site):
+    from evalium.generation.failure_repair import repair_evidence
+    from evalium.generation.repair_loop import repair_prompt
+    from evalium.generation.repair_progress import progress_note
+
+    row = example("draft")
+    row["artifact"] = "draft.py"
+    if site == "representation_boundary":
+        source = "self.assertEqual(record.data, [1])"
+        obs = dict(status="assertion_failure", exception="AssertionError", detail="AssertionError: SECRET",
+                   assertion_operands=dict(left_type="builtins.str", right_type="builtins.list"))
+        unrelated = "self.assertNotEqual(record.data, [1])"
+    else:
+        source = "with registry('my_fixture'):\n    pass"
+        obs = dict(status="error", exception="ModuleNotFoundError",
+                   detail="SECRET\nModuleNotFoundError: No module named 'my_fixture'")
+        unrelated = "with registry('real_package'):\n    pass"
+    for o in row["observations"]:
+        o.update(**obs, test_line=1, in_test_body=True, failure_fingerprint="a" * 64)
+
+    def render(code):
+        (tmp_path / row["artifact"]).write_text(code)
+        row["sha256"] = sha(code.encode())
+        return progress_note([row], row, stage=tmp_path)
+
+    note = render(source)
+    assert note["repair_site"] == {"kind": site, "line": 1}
+    prompt = repair_prompt(dict(evidence=repair_evidence(row), after_import=False, progress=note))
+    assert "SECRET" not in prompt
+    assert ("before conversion" if site == "representation_boundary" else "real fixture classes") in prompt
+    (tmp_path / row["artifact"]).write_text("pass")
+    with pytest.raises(ValueError, match="digest"):
+        progress_note([row], row, stage=tmp_path)
+    assert "repair_site" not in render(unrelated)
+    row["observations"][0]["test_line"] = 2
+    assert "repair_site" not in render(source)
+    row["observations"][0]["test_line"] = 1
+    for o in row["observations"][:2]:
+        if site == "representation_boundary":
+            o["assertion_operands"] = dict(left_type="builtins.int", right_type="builtins.list")
+        else:
+            o["detail"] = "ModuleNotFoundError: No module named 'different'"
+    assert "repair_site" not in render(source)

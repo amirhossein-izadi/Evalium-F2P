@@ -133,6 +133,9 @@ def progress_note(attempts, anchor, *, stage=None, retain_trigger=False, fixed_j
             note["restore"] = False
         if retain_trigger and note["restore"] and (gain := _new_reach(anchor, latest)):
             note.update(restore=False, retain_trigger=gain)
+    if stage is not None and evidence and not note.get("restore"):
+        if site := _repair_site(stage, latest, evidence):
+            note["repair_site"] = site
     if len(recent) > 1 and recent[-1] in recent[:-1] and recent[-1] != "passes_both":
         note["recurring_category"] = recent[-1]
     return note
@@ -172,3 +175,48 @@ def blocked_access(row, source):
         stmt.lineno <= line <= stmt.end_lineno for stmt in node.finalbody
     ) for node in ast.walk(tree))
     return {"line": line, "access": f"{accesses.pop()}.{name}", "in_finally": cleanup}
+
+
+def _repair_site(stage, row, evidence):
+    """Localize a shared blocker without inferring an oracle from either revision."""
+    kind = evidence["kind"]
+    line = evidence.get("test_line")
+    if (kind not in {"assertion_types", "import"} or type(line) is not int or line < 1
+            or evidence.get("revision") != "head"):
+        return None
+    observations = row["observations"]
+    if any(o.get("test_line") != line or not o.get("in_test_body")
+           or o.get("status") != evidence["status"] for o in observations):
+        return None
+    if kind == "assertion_types":
+        types = set(evidence["operand_types"])
+        if (not types & {"builtins.str", "builtins.bytes"}
+                or not types & {"builtins.list", "builtins.tuple", "builtins.set", "builtins.dict"}
+                or any(o.get("assertion_operands") != observations[0].get("assertion_operands")
+                       for o in observations)):
+            return None
+    else:
+        missing = evidence.get("missing")
+        if not missing or any(o.get("exception") != "ModuleNotFoundError" or
+                              (o.get("detail") or "").rstrip().rpartition("\n")[2] !=
+                              f"ModuleNotFoundError: No module named '{missing}'" for o in observations):
+            return None
+    source = (stage / row["artifact"]).read_bytes()
+    if sha(source) != row["sha256"]:
+        raise ValueError("repair source digest mismatch")
+    try:
+        tree = ast.parse(source.decode())
+    except (SyntaxError, ValueError, RecursionError):
+        return None
+    calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call) and n.lineno <= line <= n.end_lineno]
+    if kind == "assertion_types":
+        matches = [n for n in calls if isinstance(n.func, ast.Attribute) and n.func.attr == "assertEqual"
+                   and isinstance(n.func.value, ast.Name) and n.func.value.id == "self"]
+        if len(matches) == 1:
+            return {"kind": "representation_boundary", "line": line}
+    else:
+        matches = [n for n in calls if any(isinstance(arg, ast.Constant) and arg.value == missing
+                                            for arg in [*n.args, *(kw.value for kw in n.keywords)])]
+        if len(matches) == 1:
+            return {"kind": "module_argument", "line": matches[0].lineno}
+    return None
