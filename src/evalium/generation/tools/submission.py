@@ -119,7 +119,18 @@ class CandidateReviewer(ToolExecutor):
                                          "submission_sha256": sha(action.source.encode())}
         self.attempts.append(row)
         self.save_screening()
-        return Feedback(payload=json.dumps(self.feedback(verification)))
+        feedback = self.feedback(verification)
+        if (self.adaptive_writer and self.symbol_index is not None
+                and any(o.get("exception") == "TypeError" for o in row["observations"])):
+            from ..path_contract import base_path_type
+            from ..repair_progress import progress_note
+
+            site = progress_note([row], row, stage=self.output).get("repair_site")
+            if site and site["kind"] == "path_coercion":
+                annotation = base_path_type(self.symbol_index, row, site)
+                if annotation:
+                    feedback["path_contract"] = annotation
+        return Feedback(payload=json.dumps(feedback))
 
     @span("tool.check_test")
     def preview(self, source):

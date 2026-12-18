@@ -418,3 +418,49 @@ def test_callable_factory_requires_the_same_observed_receiver_and_product():
         changed = run(mode)
         assert "assertion_scope" not in changed
         inconsistent(a, changed)
+
+
+def test_ephemeral_listener_only_changes_assertion_diagnostics(monkeypatch):
+    import socket
+    from evalium.worker.loopback import LoopbackPorts
+
+    def failed(path="/a", actual="bad", expected="good", *, fixed=False, operand=False, connected=True):
+        ports = LoopbackPorts()
+        monkeypatch.setattr(assertion_evidence, "ports", ports)
+        with socket.socket() as server:
+            requested = ("127.0.0.1", 0)
+            if not fixed:
+                ports.observe("socket.bind", (server, requested))
+            server.bind(requested)
+            server.listen()
+            addr = server.getsockname()
+            if fixed:
+                ports.observe("socket.bind", (server, addr))
+            if connected:
+                with socket.socket() as client:
+                    ports.observe("socket.connect", (client, addr))
+                    client.connect(addr)
+            url = "http://%s:%s%s" % (*addr, path)
+        return observe(lambda case: case.assertEqual(url if operand else actual, expected, "failed " + url))
+
+    first = failed()
+    assert first["assertion_scope"] == "loopback-diagnostic-v1"
+    assert score(first, failed(), failed())["stable_flip"]
+    inconsistent(first, failed(path="/b"))
+    inconsistent(first, failed(actual="other"))
+    inconsistent(first, failed(expected="other"))
+    assert "assertion_scope" not in failed(fixed=True)
+    assert "assertion_scope" not in failed(connected=False)
+    inconsistent(first, failed(operand=True))
+
+
+def test_port_diagnostic_preserves_host_path_aliases_and_unobserved_numbers():
+    from evalium.worker.loopback import LoopbackPorts
+
+    ports = LoopbackPorts()
+    ports.listeners = {("127.0.0.1", 49876): 0, ("127.0.0.1", 49877): 1}
+    url = "http://127.0.0.1:49876/p?x=49876"
+    assert ports.diagnostic(url) == ("http://127.0.0.1:", 0, "/p?x=49876")
+    assert ports.diagnostic(url + url) != ports.diagnostic(url + url.replace("49876/", "49877/"))
+    for other in ("https://example.org:49876/p", "port 49876", "http://127.0.0.1:49878/p"):
+        assert ports.diagnostic(other) is None

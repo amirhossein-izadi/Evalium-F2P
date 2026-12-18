@@ -183,7 +183,7 @@ class Provider:
 
     def runtime_settings(self):
         return {"input_cap": self.input_cap, "output_cap": self.output_cap, "reasoning_effort": self.effort,
-                "writer_thinking": self.writer_thinking, "transport_policy": 6,
+                "writer_thinking": self.writer_thinking, "transport_policy": 7,
                 "catalog_input": self.catalog_input, "catalog_output": self.catalog_output,
                 "compact_at_percent": self.compact_at_percent,
                 "input_estimator": self.input_estimator,

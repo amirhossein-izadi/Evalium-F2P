@@ -19,6 +19,7 @@ from ..model_routes import ANTHROPIC, GO
 from ..observability import span
 from ..observability.journal import update_active
 from ..provider import ITERATIONS_PER_TURN, TURNS
+from . import reasoning_history
 from .compaction import summarizing
 from .request_policy import (
     DispatchLimitError,
@@ -83,6 +84,7 @@ class BudgetedLLM(LLM):
     _dispatches: list[int | None] = PrivateAttr(default_factory=list)
     _chat_dispatches: list[dict] = PrivateAttr(default_factory=list)
     _responses_dispatches: list[dict] = PrivateAttr(default_factory=list)
+    _reasoning_receipts: dict = PrivateAttr(default_factory=dict)
     _dispatch_lock: Lock = PrivateAttr(default_factory=Lock)
     _blocked_reason: str | None = PrivateAttr(default=None)
 
@@ -175,11 +177,12 @@ class BudgetedLLM(LLM):
         with model_call(self.model, self.evalium_catalog_id) as fields:
             result = await super().aresponses(*args, **kwargs)
             record_response_usage(fields, result.raw_response, self.input_rate, self.output_rate, self.request_fee)
+            if self.evalium_input_cap and not self.evalium_structured_responses:
+                reasoning_history.remember(self._reasoning_receipts, result.message, fields.get("dispatch_row"))
             return result
 
     def _responses_count_inputs(self, request):
-        # Keep the previous admission rule for priced/unknown routes until
-        # provider accounting for replayed reasoning has been checked there.
+        # Unverified items always retain their full serialized cost.
         if not self.evalium_structured_responses:
             payload = {k: request.get(k) for k in ("instructions", "input", "tools", "tool_choice")}
             return [{"role": "user", "content": json.dumps(payload, ensure_ascii=False)}], None, None
@@ -251,7 +254,8 @@ class BudgetedLLM(LLM):
             request["tool_choice"] = {"type": "function", "name": "submit_test"}
         if self.evalium_native_single_call and any(t.get("name") == "submit_test" for t in request.get("tools") or []):
             request["parallel_tool_calls"] = False
-        self._reserve(responses=request)
+        request, counting, replay = reasoning_history.prepare(request, self._reasoning_receipts)
+        self._reserve(responses=counting, replay=replay)
         if final:
             self._submission_dispatch = len(self._dispatches)
         if self.evalium_output_cap is None:
@@ -295,7 +299,7 @@ class BudgetedLLM(LLM):
             request["max_completion_tokens"] = output_cap
         return request
 
-    def _reserve(self, messages=None, tools=None, choice=None, *, chat=None, responses=None):
+    def _reserve(self, messages=None, tools=None, choice=None, *, chat=None, responses=None, replay=None):
         with self._dispatch_lock:
             estimate = None
             if self._blocked_reason:
@@ -311,6 +315,8 @@ class BudgetedLLM(LLM):
                                              use_default_image_token_count=True)
                 except Exception:  # noqa: BLE001 - unsupported tokenizers make the estimate unavailable
                     estimate = 0
+                if type(estimate) is int and estimate > 0 and replay:
+                    estimate += replay["replayed_output_reserve"]
                 if type(estimate) is not int or estimate <= 0:
                     self._blocked_reason = "input_count_unavailable"
                 elif estimate > self.evalium_input_cap:
@@ -319,6 +325,7 @@ class BudgetedLLM(LLM):
                 raise DispatchLimitError(self._blocked_reason)
             record = self._catalog_record(responses) if responses is not None else None
             if record is not None:
+                record.update(replay or {})
                 record["purpose"] = "compaction" if summarizing.get() else "generation"
                 record["reasoning_effort"] = (responses.get("reasoning") or {}).get("effort")
             mark_generation_dispatch()

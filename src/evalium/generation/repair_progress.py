@@ -181,7 +181,7 @@ def _repair_site(stage, row, evidence):
     """Localize a shared blocker without inferring an oracle from either revision."""
     kind = evidence["kind"]
     line = evidence.get("test_line")
-    if (kind not in {"assertion", "assertion_types", "import"} or type(line) is not int or line < 1
+    if (kind not in {"assertion", "assertion_types", "import", "call_contract"} or type(line) is not int or line < 1
             or evidence.get("revision") != "head"):
         return None
     observations = row["observations"]
@@ -214,6 +214,10 @@ def _repair_site(stage, row, evidence):
     if kind == "assertion":
         return _structural_check(tree, line)
     calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call) and n.lineno <= line <= n.end_lineno]
+    if kind == "call_contract":
+        from .path_contract import path_coercion
+
+        return path_coercion(calls, observations)
     if kind == "assertion_types":
         matches = [n for n in calls if isinstance(n.func, ast.Attribute) and n.func.attr == "assertEqual"
                    and isinstance(n.func.value, ast.Name) and n.func.value.id == "self"]

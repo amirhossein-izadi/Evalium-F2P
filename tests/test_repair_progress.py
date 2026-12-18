@@ -501,3 +501,65 @@ def test_structural_feedback_is_a_question_about_the_oracle(tmp_path, check, fla
     assert not row["behavioral_candidate"]
     row["observations"][-1]["test_line"] = 2
     assert "repair_site" not in progress_note([row], row, stage=tmp_path)
+
+
+def test_path_coercion_needs_matching_callee_and_repeated_keyword(tmp_path):
+    from evalium.generation.failure_repair import repair_evidence
+    from evalium.generation.repair_loop import repair_prompt
+    from evalium.generation.repair_progress import progress_note
+
+    code = "build(folder=str(root))"
+    row = example(code)
+    row["artifact"] = "draft.py"
+    detail = ('  File "/repo/pkg.py", line 44, in build\n'
+              '    result = folder / "PRIVATE_VALUE"\n             ~~~~~~~^~~~~~~~~~~~~~~~~\n'
+              "TypeError: unsupported operand type(s) for /: 'str' and 'str'")
+    for obs in row["observations"]:
+        obs.update(status="error", in_test_body=True, exception="TypeError", test_line=1,
+                   detail=detail, failure_fingerprint="a" * 64)
+
+    def note(source):
+        (tmp_path / row["artifact"]).write_text(source)
+        row["sha256"] = sha(source.encode())
+        return progress_note([row], row, stage=tmp_path)
+
+    progress = note(code)
+    assert progress["repair_site"] == dict(kind="path_coercion", line=1, parameter="folder", variable="root")
+    msg = repair_prompt(dict(progress=progress, evidence=repair_evidence(row), after_import=False))
+    assert "pass it directly" in msg and "PRIVATE_VALUE" not in msg
+    for other in ("build(folder=root)", "build(name=str(root))", "build(str(root))",
+                  "build(folder=str(root)); run(folder=str(second))"):
+        assert "repair_site" not in note(other)
+    row["observations"][0]["detail"] = detail.replace("folder", "elsewhere")
+    assert "repair_site" not in note(code)
+
+
+def test_path_annotation_comes_only_from_visible_base_helper(tmp_path):
+    from evalium.generation.tools.submission import CandidateReviewer, SubmitTest
+    from types import SimpleNamespace
+
+    for rev in ("base", "head"):
+        path = tmp_path / rev / "testing"
+        path.mkdir(parents=True)
+        (path / "api.py").write_text(
+            f"from {rev}_lib import Folder as F\ndef build(folder: F):\n    return folder / 'result'\n"
+        )
+    source = "build(folder=str(root))"
+    row = example(source)
+    for obs in row["observations"]:
+        obs.update(status="error", in_test_body=True, exception="TypeError", test_line=1,
+                   detail=('  File "/repo/testing/api.py", line 3, in build\n'
+                           '    return folder / \'result\'\n'
+                           "TypeError: unsupported operand type(s) for /: 'str' and 'str'"),
+                   failure_fingerprint="a" * 64)
+    sandbox = SimpleNamespace(changed={}, case=SimpleNamespace(
+        base=tmp_path / "base", head=tmp_path / "head", instance=SimpleNamespace(context=[])),
+        verify=lambda *args, **kwargs: row)
+    writer = CandidateReviewer(sandbox, tmp_path, False, grounded_tools=True, adaptive_writer=True)
+    action = SubmitTest(source=source, behavior="Check export of a result")
+    feedback = json.loads(writer(action).payload)
+    assert feedback["path_contract"] == dict(parameter="folder", base_annotation="base_lib.Folder",
+                                               path="testing/api.py", line=3)
+    for obs in row["observations"]:
+        obs["detail"] = obs["detail"].replace("/repo/testing/", "/repo/../head/testing/")
+    assert "path_contract" not in json.loads(writer(action).payload)

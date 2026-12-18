@@ -7,11 +7,13 @@ import re
 from time import time
 from unittest import TestCase
 
+from .loopback import ports
 from .assertion_keys import NOT_CALLED, factory_key, membership_key, mock_key, none_key, path_set_key
 
 _IS = TestCase.assertIs.__code__
 _NONE = TestCase.assertIsNone.__code__
 _EQUAL = TestCase.assertEqual.__code__
+_STRING_EQUAL = TestCase.assertMultiLineEqual.__code__
 _SET = TestCase.assertSetEqual.__code__
 _NOT_IN = TestCase.assertNotIn.__code__
 _FAIL = TestCase.fail.__code__
@@ -70,6 +72,8 @@ def assertion_evidence(error, tb, started=None):
         code = tb.tb_frame.f_code
         if code is _IS or code is _SET or code is _NOT_IN or code is _NONE or code is NOT_CALLED:
             break
+        if code is _EQUAL and tb.tb_next and tb.tb_next.tb_frame.f_code is _STRING_EQUAL:
+            break
         if code is not _EQUAL:
             caller = tb
         tb = tb.tb_next
@@ -77,7 +81,16 @@ def assertion_evidence(error, tb, started=None):
         return {}
     values = tb.tb_frame.f_locals
     paths = code is _NOT_IN and (type(values.get("container")) is set or type(values.get("container")) is frozenset)
-    if code is not NOT_CALLED:
+    if code is _EQUAL:
+        # Only the optional diagnostic may contain an incidental endpoint.
+        # Keep both operands verbatim, even if one contains that same URL.
+        first, second, msg = (values.get(k) for k in ("first", "second", "msg"))
+        end = tb.tb_next.tb_next
+        if (not all(type(x) is str for x in (first, second, msg)) or not msg
+                or not end or end.tb_frame.f_code is not _FAIL or end.tb_next
+                or not error.args[0].endswith(" : " + msg)):
+            return {}
+    elif code is not NOT_CALLED:
         standard, msg = values.get("standardMsg"), values.get("msg")
         if (type(standard) is not str or tb.tb_next is None
                 or tb.tb_next.tb_frame.f_code is not _FAIL or tb.tb_next.tb_next):
@@ -89,7 +102,13 @@ def assertion_evidence(error, tb, started=None):
         if standard != error.args[0]:
             return {}
     try:
-        if code is NOT_CALLED:
+        if code is _EQUAL:
+            diagnostic = ports.diagnostic(msg)
+            if diagnostic is None:
+                return {}
+            scope = "loopback-diagnostic-v1"
+            key = first, second, error.args[0][:-len(msg)], diagnostic
+        elif code is NOT_CALLED:
             scope, key = "mock-call-v1", mock_key(values, error.args[0]) if tb.tb_next is None else None
         elif code is _IS:
             scope, key = "factory-identity-v1", factory_key(values, caller.tb_frame)

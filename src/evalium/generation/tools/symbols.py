@@ -75,6 +75,10 @@ class SymbolIndex:
             return None, None
         return read_module_result(self.roots[revision], path)
 
+    def base_module(self, path):
+        """Apply the same base-only visibility and AST size limits as symbol lookup."""
+        return self._module("base", path)
+
     def lookup(self, symbol, *, revision="base", path=None, include_body=True):
         if any(not part.isidentifier() for part in symbol.split(".")):
             return {"revision": revision, "status": "invalid_symbol", "matches": []}

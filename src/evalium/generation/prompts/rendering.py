@@ -285,6 +285,8 @@ def prompt_manifest(profile: PromptProfile, refinement_protocol="legacy", judge=
     if "progress_repair" in writer_interventions:
         module = files("evalium.generation").joinpath("repair_progress.py")
         manifest["repair_progress_sha256"] = sha256(module.read_bytes()).hexdigest()
+        contract = files("evalium.generation").joinpath("path_contract.py")
+        manifest["path_contract_sha256"] = sha256(contract.read_bytes()).hexdigest()
         checks = files("evalium.generation").joinpath("observable_repair.py")
         manifest["repair_assertion_sites_sha256"] = sha256(checks.read_bytes()).hexdigest()
         setup = files("evalium.generation").joinpath("setup_import.py")
@@ -330,7 +332,7 @@ def prompt_manifest(profile: PromptProfile, refinement_protocol="legacy", judge=
     if "recover_submissions" in writer_interventions:
         manifest["submission_recovery_sha256"] = {
             name: sha256(files("evalium.generation").joinpath(name).read_bytes()).hexdigest()
-            for name in ("model.py", "submission_recovery.py", "usage.py")
+            for name in ("model.py", "reasoning_history.py", "submission_recovery.py", "usage.py")
         }
         manifest["submission_recovery_sha256"]["assertion_profile.py"] = sha256(
             files("evalium").joinpath("assertion_profile.py").read_bytes()

@@ -242,3 +242,57 @@ def test_optional_named_tool_override_reaches_serialized_request(monkeypatch, ro
         assert body["tool_choice"] == "auto"
     assert llm._submission_dispatch == (2 if mode == "last" else None)
     assert len(llm._dispatches) == len(captured) == llm._call_limit
+
+
+@pytest.mark.parametrize("empty", [False, True])
+def test_metered_responses_replay_binds_opaque_items_to_receipts(monkeypatch, empty):
+    from pydantic import SecretStr
+    from evalium.generation.model import DispatchLimitError
+    from evalium.provider import GO
+
+    llm = create_model(Provider("opencode-go/test", SecretStr("offline"),
+                       {"unit": "token", "prompt": 0.001, "completion": 0.001},
+                       GO + "/openai/v1", "responses", input_cap=32768, output_cap=200))
+    observed = []
+    encrypted = "opaque" * 50000
+
+    async def send(client, request, **kwargs):
+        observed.append(json.loads(request.content))
+        status = "incomplete" if empty else "completed"
+        response = dict(id="resp_1", object="response", created_at=1, status=status, model="test",
+                        output=[dict(type="reasoning", status=status, id="r1", summary=[],
+                                     encrypted_content=encrypted)],
+                        usage=dict(input_tokens=40, output_tokens=200, total_tokens=240,
+                                   output_tokens_details=dict(reasoning_tokens=200 if empty else 150)))
+        if empty:
+            response["incomplete_details"] = {"reason": "max_output_tokens"}
+        else:
+            response["output"].append(dict(type="function_call", id="fc1", call_id="c1",
+                                           name="read", arguments="{}", status=status))
+        return httpx.Response(200, json=response, request=request)
+
+    monkeypatch.setattr(httpx.AsyncClient, "send", send)
+    prompt = Message(role="user", content="request")
+    old = llm.generate(messages=[prompt]).message
+    messages = [prompt, old]
+    if not empty:
+        messages.append(Message(role="tool", tool_call_id="c1", content="source"))
+    messages.append(Message(role="user", content="continue"))
+    llm.generate(messages=messages)
+    assert len(observed) == len(llm._dispatches) == 2
+    assert old.responses_reasoning_item.encrypted_content == encrypted
+    assert llm._responses_dispatches[0]["output_tokens"] == 200
+    assert encrypted not in repr(llm._responses_dispatches)
+    row = llm._responses_dispatches[1]
+    assert row["empty_reasoning_omitted"] == int(empty)
+    assert row["replayed_output_reserve"] == (0 if empty else 200)
+    if empty:
+        assert all(i["type"] != "reasoning" for i in observed[1]["input"])
+    else:
+        assert [i["type"] for i in observed[1]["input"]] == [
+            "message", "reasoning", "function_call", "function_call_output", "message"]
+        assert observed[1]["input"][1]["encrypted_content"] == encrypted
+    old.responses_reasoning_item.encrypted_content += "changed"
+    with pytest.raises(DispatchLimitError, match="estimated_input_limit"):
+        llm.generate(messages=messages)
+    assert len(observed) == len(llm._dispatches) == 2

@@ -106,7 +106,10 @@ if __name__ == "__main__":
     from evalium_runtime.failure_paths import track_temp_directory
 
     if hasattr(sys, "addaudithook"):
+        from evalium_runtime.worker.loopback import ports
+
         sys.addaudithook(track_temp_directory)
+        sys.addaudithook(ports.observe)
     result = observe(sys.argv[1], json.loads(sys.argv[2]), json.loads(sys.argv[3]))
     # A test may write a partial line before raising. Keep the one-record protocol.
     print("\nEVALIUM_RESULT=" + json.dumps(result))
