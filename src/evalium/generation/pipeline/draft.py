@@ -28,7 +28,7 @@ def draft_context_options(plan, sandbox, directory):
     return {"usage_context": usage}, sha(payload)
 
 
-def _write(source, reviewer, plan, manifest, calibration, propose, investigation):
+def write_candidate(source, reviewer, plan, manifest, calibration, propose, investigation, *, context=None):
     llm = source.agent.llm
     sandbox = reviewer.sandbox
     explore = "explore_draft" in plan.flags
@@ -40,8 +40,12 @@ def _write(source, reviewer, plan, manifest, calibration, propose, investigation
             from .handoff import submit_from_plan
 
             llm._stable_tools = manifest["stable_tools"]
-            submit_from_plan(source, investigation["status"], plan.flags, None, investigation["limit"])
-            return sha((reviewer.output / "base-usage.json").read_bytes())
+            flags = plan.flags
+            route = investigation.get("counterexample_route")
+            if "adaptive_counterexample" in flags and route["enabled"]:
+                flags = (*flags, "counterexample_plan")
+            submit_from_plan(source, investigation["status"], flags, route, investigation["limit"])
+            return context[1] if context is not None else sha((reviewer.output / "base-usage.json").read_bytes())
 
         if calibration is not None:
             case = sandbox.case
@@ -50,7 +54,7 @@ def _write(source, reviewer, plan, manifest, calibration, propose, investigation
             reviewer(calibration)
             return None
 
-        options, digest = draft_context_options(plan, sandbox, reviewer.output)
+        options, digest = context if context is not None else draft_context_options(plan, sandbox, reviewer.output)
         if "phased_draft" in plan.flags:
             from .handoff import investigate
 
@@ -63,11 +67,19 @@ def _write(source, reviewer, plan, manifest, calibration, propose, investigation
             propose(source, sandbox, reviewer, direct=plan.direct and not explore, **options)
         return digest
     finally:
-        # A fallback may already have closed the stable catalog. Never reopen it.
-        if "stable_repair" not in plan.flags:
-            llm._stable_tools = False
         llm._submit_only = False
         llm._draft_lookup_calls = None
+
+
+def improve_candidate(source, reviewer, flags):
+    # A fallback may already have closed the stable catalog. Never reopen it.
+    if "stable_repair" not in flags:
+        source.agent.llm._stable_tools = False
+    if "draft_quality" in flags and reviewer.attempts:
+        from ..repair.draft_quality import improve_with_policy
+
+        return improve_with_policy(source, reviewer, RuntimeRepair.from_flags(flags))
+    return (reviewer.attempts[-1] if reviewer.attempts else None), None
 
 
 def build_shared_draft(source, reviewer, provider, plan: DraftPlan, manifest, *,
@@ -80,11 +92,8 @@ def build_shared_draft(source, reviewer, provider, plan: DraftPlan, manifest, *,
     draft = None
     try:
         with span("agent.draft", arm="draft"):
-            usage_digest = _write(source, reviewer, plan, manifest, calibration, propose, investigation)
-        if "draft_quality" in plan.flags and reviewer.attempts:
-            from ..repair.draft_quality import improve_with_policy
-
-            draft, quality_digest = improve_with_policy(source, reviewer, RuntimeRepair.from_flags(plan.flags))
+            usage_digest = write_candidate(source, reviewer, plan, manifest, calibration, propose, investigation)
+        draft, quality_digest = improve_candidate(source, reviewer, plan.flags)
         if plan.shared_repair:
             from ..repair.shared_repair import repair_before_fork
 

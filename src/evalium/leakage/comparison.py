@@ -119,6 +119,10 @@ def _verify_submissions(stage, guided, written, revisions, protocol, manifest):
 def verify_comparison(root, scan_roots):
     path = root / "comparison-manifest.json"
     manifest = _json(path)
+    if manifest["study"].get("version") == 2:
+        from .matrix import verify_matrix
+
+        return verify_matrix(root, scan_roots, manifest)
     study = DesignComparison.model_validate(manifest["study"])
     order = study.execution_order(manifest["order"])
     plan_dir = root / "plan"

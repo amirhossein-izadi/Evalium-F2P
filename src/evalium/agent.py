@@ -127,7 +127,8 @@ def generate_pair(
 
 def generate_design_comparison(sandbox, provider, output, *, manifest=None, order=None, calls_per_stage=None,
                                preflight_head=None):
-    """Investigate once, then write, repair and refine each declared design independently."""
+    """Run the legacy shared-plan study or an explicitly configured matched matrix."""
+    from .config.matrix import WriterMatrix
     from .config.comparison import DesignComparison
     from .generation.pipeline.comparison import compare_writers
 
@@ -137,6 +138,11 @@ def generate_design_comparison(sandbox, provider, output, *, manifest=None, orde
         order = None
     elif calls_per_stage is not None:
         raise ValueError("Set the dispatch ceiling in the comparison manifest only")
+    if isinstance(manifest, WriterMatrix):
+        from .generation.pipeline.matrix import generate_comparison
+
+        return generate_comparison(sandbox, provider, output, manifest=manifest, order=order,
+                                   preflight_head=preflight_head)
     return compare_writers(sandbox, provider, output, manifest, order, preflight_head, _refine_independently)
 
 

@@ -280,7 +280,9 @@ def test_audit_rejects_tampering(tmp_path, target):
 
 
 @pytest.mark.skipif(os.getenv("EVALIUM_DOCKER_TESTS") != "1", reason="Opt-in Docker integration")
-def test_shared_plan_survives_real_screening_selection_and_audit(tmp_path):
+@pytest.mark.parametrize("matrix", [False, True])
+def test_shared_plan_survives_real_screening_selection_and_audit(tmp_path, matrix):
+    from evalium.config.matrix import WriterMatrix
     from evalium.benchmark import score_forks
     from evalium.execution.sandbox import Sandbox
     from evalium.leakage import audit_experiment
@@ -296,12 +298,17 @@ def test_shared_plan_survives_real_screening_selection_and_audit(tmp_path):
         ("submit_test", {"behavior": "Omit Content-Length for GET", "source": source}),
         ("finish", {"message": "done"}),
     ] * 2
+    study, output = None, tmp_path
+    if matrix:
+        study = WriterMatrix(calls_per_stage=4, reuse_common_stages=True,
+                             variants=[dict(label=name, writer_profile=name) for name in ORDER[:2]])
+        output = tmp_path / "variants"
     with prepare(root / ".evalium-cache", instance) as case:
         sandbox = Sandbox(case, "evalium-dev:py39-pytest835")
-        histories, requests = _generate(sandbox, tmp_path, actions, 4, ORDER[:2])
+        histories, requests = _generate(sandbox, tmp_path, actions, 4, ORDER[:2], manifest=study)
         assert len(requests) == 5
         for name, history in histories.items():
-            row, = score_forks(sandbox, "gpt-4o-mini", tmp_path / name, {"instance": instance.instance_id},
+            row, = score_forks(sandbox, "gpt-4o-mini", output / name, {"instance": instance.instance_id},
                                ["guided"], history, matched=True, contrast=False, refinement_protocol="matched",
                                writer_interventions=PROFILES[name])
             assert row["behavioral_candidate"] and row["p2p"]
@@ -312,5 +319,5 @@ def test_shared_plan_survives_real_screening_selection_and_audit(tmp_path):
         {"instance": instance.instance_id, "developer_tests": ["tests/test_hidden.py::test_secret"]}]))
     audit = audit_experiment(tmp_path)
     assert audit["status"] == "clean", audit["evidence_gaps"]
-    (tmp_path / ORDER[0] / "guided/selected.py").write_text("different candidate")
+    (output / ORDER[0] / "guided/selected.py").write_text("different candidate")
     assert audit_experiment(tmp_path)["status"] == "insufficient_evidence"
