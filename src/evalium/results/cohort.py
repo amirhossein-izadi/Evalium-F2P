@@ -84,6 +84,10 @@ def action_census(instances, arms):
 
 def summarize(root: Path):
     cohort = json.loads((root / "cohort.json").read_text())
+    if "matrix" in cohort:
+        from .matrix import summarize_matrix
+
+        return summarize_matrix(root, cohort)
     ids, arms = cohort["instances"], cohort["arms"]
     if not ids or len(ids) != len(set(ids)) or len(arms) != len(set(arms)):
         raise ValueError("Invalid cohort manifest")

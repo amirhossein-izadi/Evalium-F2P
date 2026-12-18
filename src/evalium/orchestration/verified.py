@@ -124,19 +124,27 @@ def evaluate_instance(args, row, case_dir, provider, control):
                 if digest:
                     provenance["image_manifest_digest"] = digest
                 with track_generation(before_dispatch):
-                    record["runs"] = run_paired(
-                        sandbox, provider, case_dir, provenance,
-                        preflight_head=next(ob for ob in record["preflight"] if ob["revision"] == "head"),
-                        contrast=args.contrast, contrast_mode=args.contrast_mode, judge=getattr(args, "judge", False),
-                        calls_per_stage=getattr(args, "calls_per_stage", None) or MATCHED_CALLS,
-                        refinement_protocol=getattr(args, "refinement_protocol", "legacy"), base_examples=args.base_examples,
-                        prompt_profile=args.prompt_profile, evidence_router=getattr(args, "evidence_router", None),
-                        draft_access_context=getattr(args, "draft_access_context", False),
-                        feedback_policy=getattr(args, "feedback_policy", None),
-                        writer_interventions=getattr(args, "writer_interventions", ()),
-                        **({"reverse_guided": args.instances.index(row["instance_id"]) % 2 == 1}
-                           if {"paired_focus", "coverage_context", "paired_refinement"}.intersection(getattr(args, "writer_interventions", ())) else {}),
-                    )
+                    matrix = getattr(args, "matrix_study", None)
+                    if matrix is not None:
+                        from ..experiment.matrix import generate_case
+
+                        head = next(ob for ob in record["preflight"] if ob["revision"] == "head")
+                        record["runs"] = generate_case(matrix, sandbox, provider, case_dir, provenance,
+                                                       preflight_head=head)
+                    else:
+                        record["runs"] = run_paired(
+                            sandbox, provider, case_dir, provenance,
+                            preflight_head=next(ob for ob in record["preflight"] if ob["revision"] == "head"),
+                            contrast=args.contrast, contrast_mode=args.contrast_mode, judge=getattr(args, "judge", False),
+                            calls_per_stage=getattr(args, "calls_per_stage", None) or MATCHED_CALLS,
+                            refinement_protocol=getattr(args, "refinement_protocol", "legacy"), base_examples=args.base_examples,
+                            prompt_profile=args.prompt_profile, evidence_router=getattr(args, "evidence_router", None),
+                            draft_access_context=getattr(args, "draft_access_context", False),
+                            feedback_policy=getattr(args, "feedback_policy", None),
+                            writer_interventions=getattr(args, "writer_interventions", ()),
+                            **({"reverse_guided": args.instances.index(row["instance_id"]) % 2 == 1}
+                               if {"paired_focus", "coverage_context", "paired_refinement"}.intersection(getattr(args, "writer_interventions", ())) else {}),
+                        )
                 if any(run["status"] in INTERRUPTED_FORKS for run in record["runs"]):
                     record.update(status="partial_generation", phase="complete")
                 record["solved_by_arm"] = {
@@ -163,6 +171,8 @@ def evaluate_instance(args, row, case_dir, provider, control):
         from ..generation.pipeline.diagnostics import stage_failures
 
         stages = ["draft", *(p.name for p in case_dir.iterdir() if p.is_dir() and p.name != "draft")]
+        if matrix := getattr(args, "matrix_study", None):
+            stages = [f"variants/{v.label}/{stage}" for v in matrix.matrix.variants for stage in ("draft", *v.arms)]
         failures = stage_failures(case_dir, stages)
         if failures:
             record["conversation_errors"] = failures
@@ -190,6 +200,10 @@ def verified(args, output, *, schedule=None):
         rows = load_public(args.cache, args.instances)
     control = args.control.read_bytes() if args.control else None
     spec = cohort_spec(args, control)
+    matrix = getattr(args, "matrix_study", None)
+    if matrix is not None:
+        spec.pop("review_protocol", None)
+        spec.update(matrix.spec(args.initial_pins, args.jobs))
     arms = spec["arms"]
     writer_settings = spec.get("writer_settings")
     revision = spec["protocol_revision"]
@@ -202,7 +216,13 @@ def verified(args, output, *, schedule=None):
         manifest_path = output / "cohort.json"
         previous = json.loads(manifest_path.read_text()) if args.resume else {}
         if args.resume:
+            if ("matrix" in previous) != (matrix is not None):
+                raise ValueError("Cannot switch cohort types on resume")
             validate_resume(previous, spec)
+            if matrix is not None:
+                from ..experiment.runner import _validate_resume_pins
+
+                _validate_resume_pins(args.image_pins, args.initial_pins)
         records = {}
         checkpoints = {}
         if args.resume:
@@ -217,7 +237,15 @@ def verified(args, output, *, schedule=None):
         remaining = len(rows) - len(records)
         provider = None
         reservation = previous.get("estimated_reservation_usd")
-        if args.generate and remaining:
+        if matrix is not None and remaining:
+            with span("model.catalog"):
+                provider, settings, reserved = matrix.providers(args.secrets_file)
+            if args.resume and (previous.get("model_settings") != settings
+                                or previous.get("reservations") != reserved):
+                raise ValueError("Matrix transport or pricing changed since original run")
+            spec.update(model_settings=settings, reservations=reserved)
+            reservation = sum(reserved.values())
+        elif args.generate and remaining:
             with span("model.catalog"):
                 if writer_settings is None:
                     provider = Provider.load(args.model, args.secrets_file)
@@ -245,6 +273,8 @@ def verified(args, output, *, schedule=None):
                     or not math.isfinite(required) or rate < 0 or required > args.budget_usd):
                 raise ValueError(f"The estimated cohort reservation requires ${required:.4f}")
         if not args.resume:
+            if matrix is not None:
+                write_json(args.image_pins, args.initial_pins)
             write_json(manifest_path, {**spec, "estimated_reservation_usd": reservation})
         def save():
             write_json(output / "verified.json", [records[i] for i in args.instances if i in records])

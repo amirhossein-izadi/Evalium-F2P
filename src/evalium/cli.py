@@ -20,6 +20,7 @@ def main():
 HANDLERS = {
     "prepare-cohort": studies.prepare_cohort_command,
     "sample": studies.sample_command,
+    "matrix": studies.matrix_command,
     "experiment": studies.experiment_command,
     "verified": studies.verified_command,
     "batch": studies.batch_command,

@@ -116,6 +116,11 @@ def recovery_record(case_dir, arms):
             result = json.loads(pair.read_text())
             if result["instance"] != record["instance"]:
                 raise ValueError("Pair report has a different instance ID")
+            if "comparison_sha256" in result:
+                from ..cache import digest
+
+                if result["comparison_sha256"] != digest(case_dir / "comparison.json"):
+                    raise ValueError("Matrix receipt changed since scoring")
             runs = result["runs"]
             if [r.get("arm") for r in runs] != arms:
                 raise ValueError("Pair report has different arms than the cohort")
@@ -132,7 +137,9 @@ def recovery_record(case_dir, arms):
         elif _never_dispatched(record):
             history = _restart_checkpoint(case_dir, record)
             history.mkdir()
-            for name in ("draft", *arms):
+            stages = ("variants", "comparison.json", "comparison-manifest.json") if (
+                case_dir / "variants").exists() else ("draft", *arms)
+            for name in stages:
                 stage = case_dir / name
                 if stage.exists():
                     stage.rename(history / name)
@@ -151,7 +158,7 @@ def recovery_record(case_dir, arms):
     if record.get("finished") and not retryable_before_generation(record):
         return record
     if phase not in _UNPAID_PHASES or record.get("runs") or any(
-        (case_dir / name).exists() for name in ("pair.json", "draft", *arms)
+        (case_dir / name).exists() for name in ("pair.json", "draft", "variants", *arms)
     ):
         raise ValueError(f"Cannot establish that {case_dir.name} stopped before generation; refusing automatic retry")
     # Preparation and control replay make no model calls. Keep the abandoned

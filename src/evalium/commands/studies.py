@@ -95,3 +95,9 @@ def compare_developer_command(args, parser):
         parser.error("compare-developer requires --output")
     compare_developer(args.frozen, args.dataset, args.output, args.cache, args.image, args.official)
     return 0
+
+
+def matrix_command(args, parser):
+    from ..experiment.matrix import command
+
+    return command(args, parser)
