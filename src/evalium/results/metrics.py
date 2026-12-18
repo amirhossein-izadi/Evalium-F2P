@@ -4,7 +4,7 @@ import math
 from collections import Counter
 from statistics import mean
 
-from ..coverage import denominator_digest
+from ..scoring.coverage import denominator_digest
 
 SCOPES = ("changed_branches", "test_body_changed_lines", "test_body_changed_branches")
 

@@ -4,14 +4,13 @@ import json
 from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 
-from ..artifacts import write_json
-from ..benchmark import generation_arms
-from ..case import sha
-from ..cohort import cohort_directory
+from ..artifacts import sha, write_json
+from ..config.arms import generation_arms
+from ..orchestration.cohort import cohort_directory
 from ..discrimination.automatic import automatic_panel
 from ..discrimination.replay import panel_file
 from ..observability.journal import worker_digest
-from ..study import read_frozen
+from ..research.freeze import read_frozen
 from .manifest import Experiment
 from .runner import publish_stage
 

@@ -9,13 +9,15 @@ from collections import Counter
 from dataclasses import replace
 from pathlib import Path
 
-from ..case import Instance, prepare, sha
+from ..repository.case import Instance, prepare
+from ..artifacts import sha
 from ..developer_selectors import developer_panel, frozen_patch_paths
-from ..generation.edit_identity import tree_id
-from ..images import reported_image_pin
-from ..sandbox import Sandbox
-from ..study import VERIFIED_PARQUET_SHA256, compare_instance, read_frozen
-from .outcomes import PANEL_REPEATS, witness_outcome, witness_relation
+from .independence import feedback_edit_keys, shared_feedback_edit
+from ..environments.images import reported_image_pin
+from ..execution.sandbox import Sandbox
+from ..research.freeze import read_frozen
+from ..research.study import VERIFIED_PARQUET_SHA256, compare_instance
+from ..scoring.outcomes import PANEL_REPEATS, witness_outcome, witness_relation
 from .scoring import score_panel
 
 
@@ -46,49 +48,6 @@ def developer_profile(replay, patch, selectors, native, work):
             "image_id": replay.image, "developer_patch_sha256": sha(patch), "observations": observations}
 
 
-def shared_feedback_edit(snapshot, edits):
-    for path, digest in edits:
-        file = (snapshot / path).resolve()
-        if not file.is_relative_to(snapshot.resolve()):
-            raise ValueError("Invalid feedback edit path")
-        if not file.is_file():
-            continue
-        content = file.read_bytes()
-        if digest.startswith("ast:"):
-            try:
-                if tree_id(path, content) == digest:
-                    return True
-            except (SyntaxError, ValueError, RecursionError):
-                # An unreadable variant cannot demonstrate independence.
-                return True
-        elif sha(path.encode() + b"\0" + content) == digest:
-            return True
-    return False
-
-
-def feedback_edit_keys(report, sandbox=None):
-    """Recover AST identities from the pinned snapshots for older byte-only ledgers."""
-    rivals = None
-    edits = set()
-    for evidence in ("review_conversion", "hardening", "behavioral_selection"):
-        record = report.get(evidence, {})
-        # Count even the discarded training edits when excluding held-out overlap.
-        for edit in [*record.get("offered_edits", []), *record.get("qualification", {}).get("screened", [])]:
-            edits.add((edit["path"], edit["id"]))
-            if "tree_id" in edit:
-                edits.add((edit["path"], edit["tree_id"]))
-            elif sandbox is not None:
-                from ..generation.review_probes import public_rivals
-
-                if rivals is None:
-                    rivals = public_rivals(sandbox)
-                rival = rivals.get(edit["id"])
-                if rival is None or rival.path != edit["path"]:
-                    raise ValueError("Cannot verify the identity of a generation feedback edit")
-                edits.add((rival.path, tree_id(rival.path, rival.content)))
-    return edits
-
-
 def calibration_order(panel, report):
     """Use only independent calibration outcomes to open replacement slots."""
     variants = panel["variants"]
@@ -113,7 +72,7 @@ def calibration_order(panel, report):
 
 
 def measure(sandbox, panel_path, frozen, entries, developer=None):
-    from ..evaluation import final_score
+    from ..scoring.evaluation import final_score
 
     panel_bytes = panel_path.read_bytes()
     panel = json.loads(panel_bytes)
@@ -284,7 +243,7 @@ def replay_panel(args, evaluate=None, *, instance_id=None):
                                    filters=[("instance_id", "=", instance_id)]).to_pylist()
     if args.official:
         from ..environments.evidence import replay_options
-        from ..verified import load_public, prepare_verified
+        from ..orchestration.verified import load_public, prepare_verified
         row, = load_public(args.cache, [instance_id])
         reports = [json.loads((args.frozen / entry["report"]).read_bytes()) for entry in matching]
         sources = {record.get("image_source", "published") for record in reports}
@@ -293,7 +252,7 @@ def replay_panel(args, evaluate=None, *, instance_id=None):
         source, = sources
         pinned = reported_image_pin(reports)
         with prepare_verified(args.cache, row, pinned=pinned, source=source) as (_, sandbox, options):
-            from ..sandbox import replay_deadline
+            from ..execution.sandbox import replay_deadline
 
             replay_deadline(sandbox, reports)
             for option in replay_options(sandbox, options, reports):

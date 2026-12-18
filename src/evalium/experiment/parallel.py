@@ -4,9 +4,9 @@ from concurrent.futures import ProcessPoolExecutor, as_completed
 from multiprocessing import get_context
 
 from ..cache import digest, file_lock
-from ..cohort import recovery_record
+from ..orchestration.cohort import recovery_record
 from ..observability.journal import attach_trace, capture_trace
-from ..verified import evaluate_row
+from ..orchestration.verified import evaluate_row
 
 
 def _worker(args, row, output, provider, control, arms, checkpoint, context):

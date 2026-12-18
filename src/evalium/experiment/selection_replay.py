@@ -3,19 +3,19 @@ import argparse
 import json
 from pathlib import Path
 
-from ..artifacts import write_json
-from ..benchmark import generation_arms
-from ..case import sha
-from ..coverage import stable_coverage
+from ..artifacts import sha, write_json
+from ..config.arms import generation_arms
+from ..scoring.coverage import stable_coverage
 from ..environments.evidence import replay_options
-from ..evaluation import checked_reference, final_score
-from ..generation.final_selection import qualified
-from ..generation.selection import head_coverage
-from ..images import reported_image_pin
+from ..scoring.evaluation import checked_reference, final_score
+from ..generation.candidates.final_selection import qualified
+from ..generation.candidates.selection import head_coverage
+from ..environments.images import reported_image_pin
 from ..leakage.selection import verify_frozen_selections, verify_selection_replays
-from ..sandbox import reference_verdict, replay_deadline
-from ..study import coverage_summary, read_frozen
-from ..verified import DATASET_REVISION, load_public, prepare_verified
+from ..execution.sandbox import reference_verdict, replay_deadline
+from ..research.freeze import read_frozen
+from ..research.study import coverage_summary
+from ..orchestration.verified import DATASET_REVISION, load_public, prepare_verified
 
 
 def last_behavioral(rows):

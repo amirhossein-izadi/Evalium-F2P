@@ -10,10 +10,9 @@ import re
 import shutil
 import subprocess
 
-from .. import images
-from ..artifacts import write_json
+from . import images
+from ..artifacts import sha, write_json
 from ..cache import file_lock
-from ..case import sha
 from .mirror import is_sha256, official_repositories
 
 _LOG = logging.getLogger(__name__)

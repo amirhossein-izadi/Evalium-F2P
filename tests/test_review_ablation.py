@@ -29,17 +29,21 @@ def test_both_arms_route_to_guided_only_when_enabled(reason):
         assert route_review("repair_reference", arm, FLAGS) == "repair_reference"
 
 
-def test_guided_uses_ties_without_losing_training_detections(monkeypatch):
-    monkeypatch.setattr("evalium.generation.selection.head_coverage",
-                        lambda s, branches=False: ({1, 2}, s["hit"]))
+def test_guided_uses_ties_without_losing_training_detections():
     old = dict(artifact="a", sha256="a", reference_eligible=True, outcomes={"x": "rejected"})
     new = dict(old, artifact="b", sha256="b")
-    screens = [dict(s, behavioral_candidate=True, hit={1}) for s in [old, new]]
+    screens = [dict(s, behavioral_candidate=True, observations=[
+        dict(revision="head", status="passed", changed_lines={"code.py": {"eligible": [1, 2], "hit": [1]}})
+    ]) for s in [old, new]]
     assert guided_promotion(old, new, screens)["promoted"]
     assert not guided_promotion(old, dict(new, reference_eligible=False), screens)["promoted"]
     for status in ["accepted", "inconclusive"]:
         assert not guided_promotion(old, dict(new, outcomes={"x": status}), screens)["promoted"]
-    screens[1]["hit"] = {2}
+    head = screens[1]["observations"][0]
+    head["test_body_changed_lines"] = head["changed_lines"]
+    assert not guided_promotion(old, new, screens)["promoted"]
+    del head["test_body_changed_lines"]
+    head["changed_lines"]["code.py"]["hit"] = [2]
     assert not guided_promotion(old, new, screens)["promoted"]
 
 

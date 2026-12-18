@@ -3,13 +3,12 @@
 import json
 from collections import Counter
 
-from ..artifacts import write_json
+from ..artifacts import sha, write_json
 from ..benchmark import MATCHED_CALLS
-from ..case import sha
 from ..discrimination.automatic import comparison
 from ..discrimination.calibration import audit_panel_votes
 from ..discrimination.scoring import score_panel
-from ..evaluation import checked_reference
+from ..scoring.evaluation import checked_reference
 from .panel_batch import _verify, load_assignment
 
 

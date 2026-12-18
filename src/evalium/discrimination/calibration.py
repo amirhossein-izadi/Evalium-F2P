@@ -7,8 +7,9 @@ import json
 from collections import Counter, defaultdict
 from pathlib import Path
 
-from ..review import read_ballot, validated_packet
-from ..study import read_frozen
+from ..research.review.ballots import read_ballot
+from ..research.review.packets import validated_packet
+from ..research.freeze import read_frozen
 from .scoring import score_panel
 
 

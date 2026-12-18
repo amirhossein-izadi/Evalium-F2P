@@ -5,10 +5,10 @@ import re
 from itertools import chain
 from pathlib import Path
 
-from ..case import sha
-from ..evaluation import checked_reference, verdict
-from ..generation.final_selection import incumbent_replay_order, qualified
-from ..generation.selection import select_candidate
+from ..artifacts import sha
+from ..scoring.evaluation import checked_reference, verdict
+from ..generation.candidates.final_selection import incumbent_replay_order, qualified
+from ..generation.candidates.selection import select_candidate
 
 
 def _read(path):
@@ -89,7 +89,7 @@ def verify_selection_replays(stage, attempts, *, enabled, behavioral=False, expe
             raise ValueError("hardening selection disagrees with report")
         selected, reason = screened[ledger["selected"]], "hardening_incumbent"
     elif behavioral:
-        from ..generation.behavioral_selection import replay_selection
+        from ..generation.candidates.behavioral_selection import replay_selection
 
         if prefer_revision or generation["protocol"] != json.loads((stage / "protocol.json").read_bytes()):
             raise ValueError("behavioral selection policy mismatch")

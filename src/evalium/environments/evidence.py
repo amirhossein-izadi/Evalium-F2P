@@ -2,7 +2,7 @@
 
 import json
 
-from ..case import sha
+from ..artifacts import sha
 
 
 def environment_digest(sandbox, panel):

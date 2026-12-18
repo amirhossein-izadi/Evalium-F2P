@@ -1,5 +1,7 @@
 # Evalium-F2P
 
+**Contributing code?** Read [AGENTS.md](AGENTS.md) for the package map, examples of where to put changes, and verification commands.
+
 An OpenHands harness for generating regression tests for pull requests in SWE-bench Verified. A generated test qualifies as a fail-to-pass (F2P) candidate when it reproducibly fails on the base revision, passes on the production fix, and preserves previously passing tests. A separate experiment asks whether it can also reject an incomplete fix while accepting a different correct implementation.
 
 ## How it works
@@ -7,6 +9,14 @@ An OpenHands harness for generating regression tests for pull requests in SWE-be
 1. Give the writer the public issue, production diff, and access to selected repository files. Keep the developer's PR tests hidden during generation.
 2. Run the submitted test on both revisions in Docker. Fork a shared draft to compare ordinary refinement with changed-line and branch coverage feedback. An optional reviewer can identify a missing behavior before the writer's final revision.
 3. Freeze the selected tests. Replay them against both revisions, compare with the developer tests, and evaluate them against independently calibrated partial fixes.
+
+### Writer profiles
+
+Start with [Plan then write](examples/profiles/plan-then-write.toml).
+Compare [Primary case first](examples/profiles/design/primary-case-first.toml)
+and [Contract pair](examples/profiles/design/contract-pair.toml) on the same two cases.
+`evalium experiment examples/profiles/plan-then-write.toml --explain` shows the resolved
+settings without calling a model. See the [Persian configuration guide](examples/profiles/README.fa.md).
 
 ### Experimental: preserve a verified scenario
 

@@ -10,7 +10,7 @@ from collections import Counter
 from pathlib import Path
 from statistics import fmean
 
-from ..case import sha
+from ..artifacts import sha
 from ..discrimination.scoring import score_panel
 from .panel_batch import _verify, load_assignment
 from .panel_report import _check_panel, _check_reference, _read

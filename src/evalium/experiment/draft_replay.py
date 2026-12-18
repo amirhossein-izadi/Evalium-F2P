@@ -4,12 +4,12 @@ import json
 import re
 from pathlib import Path
 
-from ..case import sha
-from ..evaluation import final_score
-from ..generation.diagnostics import stage_failures
-from ..images import reported_image_pin
-from ..sandbox import replay_deadline
-from ..verified import DATASET_REVISION, load_public, prepare_verified
+from ..artifacts import sha
+from ..scoring.evaluation import final_score
+from ..generation.pipeline.diagnostics import stage_failures
+from ..environments.images import reported_image_pin
+from ..execution.sandbox import replay_deadline
+from ..orchestration.verified import DATASET_REVISION, load_public, prepare_verified
 
 
 def _candidate(stage, row):

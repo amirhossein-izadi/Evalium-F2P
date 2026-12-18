@@ -11,7 +11,7 @@ from openhands.sdk import Action, ToolDefinition
 from openhands.sdk.tool import ToolExecutor
 from pydantic import Field, StringConstraints
 
-from ...auxiliary import decide
+from ...models.auxiliary import decide
 from ...observability import span
 from .base_examples import BaseExamples, FindBaseExamples
 from .feedback import Feedback

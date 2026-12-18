@@ -6,7 +6,7 @@ import tarfile
 from pathlib import PurePosixPath
 
 from ..cache import digest
-from ..case import sha
+from ..artifacts import sha
 
 _PAGE_HEADER = re.compile(r"^base ([^\r\n]+)\n")
 _SOURCE_LINE = re.compile(r"^(\d+): (.*)$", re.M)

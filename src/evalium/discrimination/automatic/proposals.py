@@ -4,12 +4,11 @@ import ast
 import difflib
 from pathlib import Path
 
-from ...artifacts import write_json
-from ...case import sha
-from ...generation.access_context import read_module
-from ...generation.edit_identity import tree_id
-from ...generation.review_probes import public_rivals
-from ...generation.edit_bindings import EditChecks
+from ...artifacts import sha, write_json
+from ...generation.context.access_context import read_module
+from ...generation.rivals.edit_identity import tree_id
+from ...generation.rivals.review_probes import public_rivals
+from ...generation.rivals.edit_bindings import EditChecks
 
 
 def replace_expression(content, expression, replacement):

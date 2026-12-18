@@ -3,9 +3,9 @@
 import json
 from pathlib import Path
 
-from ..case import sha
-from ..generation.interventions import investigation_limit
-from ..generation.handoff import (
+from ..artifacts import sha
+from ..config.writer import investigation_limit
+from ..generation.pipeline.handoff import (
     BOUNDARIES, HANDOFF, LOOKUPS, TRANSITION, canonical_plan, lookup_available, plan_fields, writing_instruction,
 )
 
@@ -19,7 +19,7 @@ def verify_traced_setup(evidence, enabled):
     if setup.get("revision") != "base" or not setup.get("status"):
         raise ValueError("Invalid setup provenance")
     if "attempts" in setup:
-        from ..generation.trace_selection import MAX_TRACES
+        from ..generation.context.trace_selection import MAX_TRACES
         attempts = setup["attempts"]
         if (not 1 <= len(attempts) <= MAX_TRACES + 1
                 or len({a["target"] for a in attempts}) != len(attempts)
@@ -41,13 +41,13 @@ def verify_traced_setup(evidence, enabled):
 
 
 def _routed_flags(stage, record, events, flags, calls):
-    from ..generation.counterexamples import route
-    from ..generation.interventions import stable_catalog
+    from ..generation.design.counterexamples import route
+    from ..config.writer import stable_catalog
     from ..generation.prompts.rendering import draft_usage_guidance, handoff_message
 
-    from ..generation.output_routes import output_route
+    from ..generation.design.output_routes import output_route
 
-    from ..generation.contrast_inputs import contrast_route
+    from ..generation.design.contrast_inputs import contrast_route
 
     late = bool({"branch_counterexample", "distinguishing_input", "contrast_assertions"}.intersection(flags))
     if not late and "adaptive_counterexample" not in flags:
@@ -130,6 +130,11 @@ def verify_handoff(stage, usage, traces, *, enabled, flags=()):
     if "stable_repair" in flags:
         _verify_repair_catalog(usage, traces[cid], before)
     flags = _routed_flags(stage, record, traces[cid], flags, usage["dispatch_limit"])
+    from ..config.strategies import DesignStrategy
+    try:
+        DesignStrategy.from_flags(flags)
+    except ValueError as exc:
+        raise ValueError("Unverified writing instruction") from exc
     transition = "phase_only" in flags
     boundary = TRANSITION if transition else HANDOFF
     open_tools = "open_writing" in flags

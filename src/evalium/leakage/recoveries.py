@@ -30,7 +30,7 @@ def verify_recoveries(usage, traces, *, single=False):
             raise ValueError("unmatched recovered submission")
         actions[raw] -= 1
         if record.get("kind") == "source_index":
-            from ..generation.submission_recovery import recover_description
+            from ..generation.submission.submission_recovery import recover_description
 
             args = json.loads(raw)
             if record["original_behavior"] is None:

@@ -3,13 +3,13 @@
 from collections import Counter
 
 from ..artifacts import write_json
-from ..provider import Provider
-from ..review import score_reviews, validated_packet
-from ..review_checkpoint import reservation
+from ..models.provider import Provider
+from ..research.review.packets import score_reviews, validated_packet
+from ..research.review.review_checkpoint import reservation
 
 
 def review_frozen(plan, output, secrets_file):
-    from ..semantic_judge import judge_experiment
+    from ..research.review.semantic_judge import judge_experiment
 
     packet, key = validated_packet(output)
     calls = len(packet["problems"]) + len(packet["items"])

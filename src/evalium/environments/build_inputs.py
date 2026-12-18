@@ -18,7 +18,8 @@ from tempfile import TemporaryDirectory
 from urllib.parse import urlsplit
 
 from ..cache import materialize
-from ..case import fetch, sha
+from ..repository.case import fetch
+from ..artifacts import sha
 from .project_config import _read
 
 

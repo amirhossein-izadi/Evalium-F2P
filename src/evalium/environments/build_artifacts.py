@@ -6,7 +6,7 @@ import subprocess
 import tarfile
 
 from ..cache import digest, materialize
-from ..case import sha
+from ..artifacts import sha
 from .build_inputs import build_inputs, build_lock
 from .project_config import discovered_sibling, native_package
 

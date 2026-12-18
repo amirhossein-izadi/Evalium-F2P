@@ -106,7 +106,7 @@ def export(root, backend="otlp"):
             key, value = part.split("=", 1)
             headers[key.strip().lower()] = unquote(value.strip())
     if backend == "langsmith":
-        from ..provider import credential
+        from ..models.provider import credential
         headers = {"x-api-key": credential("LANGSMITH_API_KEY")}
         workspace = os.getenv("LANGSMITH_WORKSPACE_ID")
         if workspace:

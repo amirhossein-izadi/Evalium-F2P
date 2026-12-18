@@ -1,8 +1,8 @@
 """Rebuild composed tests from a frozen draft and an actual revision turn."""
 import ast
 
-from ..case import sha
-from ..generation.scenario import extend_scenario, preservation_candidate, supports_extension
+from ..artifacts import sha
+from ..generation.revision.scenario import extend_scenario, preservation_candidate, supports_extension
 
 
 def scenario_origin(data, row, protocol, sources, line):

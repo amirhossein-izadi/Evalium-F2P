@@ -10,13 +10,14 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 from ..cache import materialize
-from ..case import Case, fetch, prepare_coverage, sha
-from ..images import PLATFORM, recipe, resolve
+from ..repository.case import Case, fetch, prepare_coverage
+from ..artifacts import sha
+from .images import PLATFORM, recipe, resolve
 from ..observability import span
-from ..panels import proposals
-from ..patch_coordinates import apply_patch
-from ..sandbox import Sandbox, added_lines
-from ..study import VERIFIED_PARQUET_SHA256
+from ..repository.panels import proposals
+from ..repository.patch_coordinates import apply_patch
+from ..execution.sandbox import Sandbox, added_lines
+from ..research.study import VERIFIED_PARQUET_SHA256
 from .build_artifacts import provision_artifacts
 from .image_cache import image_lease
 from .issue_text import present_issue

@@ -6,10 +6,10 @@ from collections import Counter
 from pathlib import Path
 from statistics import mean
 
-from ..case import sha
-from ..cohort import delivered
-from ..coverage import denominator_digest
-from ..evaluation import reproduction_evidence
+from ..artifacts import sha
+from ..orchestration.cohort import delivered
+from ..scoring.coverage import denominator_digest
+from ..scoring.evaluation import reproduction_evidence
 from .comparison import compare_arms
 from .metrics import (
     SCOPES,

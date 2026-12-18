@@ -1,0 +1,21 @@
+# Same settings as contract-pair-v1. Change only one stage at a time.
+version = 1
+instances = ["psf__requests-1921", "psf__requests-2931"]
+calls_per_stage = 6
+compare_originals = false
+panels = [
+  "../../../src/evalium/audit_panels/psf__requests-1921/panel.json",
+  "../../../src/evalium/audit_panels/psf__requests-2931/panel.json",
+]
+
+[writer]
+profile = "plan-then-write-v1"
+design = "contract-pair"  # standard, primary-case-first, contract-pair, counterexample-plan
+repair = "progress"       # progress, observable, joint, adaptive-joint, branch
+tool_catalog = "stable"   # stable, stable-through-repair, dynamic
+
+[[models]]
+label = "ember"
+model = "opencode-go/muse-ember-1.1-free"
+budget_usd = 0.18
+writer_settings = { single_tool_choice = "auto", effort = "default", request_timeout_seconds = 180 }

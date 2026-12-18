@@ -1,0 +1,16 @@
+# Compare the primary case first design against plan-then-write with the same budget.
+version = 1
+instances = ["psf__requests-1921", "psf__requests-2931"]
+writer_profile = "primary-case-first-v1"
+calls_per_stage = 6
+compare_originals = false
+panels = [
+  "../../../src/evalium/audit_panels/psf__requests-1921/panel.json",
+  "../../../src/evalium/audit_panels/psf__requests-2931/panel.json",
+]
+
+[[models]]
+label = "ember"
+model = "opencode-go/muse-ember-1.1-free"
+budget_usd = 0.18
+writer_settings = { single_tool_choice = "auto", effort = "default", request_timeout_seconds = 180 }

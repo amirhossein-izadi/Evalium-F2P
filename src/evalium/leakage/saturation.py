@@ -2,8 +2,8 @@
 
 import json
 
-from ..case import sha
-from ..generation.saturation import INTERVENTION, REASON, saturated, skipped_usage
+from ..artifacts import sha
+from ..generation.candidates.saturation import INTERVENTION, REASON, saturated, skipped_usage
 
 
 def verify_skipped_stage(stage, protocol, usage):

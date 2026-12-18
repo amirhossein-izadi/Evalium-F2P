@@ -3,7 +3,8 @@
 import json
 
 from ...artifacts import write_json
-from ..replay import feedback_edit_keys, measure, panel_file, replay_panel
+from ..independence import feedback_edit_keys
+from ..replay import measure, panel_file, replay_panel
 from .agreement import comparison
 from .proposals import build_panel
 
@@ -18,7 +19,7 @@ def plan_for_frozen(sandbox, directory, witness, frozen, entries, *, reserve_par
     path, counts = build_panel(sandbox, directory, witness, training_edits=edits, witness_observation=observation,
                                reserve_partials=reserve_partials, witness_ranked=witness_ranked)
     if confirmation is not None:
-        from ...case import sha
+        from ...artifacts import sha
 
         plan = json.loads(path.read_bytes())
         (directory / 'confirmation.py').write_bytes(confirmation)

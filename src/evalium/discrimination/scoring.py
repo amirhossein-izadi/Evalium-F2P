@@ -3,7 +3,7 @@
 from collections import Counter
 
 from ..developer_selectors import selector_observations
-from .outcomes import PANEL_REPEATS, outcome, variant_outcome, witness_outcome, witness_relation
+from ..scoring.outcomes import PANEL_REPEATS, outcome, variant_outcome, witness_outcome, witness_relation
 
 
 def reference_eligibility(behavioral, p2p):

@@ -6,8 +6,8 @@ from functools import lru_cache
 from itertools import islice
 from pathlib import Path
 
-from ..access_context import definitions, large_source_reference, read_module_result, signature
-from ..access_routes import base_paths, imports, module_name
+from ..context.access_context import definitions, large_source_reference, read_module_result, signature
+from ..context.access_routes import base_paths, imports, module_name
 from .base_examples import corpus_for
 from .pagination import read_rows, source_excerpt
 

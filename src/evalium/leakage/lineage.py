@@ -5,7 +5,7 @@ import re
 from collections import defaultdict
 from pathlib import Path
 
-from ..case import sha
+from ..artifacts import sha
 from .public_evidence import _displayed_source, corroborated_lines
 
 

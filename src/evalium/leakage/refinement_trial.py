@@ -1,6 +1,6 @@
 """Check the follow-up decision against screening and the actual SDK user messages."""
 
-from ..generation.refinement_trial import continuation
+from ..generation.revision.refinement_trial import continuation
 
 
 def verify_continuation(arm, protocol, usage, attempts, traces):

@@ -5,8 +5,8 @@ import json
 import re
 from pathlib import Path
 
-from ...case import sha
-from ..access_routes import dotted_name
+from ...artifacts import sha
+from ..context.access_routes import dotted_name
 from .base_examples import BaseExamples, FindBaseExamples
 
 

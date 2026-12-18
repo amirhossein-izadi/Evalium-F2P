@@ -3,7 +3,7 @@ import ast
 from itertools import islice
 from pathlib import Path
 
-from ...generation.access_context import read_module
+from ...generation.context.access_context import read_module
 
 
 def touches_hit(before, after, hits):

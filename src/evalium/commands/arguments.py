@@ -3,7 +3,7 @@
 import argparse
 from pathlib import Path
 
-from ..case import INSTANCE, available_cases
+from ..repository.case import INSTANCE, available_cases
 
 IMAGE = "evalium-dev:py39-pytest835"
 
@@ -107,9 +107,11 @@ def build_parser():
     leak = sub.add_parser("leakage-audit", help="Grep generator-visible artifacts for evaluator-only material")
     leak.add_argument("experiment_dir", type=Path)
     leak.add_argument("--developer-dataset", type=Path, help="Scan pinned developer markers after freeze, without Docker")
-    experiment = sub.add_parser("experiment", help="Validate or run a study manifest. Set writer_profile = \"fixed-joint-v1\" in TOML for shared repair and baseline/guided comparison.")
+    experiment = sub.add_parser("experiment", help="Validate or run a study manifest. See examples/profiles/plan-then-write.toml.")
     experiment.add_argument("manifest", type=Path)
-    experiment.add_argument("--execute", action="store_true")
+    mode = experiment.add_mutually_exclusive_group()
+    mode.add_argument("--execute", action="store_true")
+    mode.add_argument("--explain", action="store_true", help="Show the resolved stages and budgets without running a model")
     experiment.add_argument("--resume", action="store_true")
     experiment.add_argument("--secrets-file", type=Path)
     experiment.add_argument("--jobs", type=int, help="Parallel PR processes, keeping each PR's arms serial")

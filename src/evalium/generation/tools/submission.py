@@ -5,13 +5,12 @@ from openhands.sdk import Action, ToolDefinition
 from openhands.sdk.tool import ToolExecutor
 from pydantic import Field
 
-from ...artifacts import write_json
-from ...case import sha
-from ...evaluation import preview_verdict, screening_verdict
+from ...artifacts import sha, write_json
+from ...scoring.evaluation import preview_verdict, screening_verdict
 from ...observability import span
-from ...sandbox import Sandbox
-from ..selection import coverage_feedback
-from ..triage import writer_triage
+from ...execution.sandbox import Sandbox
+from ..candidates.selection import coverage_feedback
+from ..revision.triage import writer_triage
 from .feedback import Feedback
 
 
@@ -61,7 +60,7 @@ class CandidateReviewer(ToolExecutor):
 
     def _private_feedback(self, source):
         if self.public_only:
-            from ..public_surface import public_surface
+            from ..submission.public_surface import public_surface
 
             evidence = public_surface(source)
             if evidence["status"] == "private_access":
@@ -82,7 +81,7 @@ class CandidateReviewer(ToolExecutor):
             return rejected
         candidate = action.source.encode()
         if self.scenario_anchor is not None:
-            from ..scenario import extend_scenario
+            from ..revision.scenario import extend_scenario
 
             try:
                 candidate = extend_scenario(self.scenario_anchor, candidate)
@@ -92,7 +91,7 @@ class CandidateReviewer(ToolExecutor):
                     "repair": "Use a distinct, compact unittest.TestCase with imports, one plain test and an assertion.",
                 }))
         if self.reject_trivial:
-            from ..repair_progress import trivial_submission
+            from ..repair.repair_progress import trivial_submission
 
             if trivial_submission(action.source):
                 self.last_trivial = sha(candidate)
@@ -122,8 +121,8 @@ class CandidateReviewer(ToolExecutor):
         feedback = self.feedback(verification)
         if (self.adaptive_writer and self.symbol_index is not None
                 and any(o.get("exception") == "TypeError" for o in row["observations"])):
-            from ..path_contract import base_path_type
-            from ..repair_progress import progress_note
+            from ..context.path_contract import base_path_type
+            from ..repair.repair_progress import progress_note
 
             site = progress_note([row], row, stage=self.output).get("repair_site")
             if site and site["kind"] == "path_coercion":

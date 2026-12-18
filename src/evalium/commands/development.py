@@ -7,9 +7,10 @@ import uuid
 from datetime import UTC, datetime
 from pathlib import Path
 
-from ..case import Instance, prepare, sha
-from ..evaluation import final_score
-from ..sandbox import Sandbox
+from ..repository.case import Instance, prepare
+from ..artifacts import sha
+from ..scoring.evaluation import final_score
+from ..execution.sandbox import Sandbox
 
 
 def run_development_case(args, parser):
@@ -24,7 +25,7 @@ def run_development_case(args, parser):
         sandbox = Sandbox(case, args.image)
         if args.command == "pair":
             from ..benchmark import run_paired
-            from ..provider import Provider
+            from ..models.provider import Provider
 
             provider = Provider.load(args.model, args.secrets_file)
             reservation = provider.reserved_cost_usd(3 if args.contrast else 2)
@@ -39,7 +40,7 @@ def run_development_case(args, parser):
             return 0 if all(r.get("behavioral_candidate") and r.get("p2p") for r in rows) else 1
         if args.command == "pilot":
             from ..agent import generate, select_candidate
-            from ..provider import Provider
+            from ..models.provider import Provider
 
             provider = Provider.load(args.model, args.secrets_file)
             try:

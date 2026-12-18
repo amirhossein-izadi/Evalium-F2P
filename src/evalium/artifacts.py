@@ -1,6 +1,11 @@
 """Serialize JSON artifacts through an atomic file replacement."""
 
+import hashlib
 import json
+
+
+def sha(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
 
 
 def write_json(path, value):

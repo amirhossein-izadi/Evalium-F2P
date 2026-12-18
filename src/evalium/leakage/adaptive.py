@@ -1,7 +1,7 @@
 """Verify the decision to spend or retain the pre-freeze review budget."""
 import json
 
-from ..case import sha
+from ..artifacts import sha
 
 
 def _json(path):
@@ -9,8 +9,8 @@ def _json(path):
 
 
 def verify_adaptive(stage, protocol, usage, ledger):
-    from ..generation.hardening import review_policy, route_review, verify_measurement
-    from ..generation.saturation import skipped_usage
+    from ..generation.rivals.hardening import review_policy, route_review, verify_measurement
+    from ..generation.candidates.saturation import skipped_usage
 
     first = ledger["attempts"][0]
     screens = _json(stage / "screening.json")
@@ -25,7 +25,7 @@ def verify_adaptive(stage, protocol, usage, ledger):
     if ("behavioral_rivals" in flags) != ("qualification" in ledger):
         raise ValueError("Incorrect public validation protocol")
     if "behavioral_rivals" in flags:
-        from ..generation.rival_validation import proof_digest, verify_qualification
+        from ..generation.rivals.rival_validation import proof_digest, verify_qualification
 
         if protocol["qualification_sha256"] != proof_digest(ledger["qualification"]):
             raise ValueError("Rival validation evidence changed")
@@ -47,7 +47,7 @@ def verify_adaptive(stage, protocol, usage, ledger):
         raise ValueError("Adaptive review evidence mismatch")
     if decision == "review_gap":
         if "contract_hardening" in protocol["writer_interventions"]:
-            from ..generation.contract_probe import probe_status, verified_feedback
+            from ..generation.rivals.contract_probe import probe_status, verified_feedback
 
             keys = [key for key in offered if first["outcomes"].get(key) == "accepted"]
             if keys != review.get("survivors"):

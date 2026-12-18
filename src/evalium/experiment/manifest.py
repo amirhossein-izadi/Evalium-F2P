@@ -5,77 +5,19 @@ import tomllib
 from pathlib import Path
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from ..case import sha
-from ..cohort import EVIDENCE_SCHEMA, protocol_revision
+from ..artifacts import sha
+from ..orchestration.cohort import EVIDENCE_SCHEMA, protocol_revision
 from ..environments.build_inputs import lock_identity
 from ..environments.verified import DATASET_REVISION
-from ..generation.access_context import DraftAccess
-from ..generation.interventions import WriterIntervention, validate_draft_policy
+from ..generation.context.access_context import DraftAccess
+from ..config.arms import generation_arms
+from ..config.profiles import expand_writer_profile
+from ..config.writer import WriterIntervention, validate_draft_policy, validate_exploration_budget
 from ..generation.prompts import PromptProfile, prompt_manifest
 
-TokenCeiling = Annotated[int, Field(strict=True, gt=0)] | Literal["catalog"]
-# Reasoning effort, named as in the provider catalogs and OpenHands:
-# "default" sends no override (the model's own default), "none"/"off" is no
-# thinking. Except for "lowest_supported", other tokens are per-model names (minimal, low,
-# ultra, max, ...); Provider.load validates it against that model's catalog.
-Effort = Annotated[str, Field(min_length=1)]
-
-
-class WriterSettings(BaseModel):
-    """Pinned transport settings take precedence over the worker environment.
-
-    Defaults are deliberately uncapped and provider-default: token ceilings
-    are "catalog" and effort is "default" (no override sent) unless a
-    manifest explicitly pins an effort level. The legacy writer_thinking
-    field ("default"/"disabled") is still accepted for older manifests.
-    "lowest_supported" selects minimal or low, never disables reasoning.
-    """
-    model_config = ConfigDict(extra="forbid")
-    writer_thinking: Literal["default", "disabled"] | None = None
-    effort: Effort = "default"
-    compact_at_percent: Annotated[int, Field(strict=True, ge=1, le=100)] | None = None
-    input_cap: TokenCeiling = "catalog"
-    output_cap: TokenCeiling = "catalog"
-    request_timeout_seconds: Annotated[int, Field(strict=True, gt=0)] | None = None
-    single_tool_choice: Literal["auto"] | None = None
-
-    @field_validator("effort")
-    @classmethod
-    def _effort_token(cls, value):
-        token = value.strip()
-        if not token or any(ch.isspace() for ch in token):
-            raise ValueError("effort must be a single token")
-        return token
-
-    @model_validator(mode="after")
-    def check_effort(self):
-        if self.writer_thinking == "disabled" and self.effort.strip().lower() not in {"default", "none", "off"}:
-            raise ValueError("effort conflicts with disabled writer thinking")
-        return self
-
-
-class ModelRun(BaseModel):
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
-    label: str = Field(pattern=r"^[a-z0-9][a-z0-9_-]*$")
-    model: str = Field(min_length=1)
-    budget_usd: float = Field(gt=0)
-    writer_settings: WriterSettings | None = None
-
-
-class SemanticJudge(BaseModel):
-    """A post-freeze blind semantic judge, configured before generation so the
-    runner can score frozen candidates without operator intervention."""
-
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
-    label: str = Field(pattern=r"^[a-z0-9][a-z0-9_-]*$")
-    reviewer: str = Field(min_length=1, max_length=120)
-    model: str = Field(min_length=1)
-    budget_usd: float = Field(gt=0)
-    settings: WriterSettings | None = None
-    forecast: bool | None = None
-    tool_choice: Literal["forced", "auto"] = "forced"
+from .model_settings import Effort, ModelRun, SemanticJudge, TokenCeiling, WriterSettings
 
 
 class Experiment(BaseModel):
@@ -103,43 +45,17 @@ class Experiment(BaseModel):
 
     @model_validator(mode="before")
     @classmethod
-    def expand_writer_profile(cls, data):
+    def resolve_writer(cls, data):
         """Resolve the optional shorthand before hashing, budgeting or resuming."""
-        if not isinstance(data, dict) or "writer_profile" not in data:
-            return data
-        settings = dict(data)
-        if settings.pop("writer_profile") != "fixed-joint-v1":
-            raise ValueError("Unknown writer_profile (expected fixed-joint-v1)")
-        # Reserve room for the initial draft and two repairs by default.
-        # Existing manifests keep their own dispatch policy.
-        settings.setdefault("calls_per_stage", 3)
-        fixed = {
-            "refinement_protocol": "matched",
-            "draft_access_context": "grounded_v3",
-            "feedback_policy": "structured",
-            "contrast": "off",
-            "judge": False,
-            "writer_interventions": [
-                "draft_quality", "recover_submissions", "api_contracts", "single_submission",
-                "failure_repair", "iterative_repair", "progress_repair", "deduplicate_submissions",
-                "observable_repair", "joint_repair",
-            ],
-        }
-        for key, value in fixed.items():
-            if key in settings and settings[key] != value:
-                raise ValueError(f"writer_profile fixed-joint-v1 conflicts with {key}")
-        return {**settings, **fixed}
+        return expand_writer_profile(data)
 
     @model_validator(mode="after")
     def check_inputs(self):
         validate_draft_policy(self.writer_interventions, self.draft_access_context, self.calls_per_stage)
         if self.writer_interventions:
-            from ..benchmark import generation_arms
-
             generation_arms(contrast=self.contrast != "off", judge=self.judge,
                             refinement_protocol=self.refinement_protocol, writer_interventions=self.writer_interventions)
-        if "explore_draft" in self.writer_interventions and self.calls_per_stage == 2:
-            raise ValueError("explore_draft requires at least three calls per stage")
+        validate_exploration_budget(self.writer_interventions, self.calls_per_stage, per_stage=True)
         if self.calls_per_stage is not None and self.refinement_protocol == "legacy" and not self.judge:
             raise ValueError("calls_per_stage applies to matched runs with a reviewer or refinement protocol")
         requires_judge = self.refinement_protocol in {"probe", "repair_probe", "contract", "historical", "hardening"}

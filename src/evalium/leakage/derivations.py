@@ -7,8 +7,8 @@ from collections import defaultdict
 from pathlib import Path
 
 from ..cache import digest
-from ..case import sha
-from ..study import VERIFIED_PARQUET_SHA256
+from ..artifacts import sha
+from ..research.study import VERIFIED_PARQUET_SHA256
 from .markers import _visible_strings
 from .public_evidence import _displayed_source, corroborated_lines
 
@@ -106,7 +106,7 @@ def _submissions(stage, usage, events, target, issue):
 
 
 def _hint(case, cache, target, public):
-    from .inventory import _verify_trace
+    from .traces import _verify_trace
 
     record = json.loads((case / "result.json").read_bytes())
     if (record["instance"] != case.name or record["base_commit"] != public["base_commit"]

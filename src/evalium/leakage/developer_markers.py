@@ -3,8 +3,9 @@
 import json
 
 from ..cache import digest
-from ..case import sha
-from ..study import VERIFIED_PARQUET_SHA256, read_frozen
+from ..artifacts import sha
+from ..research.freeze import read_frozen
+from ..research.study import VERIFIED_PARQUET_SHA256
 
 
 def sealed_markers(root, dataset, *, allow_subset=False):

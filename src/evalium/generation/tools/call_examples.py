@@ -3,8 +3,8 @@
 import ast
 from pathlib import Path
 
-from ..access_context import FUNCTION, calls_in
-from ..access_routes import dotted_name, imports, shadowed_names
+from ..context.access_context import FUNCTION, calls_in
+from ..context.access_routes import dotted_name, imports, shadowed_names
 from .pagination import block_lines
 
 MAX_TEST_FILES = 160

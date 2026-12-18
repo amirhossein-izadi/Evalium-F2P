@@ -8,8 +8,8 @@ from openhands.sdk import Action, ToolDefinition
 from openhands.sdk.tool import ToolExecutor
 from pydantic import Field
 
-from ..access_context import signature
-from ..access_routes import base_paths, entry_routes, reverse_calls
+from ..context.access_context import signature
+from ..context.access_routes import base_paths, entry_routes, reverse_calls
 from .feedback import Feedback
 from .symbols import production_path
 

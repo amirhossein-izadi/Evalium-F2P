@@ -1,12 +1,12 @@
 """Reconcile every repair opportunity against its parent, prompt and SDK action."""
 
-from ..case import sha
-from ..generation.diagnostics import error_citation
-from ..generation.draft_quality import body_reach
-from ..generation.failure_repair import repair_evidence
-from ..generation.repair_loop import final_guidance, repair_prompt
-from ..generation.setup_import import proposal as import_proposal
-from ..generation.repair_progress import blocked_access, checkpoint, progress_note, trivial_submission
+from ..artifacts import sha
+from ..generation.pipeline.diagnostics import error_citation
+from ..generation.repair.draft_quality import body_reach
+from ..generation.repair.failure_repair import repair_evidence
+from ..generation.repair.repair_prompt import final_guidance, repair_prompt
+from ..generation.repair.setup_import import proposal as import_proposal
+from ..generation.repair.repair_progress import blocked_access, checkpoint, progress_note, trivial_submission
 
 
 def verify_iterations(record, rows, anchor, usage, limit, traces, *, prerequisites, setup_probe=False,
@@ -86,7 +86,7 @@ def verify_iterations(record, rows, anchor, usage, limit, traces, *, prerequisit
         elif "progress" in step:
             raise ValueError("unexpected repair progress")
         if scoped_oracle and evidence["kind"] == "passes_both":
-            from ..generation.oracle_scope import scope_sites
+            from ..generation.design.oracle_scope import scope_sites
 
             sites = scope_sites(stage, row)
             if step.get("oracle_scope", {}) != sites or ("oracle_scope" in step) != bool(sites):
@@ -94,7 +94,7 @@ def verify_iterations(record, rows, anchor, usage, limit, traces, *, prerequisit
         elif "oracle_scope" in step:
             raise ValueError("unexpected oracle scope")
         if observable_repair and restore is None:
-            from ..generation.observable_repair import observable_hint
+            from ..generation.repair.observable_repair import observable_hint
 
             hint = observable_hint(stage, row, evidence)
             if step.get("observable") != hint or ("observable" in step) != bool(hint):
@@ -116,7 +116,7 @@ def verify_iterations(record, rows, anchor, usage, limit, traces, *, prerequisit
                        and e.get("code") == "LLMServiceUnavailableError"]
         invalid = None
         if joint_repair:
-            from ..generation.joint_repair import joint_hint, rejected_submit
+            from ..generation.repair.joint_repair import joint_hint, rejected_submit
 
             expected_joint = joint_hint(stage, rows[0], target, step.get("observable"),
                                         evidence=evidence if fixed_joint else None)
@@ -130,8 +130,8 @@ def verify_iterations(record, rows, anchor, usage, limit, traces, *, prerequisit
         elif {"joint", "retry_invalid", "invalid_submission"}.intersection(step):
             raise ValueError("unregistered joint repair")
         if adaptive_joint_repair:
-            from ..generation.adaptive_joint import repair_mode
-            from ..generation.branch_repair import branch_control
+            from ..generation.repair.adaptive_joint import repair_mode
+            from ..generation.repair.branch_repair import branch_control
 
             control = branch_control(step, target, events[:start]) if branch_repair else None
             if step.get("branch_control") != control or ("branch_control" in step) != bool(control):
@@ -207,7 +207,7 @@ def verify_iterations(record, rows, anchor, usage, limit, traces, *, prerequisit
     if progress:
         anchor = checkpoint(anchor, rows[cursor], stage=stage)
     if "teardown" in record:
-        from ..generation.teardown import proposal
+        from ..generation.repair.teardown import proposal
 
         if (not teardown or not progress or terminal or before + extra != limit or cursor + 2 != len(rows)
                 or rows[cursor]["behavior"] != rows[-1]["behavior"]):
@@ -232,7 +232,7 @@ def verify_iterations(record, rows, anchor, usage, limit, traces, *, prerequisit
     if not terminal or terminal != record["stop"] or anchor["sha256"] != record["anchor_sha256"]:
         raise ValueError("incorrect repair outcome")
     if adaptive_joint_repair:
-        from ..generation.branch_repair import branch_result
+        from ..generation.repair.branch_repair import branch_result
 
         for step in steps:
             control = step.get("branch_control")

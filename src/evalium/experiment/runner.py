@@ -5,18 +5,18 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 
-from ..artifacts import write_json
-from ..behavior_overlap import write_behavior_overlap
-from ..case import sha
-from ..cohort import cohort_directory, retryable_before_generation
+from ..artifacts import sha, write_json
+from ..research.behavior_overlap import write_behavior_overlap
+from ..orchestration.cohort import cohort_directory, retryable_before_generation
 from ..environments.mirror import is_sha256
 from ..environments.swebench import require_swebench
-from ..images import ImagePin
+from ..environments.images import ImagePin
 from ..observability import recording, span
 from ..observability.journal import execution_summary, worker_digest
 from ..results import compare_models
-from ..study import compare_developer, freeze, read_frozen
-from ..verified import verified
+from ..research.freeze import freeze, read_frozen
+from ..research.study import compare_developer
+from ..orchestration.verified import verified
 from .manifest import load_experiment
 
 
@@ -57,7 +57,7 @@ def prepare_experiment(path, cache, *, seed_pins=None, jobs=None, selection=None
     """Use the same pre-dispatch validation for dry runs, execution and resume."""
     plan, panels, manifest = load_experiment(path)
     if selection is not None:
-        from ..cohort_screen import prepare
+        from ..research.cohort_screen import prepare
 
         assignment = prepare(selection, cache, panel_per_repo=0)
         if assignment["instances"] != plan.instances:
@@ -239,8 +239,8 @@ def evaluate_frozen(plan, panels, output, cache, report, complete, *, jobs=1, se
         comparisons = json.loads((dest / "comparison.json").read_text())
         report["developer_status"] = {r["instance"]: r["status"] for r in comparisons}
         complete = complete and all(r["status"] == "evaluated" for r in comparisons)
-    from ..review import prepare_packet
-    from ..verified import load_public
+    from ..research.review.packets import prepare_packet
+    from ..orchestration.verified import load_public
     review = output / "review"
     def review_stage(stage):
         public = load_public(cache, plan.instances)

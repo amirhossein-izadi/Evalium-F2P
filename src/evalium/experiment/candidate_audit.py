@@ -12,12 +12,12 @@ from collections import Counter
 import json
 from pathlib import Path
 
-from ..case import sha
-from ..coverage import stable_coverage
-from ..evaluation import checked_reference
-from ..oracles import neutralize
-from ..sandbox import reference_verdict
-from ..study import read_frozen
+from ..artifacts import sha
+from ..scoring.coverage import stable_coverage
+from ..scoring.evaluation import checked_reference
+from ..scoring.oracles import neutralize
+from ..execution.sandbox import reference_verdict
+from ..research.freeze import read_frozen
 
 
 def _test_body(source, test):

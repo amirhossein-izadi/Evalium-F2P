@@ -5,7 +5,7 @@ import tokenize
 from copy import copy
 from textwrap import indent
 
-from ..access_context import FUNCTION, MAX_FILE_BYTES
+from ..context.access_context import FUNCTION, MAX_FILE_BYTES
 
 MAX_CLASS_BYTES = 6000
 CONSTRUCTORS = {"__init__", "__new__"}

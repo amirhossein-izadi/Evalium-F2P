@@ -6,100 +6,16 @@ import subprocess
 import sys
 
 from .observability import span
-from .case import Instance, prepare, sha
-from .coverage import denominator_digest
-from .evaluation import reproduction_evidence
-from .sandbox import Sandbox
-from .artifacts import write_json
-from .generation.diagnostics import interrupted_fork
-from .generation.interventions import HARDENING_ARMS
+from .repository.case import Instance, prepare
+from .artifacts import sha, write_json
+from .scoring.coverage import denominator_digest
+from .scoring.evaluation import reproduction_evidence
+from .execution.sandbox import Sandbox
+from .generation.pipeline.diagnostics import interrupted_fork
+from .config.arms import ARMS, execution_order, generation_arms
+from .config.writer import HARDENING_ARMS
 
-ARMS = ("baseline", "guided")
 MATCHED_CALLS = 6
-
-
-def generation_arms(*, contrast=False, judge=False, refinement_protocol="legacy", writer_interventions=()):
-    if "explore_draft" in writer_interventions and "iterative_repair" not in writer_interventions:
-        raise ValueError("explore_draft requires iterative_repair")
-    if "native_single_call" in writer_interventions and "single_submission" not in writer_interventions:
-        raise ValueError("native_single_call requires single_submission")
-    if "single_submission" in writer_interventions and "recover_submissions" not in writer_interventions:
-        raise ValueError("single_submission requires recover_submissions")
-    if "retain_trigger" in writer_interventions and "progress_repair" not in writer_interventions:
-        raise ValueError("retain_trigger requires progress_repair")
-    if "restore_teardown" in writer_interventions and "progress_repair" not in writer_interventions:
-        raise ValueError("restore_teardown requires progress_repair")
-    if "progress_repair" in writer_interventions and "iterative_repair" not in writer_interventions:
-        raise ValueError("progress_repair requires iterative_repair")
-    if "branch_repair" in writer_interventions and "adaptive_joint_repair" not in writer_interventions:
-        raise ValueError("branch_repair requires adaptive_joint_repair")
-    if "adaptive_joint_repair" in writer_interventions and "joint_repair" not in writer_interventions:
-        raise ValueError("adaptive_joint_repair requires joint_repair")
-    if "joint_repair" in writer_interventions and "observable_repair" not in writer_interventions:
-        raise ValueError("joint_repair requires observable_repair")
-    if "observable_repair" in writer_interventions and "progress_repair" not in writer_interventions:
-        raise ValueError("observable_repair requires progress_repair")
-    if "setup_probe" in writer_interventions and "iterative_repair" not in writer_interventions:
-        raise ValueError("setup_probe requires iterative_repair")
-    if "prerequisite_checks" in writer_interventions and "iterative_repair" not in writer_interventions:
-        raise ValueError("prerequisite_checks requires iterative_repair")
-    if "iterative_repair" in writer_interventions and "failure_repair" not in writer_interventions:
-        raise ValueError("iterative_repair requires failure_repair")
-    if "failure_repair" in writer_interventions and "draft_quality" not in writer_interventions:
-        raise ValueError("failure_repair requires draft_quality")
-    if "api_contracts" in writer_interventions and "draft_quality" not in writer_interventions:
-        raise ValueError("api_contracts requires draft_quality")
-    if "draft_quality" in writer_interventions and refinement_protocol in {"legacy", "repair_probe"}:
-        raise ValueError("draft_quality requires a matched draft budget without another shared repair")
-    from .generation.interventions import validate_hardening
-
-    validate_hardening(writer_interventions)
-    standalone = "writer_hardening" in writer_interventions
-    if standalone and judge:
-        raise ValueError("writer_hardening requires judge = false")
-    if "contract_hardening" in writer_interventions and "adaptive_hardening" not in writer_interventions:
-        raise ValueError("contract_hardening requires adaptive_hardening")
-    if "adaptive_hardening" in writer_interventions and "hardening_v2" not in writer_interventions:
-        raise ValueError("adaptive_hardening requires hardening_v2")
-    if "hardening_v2" in writer_interventions and (not (judge or standalone) or refinement_protocol != "hardening"):
-        raise ValueError("hardening_v2 requires a hardening judge")
-    if "isolated_assertions" in writer_interventions and (not (judge or standalone) or refinement_protocol != "hardening"):
-        raise ValueError("isolated_assertions requires a hardening judge")
-    if "skip_saturated" in writer_interventions and (
-        len(writer_interventions) != 1 or judge or contrast or refinement_protocol != "legacy"
-    ):
-        raise ValueError("skip_saturated requires standalone strict baseline/guided selection")
-    if "behavioral_selection" in writer_interventions and (
-        judge or contrast or refinement_protocol != "legacy"
-    ):
-        raise ValueError("behavioral_selection requires legacy baseline/guided with contrast off")
-    if "paired_focus" in writer_interventions and (
-        {"focused_refinement", "coverage_context"} & set(writer_interventions)
-        or judge or contrast or refinement_protocol not in {"legacy", "matched"}
-    ):
-        raise ValueError("paired_focus requires a full-history guided control and contrast off")
-    arms = list(ARMS)
-    if refinement_protocol == "historical":
-        arms.extend(("repair", "review"))
-    if contrast:
-        arms.append("contrast")
-    if standalone:
-        arms.append("hardening_control")
-    if judge:
-        arms.append("judge")
-        if "paired_hardening" in writer_interventions:
-            arms.append("hardening_control")
-    if "coverage_context" in writer_interventions:
-        arms.append("guided_context")
-    if "paired_focus" in writer_interventions:
-        arms.append("guided_focused")
-    if {"scenario_extension", "preserve_on_gain", "paired_refinement"}.intersection(writer_interventions):
-        from .generation.refinement_trial import EXTRA_ARMS, validate_trial
-
-        if "paired_refinement" in writer_interventions:
-            arms.extend(EXTRA_ARMS)
-        validate_trial(writer_interventions, refinement_protocol, arms)
-    return arms
 
 
 def run_paired(sandbox, provider, output, provenance, *, contrast=False, contrast_mode="condition", judge=False,
@@ -118,32 +34,22 @@ def run_paired(sandbox, provider, output, provenance, *, contrast=False, contras
         study["feedback_policy"] = feedback_policy
     if writer_interventions:
         study["writer_interventions"] = writer_interventions
-    order = arms.copy()
-    trial = "paired_refinement" in writer_interventions
-    if trial and reverse_guided:
-        order.reverse()
-    paired_arm = next((name for name in ("guided_context", "guided_focused") if name in arms), None)
-    if reverse_guided and paired_arm:
-        standard, treatment = order.index("guided"), order.index(paired_arm)
-        order[standard], order[treatment] = order[treatment], order[standard]
-    if "hardening_control" in arms and reverse_guided:
-        a, b = order.index("judge" if judge else "guided"), order.index("hardening_control")
-        order[a], order[b] = order[b], order[a]
-    histories = generate_pair(sandbox, provider, output, order, contrast_mode, preflight_head=preflight_head,
+    order = execution_order(arms, judge=judge, reverse=reverse_guided)
+    histories = generate_pair(sandbox, provider, output, order or arms.copy(), contrast_mode, preflight_head=preflight_head,
                               base_examples=base_examples, prompt_profile=prompt_profile, evidence_router=evidence_router,
                               draft_access_context=draft_access_context, **study)
     return score_forks(sandbox, provider.model if histories else None, output, provenance, arms, histories, matched=matched,
                        base_examples=base_examples, evidence_router=evidence_router,
                        contrast=contrast, refinement_protocol=refinement_protocol,
-                       writer_interventions=writer_interventions, refinement_order=order if trial or paired_arm or "hardening_control" in arms else None)
+                       writer_interventions=writer_interventions, refinement_order=order)
 
 
 def score_forks(sandbox, model, output, provenance, arms, histories, *, matched, contrast,
                 refinement_protocol, writer_interventions=(), refinement_order=None,
                 base_examples=True, evidence_router=None):
     """Grade completed forks without relying on the baseline having finished."""
-    from .generation.final_selection import qualified, relaunch_incumbent, score_screened
-    from .generation.selection import select_candidate, target_recovery
+    from .generation.candidates.final_selection import qualified, relaunch_incumbent, score_screened
+    from .generation.candidates.selection import select_candidate, target_recovery
 
     rows = []
     draft = next((history[0] for history in histories.values() if history), None)
@@ -161,7 +67,7 @@ def score_forks(sandbox, model, output, provenance, arms, histories, *, matched,
         selection = None
         fallback_pool = histories[arm]
         if "behavioral_selection" in writer_interventions:
-            from .generation.behavioral_selection import select_with_evidence
+            from .generation.candidates.behavioral_selection import select_with_evidence
 
             with span("candidate.behavioral_selection", arm=arm):
                 fallback_pool, reason, selection = select_with_evidence(sandbox, run, histories[arm])
@@ -201,7 +107,7 @@ def score_forks(sandbox, model, output, provenance, arms, histories, *, matched,
             "score": score,
         }
         if arm == "judge" and refinement_protocol in {"probe", "repair_probe"}:
-            from .generation.review_probes import conversion
+            from .generation.rivals.review_probes import conversion
             report["review_conversion"] = conversion(sandbox, run, histories[arm], selected)
         if selection is not None:
             report["behavioral_selection"] = selection
@@ -306,7 +212,7 @@ def batch(ids, output, cache, image, model, secrets=None, max_runs=None, budget_
     if paid:
         if budget_usd is None or not math.isfinite(budget_usd) or budget_usd <= 0:
             raise ValueError("Paid generation requires a positive approved budget")
-        from .provider import Provider
+        from .models.provider import Provider
 
         reserved = Provider.load(model, secrets).reserved_cost_usd(expected_runs)
         if not math.isfinite(reserved) or reserved < 0 or reserved > budget_usd:

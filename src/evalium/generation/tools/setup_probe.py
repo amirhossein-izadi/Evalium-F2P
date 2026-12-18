@@ -4,7 +4,7 @@ import ast
 import re
 from collections import Counter
 
-from ...case import sha
+from ...artifacts import sha
 
 
 def _bootstrap(node):
