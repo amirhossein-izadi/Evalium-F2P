@@ -4,15 +4,19 @@ from datetime import date
 from email.utils import formatdate, parsedate_to_datetime
 from hashlib import sha256
 import re
+import sys
 from time import time
 from unittest import TestCase
 
 from .loopback import ports
-from .assertion_keys import NOT_CALLED, factory_key, membership_key, mock_key, none_key, path_set_key
+from .runner_diagnostic import comparison_key
+from .assertion_keys import (NOT_CALLED, AssertionOrigins, factory_key, membership_key,
+                             mock_key, none_key, path_set_key)
 
 _IS = TestCase.assertIs.__code__
 _NONE = TestCase.assertIsNone.__code__
 _EQUAL = TestCase.assertEqual.__code__
+_BASE_EQUAL = TestCase._baseAssertEqual.__code__
 _STRING_EQUAL = TestCase.assertMultiLineEqual.__code__
 _SET = TestCase.assertSetEqual.__code__
 _NOT_IN = TestCase.assertNotIn.__code__
@@ -63,7 +67,7 @@ def _response_key(values, started):
 
 
 def assertion_evidence(error, tb, started=None):
-    """Abstain on custom messages, chained failures and unrecognized runner layouts."""
+    """Abstain on unknown diagnostics, chained failures and unfamiliar runner layouts."""
     if (type(error) is not AssertionError or error.__cause__ is not None or error.__context__ is not None
             or getattr(error, "__notes__", None) or len(error.args) != 1 or type(error.args[0]) is not str):
         return {}
@@ -72,8 +76,10 @@ def assertion_evidence(error, tb, started=None):
         code = tb.tb_frame.f_code
         if code is _IS or code is _SET or code is _NOT_IN or code is _NONE or code is NOT_CALLED:
             break
-        if code is _EQUAL and tb.tb_next and tb.tb_next.tb_frame.f_code is _STRING_EQUAL:
-            break
+        if code is _EQUAL and tb.tb_next:
+            comparison = tb.tb_next.tb_frame.f_code
+            if comparison is _STRING_EQUAL or comparison is _BASE_EQUAL:
+                break
         if code is not _EQUAL:
             caller = tb
         tb = tb.tb_next
@@ -81,7 +87,12 @@ def assertion_evidence(error, tb, started=None):
         return {}
     values = tb.tb_frame.f_locals
     paths = code is _NOT_IN and (type(values.get("container")) is set or type(values.get("container")) is frozenset)
-    if code is _EQUAL:
+    runner = code is _EQUAL and tb.tb_next.tb_frame.f_code is _BASE_EQUAL
+    if runner:
+        origins = sys.getprofile()
+        if tb.tb_next.tb_next or type(origins) is not AssertionOrigins:
+            return {}
+    elif code is _EQUAL:
         # Only the optional diagnostic may contain an incidental endpoint.
         # Keep both operands verbatim, even if one contains that same URL.
         first, second, msg = (values.get(k) for k in ("first", "second", "msg"))
@@ -102,7 +113,10 @@ def assertion_evidence(error, tb, started=None):
         if standard != error.args[0]:
             return {}
     try:
-        if code is _EQUAL:
+        if runner:
+            scope = "runner-duration-v1"
+            key = comparison_key(origins.report, caller.tb_frame, values, error.args[0])
+        elif code is _EQUAL:
             diagnostic = ports.diagnostic(msg)
             if diagnostic is None:
                 return {}

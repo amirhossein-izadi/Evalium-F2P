@@ -170,7 +170,8 @@ def failure_signature(observation):
         original = observation.get("failure_fingerprint")
         if (scope not in ("unordered-set-v1", "http-body-v1", "list-membership-v1",
                          "mock-call-v1", "generated-uuid-none-v1",
-                         "factory-identity-v1", "path-set-membership-v1", "loopback-diagnostic-v1")
+                         "factory-identity-v1", "path-set-membership-v1", "loopback-diagnostic-v1",
+                         "runner-duration-v1")
                 or observation.get("status") != "assertion_failure" or identity != "builtins.AssertionError"
                 or observation.get("in_test_body") is not True
                 or not all(isinstance(x, str) and re.fullmatch("[0-9a-f]{64}", x)

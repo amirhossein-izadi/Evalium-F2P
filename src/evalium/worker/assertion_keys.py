@@ -2,12 +2,14 @@
 
 import re
 import sys
+from time import monotonic
 from pathlib import PosixPath, PurePosixPath
 from types import CodeType
 from unittest.mock import MagicMock, Mock, NonCallableMock
 from uuid import UUID, uuid4
 
 from ..failure_paths import path_identity
+from . import runner_diagnostic
 from .factory_identity import factory_codes, match_factory, record_return
 
 
@@ -39,16 +41,36 @@ class AssertionOrigins:
     def __init__(self):
         self.seen = {}
         self.factories = {}
+        self.runner = None
+        self.report = None
+        self.started = None
 
     def start(self, code):
         if not code or sys.getprofile() is not None:
             return
         if "assertIs" in code.co_names:
             self.factories = dict.fromkeys(factory_codes(code))
-        if self.factories or ("assertIsNone" in code.co_names and _uses_generator(code)):
+        if {"assertEqual", "returncode", "run"}.issubset(code.co_names):
+            self.runner = code
+        if self.runner or self.factories or ("assertIsNone" in code.co_names and _uses_generator(code)):
             sys.setprofile(self)
 
     def __call__(self, frame, event, result):
+        if (self.runner and frame.f_code is runner_diagnostic.RUN
+                and frame.f_back and frame.f_back.f_code is self.runner):
+            if event == "call":
+                # A second invocation makes attribution ambiguous.
+                if self.started is not None:
+                    self.runner = self.report = None
+                else:
+                    self.started = monotonic()
+            elif event == "return" and self.started is not None:
+                kwargs = frame.f_locals.get("kwargs")
+                cwd = kwargs.get("cwd") if type(kwargs) is dict else None
+                data = runner_diagnostic.report(result, monotonic() - self.started, cwd)
+                if data:
+                    self.report = id(frame.f_back), frame.f_back.f_lasti, data
+            return
         if event != "return":
             return
         code = frame.f_code
@@ -66,6 +88,7 @@ class AssertionOrigins:
             sys.setprofile(None)
         self.seen.clear()
         self.factories.clear()
+        self.runner = self.report = self.started = None
 
 
 _UUID4 = uuid4.__code__
