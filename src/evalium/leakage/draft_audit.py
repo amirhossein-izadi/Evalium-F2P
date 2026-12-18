@@ -91,7 +91,7 @@ def _matches_failure_repair(stage, usage, evidence, mechanical, revision):
     )
 
 
-def _draft_quality_errors(case, arms, limit, *, failure_repair=False, iterative=False, prerequisites=False, setup_probe=False,
+def _draft_quality_errors(case, arms, limit, *, draft_traces=None, failure_repair=False, iterative=False, prerequisites=False, setup_probe=False,
                           progress=False, teardown=False, retain_trigger=False,
                           scoped_oracle=False, observable_repair=False, joint_repair=False,
                           adaptive_joint_repair=False, branch_repair=False):
@@ -138,7 +138,7 @@ def _draft_quality_errors(case, arms, limit, *, failure_repair=False, iterative=
         try:
             if len(set(record["attempts"])) != len(rows):
                 raise ValueError("duplicate draft")
-            anchor = verify_iterations(record, rows, anchor, usage, limit, _verify_trace(stage, usage),
+            anchor = verify_iterations(record, rows, anchor, usage, limit, draft_traces or _verify_trace(stage, usage),
                                        prerequisites=prerequisites, setup_probe=setup_probe, progress=progress, stage=stage, teardown=teardown,
                                        retain_trigger=retain_trigger, scoped_oracle=scoped_oracle,
                                        observable_repair=observable_repair, joint_repair=joint_repair,

@@ -3,11 +3,12 @@
 import json
 import time
 from collections import Counter
+from contextlib import contextmanager
 from pathlib import Path
 
 from openhands.sdk import AgentContext, Conversation
 from openhands.sdk.conversation.exceptions import ConversationRunError
-from openhands.sdk.llm.exceptions import LLMTimeoutError
+from openhands.sdk.llm.exceptions import LLMServiceUnavailableError, LLMTimeoutError
 from openhands.sdk.event import ActionEvent, AgentErrorEvent, Condensation
 from openhands.sdk.event.conversation_error import ConversationErrorEvent
 from openhands.sdk.tool import Tool, register_tool
@@ -212,3 +213,65 @@ def run_turn(conversation):
             }
         )
     return True
+
+
+@contextmanager
+def isolated_stage(stage):
+    """Only an accounted provider outage may be isolated from sibling forks."""
+    try:
+        yield
+    except (LLMTimeoutError, LLMServiceUnavailableError, ConversationRunError) as exc:
+        cause = exc.original_exception if isinstance(exc, ConversationRunError) else exc
+        if isinstance(cause, LLMTimeoutError):
+            status = "model_timeout"
+        elif isinstance(cause, LLMServiceUnavailableError):
+            status = "provider_unavailable"
+        else:
+            raise
+        usage = json.loads((stage / "usage.json").read_bytes())
+        write_json(stage / "arm-error.json", {"arm": stage.name, "status": status,
+                                              "dispatch_count": usage["dispatch_count"]})
+
+
+def investigation_prefix(conversation):
+    """Snapshot only the history and the registered tools, never SDK credentials."""
+    from ...artifacts import sha
+
+    def digest(items):
+        data = [item.model_dump(mode="json", exclude_none=True) for item in items]
+        return sha(json.dumps(data, sort_keys=True, ensure_ascii=False).encode())
+
+    return {"history_sha256": digest(conversation.state.events), "tools_sha256": digest(conversation.agent.tools)}
+
+
+@contextmanager
+def fork_writer(source, prefix, reviewer, plan):
+    """Bind private SDK state once and refuse a fork with inherited usage or changed history."""
+    from contextlib import closing
+    from copy import deepcopy
+
+    with closing(source.fork(reset_metrics=True)) as branch:
+        model = branch.agent.llm
+        if (investigation_prefix(branch) != prefix or model._dispatches or branch.agent._sdk_turns
+                or model.metrics.token_usages):
+            raise RuntimeError("Design fork did not preserve the investigation or reset accounting")
+        branch.agent._candidate_reviewer = reviewer
+        model._validated_plan = deepcopy(plan)
+        yield branch
+
+
+def run_investigation(source, sandbox, provider, directory, plan, usage_context):
+    from ...models.usage import save_usage
+    from .handoff import investigate_plan
+    from .submission import configure_writer
+
+    model = source.agent.llm
+    configure_writer(model, plan.flags, no_provider_reasoning=False, limit=plan.limit)
+    model._stable_tools = True
+    try:
+        record, effective = investigate_plan(source, sandbox, usage_context, directory, plan.flags)
+        if effective != plan.flags or source.agent._candidate_reviewer.attempts:
+            raise RuntimeError("The investigation must be independent of writing and screening")
+        return record
+    finally:
+        save_usage(source, provider, directory)

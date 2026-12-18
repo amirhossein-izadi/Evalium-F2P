@@ -8,7 +8,7 @@ def _json(path):
     return json.loads(path.read_text())
 
 
-def _verify_trace(stage, usage):
+def _verify_trace(stage, usage, *, trace_root=None):
     turns = usage["sdk_turns"]
     if not turns:
         raise ValueError("missing SDK turn ledger")
@@ -19,11 +19,12 @@ def _verify_trace(stage, usage):
             raise ValueError("invalid conversation id")
         end = turn["start_event_index"] + turn["event_count"]
         expected[cid] = max(end, expected.get(cid, 0))
-    protocol = _json(stage / "protocol.json") if stage.name != "draft" else {}
-    focused = protocol.get("revision_context") == "focused"
-    if focused and set(expected) != {protocol["revision_conversation"]}:
-        raise ValueError("unexpected focused SDK conversation")
-    trace_root = stage if focused else stage.parent / "draft"
+    if trace_root is None:
+        protocol = _json(stage / "protocol.json") if stage.name != "draft" else {}
+        focused = protocol.get("revision_context") == "focused"
+        if focused and set(expected) != {protocol["revision_conversation"]}:
+            raise ValueError("unexpected focused SDK conversation")
+        trace_root = stage if focused else stage.parent / "draft"
     traces = {}
     for cid, end in expected.items():
         if not end:

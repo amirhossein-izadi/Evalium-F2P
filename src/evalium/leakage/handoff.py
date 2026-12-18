@@ -114,7 +114,7 @@ def _verify_repair_catalog(usage, events, before):
         raise ValueError("Incomplete repair catalog")
 
 
-def verify_handoff(stage, usage, traces, *, enabled, flags=()):
+def verify_handoff(stage, usage, traces, *, enabled, flags=(), investigation_only=False):
     path = stage / "handoff.json"
     if not enabled:
         if path.exists() or any(e.get("tool_name") in BOUNDARIES for events in traces.values() for e in events):
@@ -184,6 +184,13 @@ def verify_handoff(stage, usage, traces, *, enabled, flags=()):
                     plan, status = canonical_plan(fields), "ready"
             elif not transition and event["observation"]["is_error"] is True:
                 rejected = True
+    if investigation_only:
+        if rejected and before == limit:
+            status = "fallback"
+        if (pending or writing or record["plan"] != plan or record["status"] != status
+                or usage["dispatch_count"] != before or (stage / "screening.json").exists()):
+            raise ValueError("Invalid shared investigation evidence")
+        return
     if (pending or record["plan"] != plan or writing != (status != "no_valid_plan")
             or record["status"] != status
             or (not writing and ((stage / "screening.json").exists() or usage["dispatch_count"] != before))):

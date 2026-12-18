@@ -150,6 +150,14 @@ def lookup_available(flags, status, before, calls):
 
 
 def investigate(conversation, sandbox, usage, output, flags):
+    record, flags = investigate_plan(conversation, sandbox, usage, output, flags)
+    if record["status"] == "no_valid_plan":
+        return False
+    return submit_from_plan(conversation, record["status"], flags, record.get("counterexample_route"), record["limit"])
+
+
+def investigate_plan(conversation, sandbox, usage, output, flags):
+    """Stop at the recorded handoff, before sending any design-specific instructions."""
     from ...artifacts import write_json
     from ..prompts.rendering import draft_usage_guidance, handoff_message as render
     from .runtime import run_turn
@@ -216,9 +224,7 @@ def investigate(conversation, sandbox, usage, output, flags):
         if decision is not None:
             record["counterexample_route"] = decision
         write_json(output / "handoff.json", record)
-    if status == "no_valid_plan":
-        return False
-    return submit_from_plan(conversation, status, flags, decision, limit)
+    return record, flags
 
 
 def submit_from_plan(conversation, status, flags, decision, limit):

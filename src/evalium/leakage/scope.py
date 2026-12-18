@@ -45,6 +45,9 @@ def marker_scope(root, panels, extra, *, sealed_required, study, errors):
     if study:
         assigned = {row["instance"] for row in json.loads((root / "design.json").read_bytes())["cases"]}
         required = False
+    elif (root / "comparison-manifest.json").is_file() and not (root / "experiment.json").exists():
+        assigned = {json.loads((root / "comparison-manifest.json").read_bytes())["instance"]}
+        required = True
     elif (root / "experiment.json").is_file():
         manifest = json.loads((root / "experiment.json").read_bytes())
         assigned = set(manifest["instances"])

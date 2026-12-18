@@ -33,6 +33,21 @@ class RefinementSettings:
     focused_context: bool = False
     prompt_profile: str = "testing"
 
+    @classmethod
+    def for_plan(cls, plan, **options):
+        return cls(protocol=plan.protocol, grounded_tools=plan.grounded, adaptive_writer=plan.adaptive,
+                   check_test="check_test" in plan.flags, api_diagnostics="api_change_diagnostics" in plan.flags,
+                   focused_context="focused_refinement" in plan.flags, **options)
+
+    def draft_reviewer(self, sandbox, directory, flags):
+        reviewer = CandidateReviewer(
+            sandbox, directory, guided=False, feedback_policy=self.feedback_policy, grounded_tools=self.grounded_tools,
+            adaptive_writer=self.adaptive_writer, api_diagnostics=self.api_diagnostics,
+        )
+        reviewer.public_only = "public_surface" in flags
+        reviewer.limit = 1
+        return reviewer
+
 
 @dataclass(frozen=True)
 class SharedDraft:

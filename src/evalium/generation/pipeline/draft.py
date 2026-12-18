@@ -12,7 +12,7 @@ from .plan import DraftPlan
 from .submission import configure_writer
 
 
-def _context(plan, sandbox, directory):
+def draft_context_options(plan, sandbox, directory):
     if not plan.base_examples or not (plan.access or plan.protocol == "historical"):
         return {}, None
     from ..context.writer_context import draft_context
@@ -28,7 +28,7 @@ def _context(plan, sandbox, directory):
     return {"usage_context": usage}, sha(payload)
 
 
-def _write(source, reviewer, plan, manifest, calibration, propose):
+def _write(source, reviewer, plan, manifest, calibration, propose, investigation):
     llm = source.agent.llm
     sandbox = reviewer.sandbox
     explore = "explore_draft" in plan.flags
@@ -36,6 +36,13 @@ def _write(source, reviewer, plan, manifest, calibration, propose):
     if explore:
         llm._draft_lookup_calls = plan.limit - 2
     try:
+        if investigation is not None:
+            from .handoff import submit_from_plan
+
+            llm._stable_tools = manifest["stable_tools"]
+            submit_from_plan(source, investigation["status"], plan.flags, None, investigation["limit"])
+            return sha((reviewer.output / "base-usage.json").read_bytes())
+
         if calibration is not None:
             case = sandbox.case
             source.send_message(render("draft", issue=case.instance.issue, patch=source_patch(case))
@@ -43,7 +50,7 @@ def _write(source, reviewer, plan, manifest, calibration, propose):
             reviewer(calibration)
             return None
 
-        options, digest = _context(plan, sandbox, reviewer.output)
+        options, digest = draft_context_options(plan, sandbox, reviewer.output)
         if "phased_draft" in plan.flags:
             from .handoff import investigate
 
@@ -64,7 +71,8 @@ def _write(source, reviewer, plan, manifest, calibration, propose):
 
 
 def build_shared_draft(source, reviewer, provider, plan: DraftPlan, manifest, *,
-                       calibration, propose, preflight_head, evidence_router, no_provider_reasoning):
+                       calibration, propose, preflight_head, evidence_router, no_provider_reasoning,
+                       investigation=None):
     llm = source.agent.llm
     configure_writer(llm, plan.flags, no_provider_reasoning=no_provider_reasoning,
                      limit=plan.limit - int(plan.shared_repair))
@@ -72,7 +80,7 @@ def build_shared_draft(source, reviewer, provider, plan: DraftPlan, manifest, *,
     draft = None
     try:
         with span("agent.draft", arm="draft"):
-            usage_digest = _write(source, reviewer, plan, manifest, calibration, propose)
+            usage_digest = _write(source, reviewer, plan, manifest, calibration, propose, investigation)
         if "draft_quality" in plan.flags and reviewer.attempts:
             from ..repair.draft_quality import improve_with_policy
 

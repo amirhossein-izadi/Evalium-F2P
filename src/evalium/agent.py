@@ -1,12 +1,7 @@
 """Public entry points for single and paired regression test generation."""
-import json
 from contextlib import closing
 from pathlib import Path
 
-from openhands.sdk.conversation.exceptions import ConversationRunError
-from openhands.sdk.llm.exceptions import LLMServiceUnavailableError, LLMTimeoutError
-
-from .artifacts import write_json
 from .generation.context.access_context import DraftAccess
 from .generation.revision.behavior_judge import judge_guidance
 from .models.model import BudgetedLLM
@@ -14,7 +9,7 @@ from .generation.pipeline.draft import build_shared_draft
 from .generation.pipeline.plan import prepare_plan
 from .generation.prompts import PromptProfile, draft_usage_guidance, prompt_manifest, render
 from .generation.revision.refinement import RefinementSettings, refine_arm
-from .generation.pipeline.runtime import create_conversation, run_turn, source_context
+from .generation.pipeline.runtime import create_conversation, isolated_stage, run_turn, source_context
 from .generation.candidates.saturation import INTERVENTION, record_skip, saturated
 from .generation.candidates.selection import branch_feedback, coverage_feedback, head_coverage, select_candidate
 from .generation.tools.source import ReadSource, SourceReader
@@ -26,7 +21,7 @@ from .execution.sandbox import Sandbox
 
 __all__ = [
     "BudgetedLLM", "CandidateReviewer", "ReadSource", "SourceReader", "SubmitTest",
-    "branch_feedback", "coverage_feedback", "create_conversation", "generate", "generate_pair",
+    "branch_feedback", "coverage_feedback", "create_conversation", "generate", "generate_pair", "generate_design_comparison",
     "head_coverage", "propose_draft", "run_turn", "save_usage", "select_candidate", "source_context",
 ]
 
@@ -104,19 +99,11 @@ def generate_pair(
     )
     draft_dir = output / "draft"
     draft_dir.mkdir()
-    settings = RefinementSettings(
-        protocol=plan.protocol, contrast_mode=contrast_mode, dispatch_limit=dispatch_limit,
-        no_provider_reasoning=no_provider_reasoning, judge_provider=judge_provider,
-        feedback_policy=feedback_policy, grounded_tools=plan.grounded, adaptive_writer=plan.adaptive,
-        check_test="check_test" in plan.flags, api_diagnostics="api_change_diagnostics" in plan.flags,
-        focused_context="focused_refinement" in plan.flags, prompt_profile=prompt_profile,
+    settings = RefinementSettings.for_plan(
+        plan, contrast_mode=contrast_mode, dispatch_limit=dispatch_limit, no_provider_reasoning=no_provider_reasoning,
+        judge_provider=judge_provider, feedback_policy=feedback_policy, prompt_profile=prompt_profile,
     )
-    initial = CandidateReviewer(
-        sandbox, draft_dir, guided=False, feedback_policy=feedback_policy, grounded_tools=plan.grounded,
-        adaptive_writer=plan.adaptive, api_diagnostics=settings.api_diagnostics,
-    )
-    initial.public_only = "public_surface" in plan.flags
-    initial.limit = 1
+    initial = settings.draft_reviewer(sandbox, draft_dir, plan.flags)
     manifest = prompt_manifest(prompt_profile, plan.protocol, "judge" in arms,
                                draft_access_context=plan.access, writer_interventions=plan.flags)
     with closing(create_conversation(
@@ -138,24 +125,27 @@ def generate_pair(
         return _refine_independently(arms, source, sandbox, provider, output, shared, settings)
 
 
+def generate_design_comparison(sandbox, provider, output, *, manifest=None, order=None, calls_per_stage=None,
+                               preflight_head=None):
+    """Investigate once, then write, repair and refine each declared design independently."""
+    from .config.comparison import DesignComparison
+    from .generation.pipeline.comparison import compare_writers
+
+    if manifest is None:
+        options = {} if calls_per_stage is None else {"calls_per_stage": calls_per_stage}
+        manifest = DesignComparison(writers=tuple(order or ()), **options)
+        order = None
+    elif calls_per_stage is not None:
+        raise ValueError("Set the dispatch ceiling in the comparison manifest only")
+    return compare_writers(sandbox, provider, output, manifest, order, preflight_head, _refine_independently)
+
+
 def _refine_independently(arms, source, sandbox, provider, output, shared, settings):
     """Account for failed provider requests once and continue independent siblings."""
     histories = {}
     for arm in arms:
         stage = output / arm
-        try:
+        histories[arm] = None
+        with isolated_stage(stage):
             histories[arm] = refine_arm(source, sandbox, provider, stage, arm, shared, settings)
-        except (LLMTimeoutError, LLMServiceUnavailableError, ConversationRunError) as exc:
-            cause = exc.original_exception if isinstance(exc, ConversationRunError) else exc
-            if isinstance(cause, LLMTimeoutError):
-                status = "model_timeout"
-            elif isinstance(cause, LLMServiceUnavailableError):
-                status = "provider_unavailable"
-            else:
-                raise
-            # Never turn a missing ledger or unaccounted request into a normal missing candidate.
-            usage = json.loads((stage / "usage.json").read_bytes())
-            write_json(stage / "arm-error.json", {"arm": arm, "status": status,
-                                                  "dispatch_count": usage["dispatch_count"]})
-            histories[arm] = None
     return histories

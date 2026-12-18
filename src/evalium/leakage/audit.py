@@ -16,8 +16,15 @@ def audit_experiment(experiment_dir, cache=None, *, developer_dataset=None):
     errors = []
     scan_roots, panels = [], []
     study = (root / "design.json").is_file() and not (root / "experiment.json").exists()
+    comparison = (root / "comparison-manifest.json").is_file()
     try:
-        if study:
+        if comparison:
+            from .comparison import verify_comparison
+
+            if study or (root / "experiment.json").exists():
+                raise ValueError("Ambiguous experiment layout")
+            verify_comparison(root, scan_roots)
+        elif study:
             errors.extend(_study_inventory(root, scan_roots, panels))
         else:
             scan_roots.append(root / "models")
@@ -52,7 +59,12 @@ def audit_experiment(experiment_dir, cache=None, *, developer_dataset=None):
         relative_path = path.relative_to(root)
         parts = relative_path.parts
         case = root.joinpath(*parts[:3]) if len(parts) > 3 and parts[0] == "models" else None
-        instance = parts[0] if study else case.name if case else None
+        if comparison:
+            instance = next(iter(scope.assigned), None)
+        elif study:
+            instance = parts[0]
+        else:
+            instance = case.name if case else None
         if instance not in scope.assigned:
             errors.append(f"{relative_path}: unassigned generator evidence")
             instance = None
