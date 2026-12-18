@@ -11,7 +11,8 @@ from ..generation.repair_progress import blocked_access, checkpoint, progress_no
 
 def verify_iterations(record, rows, anchor, usage, limit, traces, *, prerequisites, setup_probe=False,
                       progress=False, stage=None, teardown=False, retain_trigger=False,
-                      observable_repair=False, joint_repair=False, adaptive_joint_repair=False, branch_repair=False):
+                      scoped_oracle=False, observable_repair=False, joint_repair=False,
+                      adaptive_joint_repair=False, branch_repair=False):
     fixed_joint = joint_repair and not adaptive_joint_repair
     steps = record["steps"]
     before = record["draft_dispatches"]
@@ -84,6 +85,14 @@ def verify_iterations(record, rows, anchor, usage, limit, traces, *, prerequisit
                 restore = (stage / anchor["artifact"]).read_bytes()
         elif "progress" in step:
             raise ValueError("unexpected repair progress")
+        if scoped_oracle and evidence["kind"] == "passes_both":
+            from ..generation.oracle_scope import scope_sites
+
+            sites = scope_sites(stage, row)
+            if step.get("oracle_scope", {}) != sites or ("oracle_scope" in step) != bool(sites):
+                raise ValueError("inconsistent oracle scope")
+        elif "oracle_scope" in step:
+            raise ValueError("unexpected oracle scope")
         if observable_repair and restore is None:
             from ..generation.observable_repair import observable_hint
 

@@ -108,6 +108,10 @@ def repair_prompt(step, *, restore=None):
         parts.extend([rules[hint["focus"]], json.dumps(evidence, sort_keys=True)])
     else:
         parts += [hints[evidence["kind"]], json.dumps(evidence, sort_keys=True)]
+    if scope := step.get("oracle_scope"):
+        from .prompts.rendering import handoff_message
+
+        parts.extend(handoff_message("review_" + kind, line=line) for kind, line in scope.items())
     if probe := step.get("setup_probe"):
         scope = probe["scope"]
         parts.append(template["body_import" if scope == "body_import" else "probe"])
@@ -156,7 +160,8 @@ def _step(reviewer, row, evidence, *, after_import, prerequisites, api_contracts
 
 def repair_loop(conversation, reviewer, anchor, *, mechanical, prerequisites, api_contracts,
                 progress=False, teardown=False, retain_trigger=False, setup_probe=False,
-                observable_repair=False, joint_repair=False, adaptive_joint_repair=False, branch_repair=False):
+                scoped_oracle=False, observable_repair=False, joint_repair=False,
+                adaptive_joint_repair=False, branch_repair=False):
     """The next input may change on failure. Checkpoints never receive behavioral credit."""
     fixed_joint = joint_repair and not adaptive_joint_repair
     llm = conversation.agent.llm
@@ -201,6 +206,11 @@ def repair_loop(conversation, reviewer, anchor, *, mechanical, prerequisites, ap
                 step["setup_import"] = imported
             if instruction := final_guidance(evidence, llm._call_limit - len(llm._dispatches)):
                 step["final_guidance"] = instruction
+        if scoped_oracle and evidence["kind"] == "passes_both":
+            from .oracle_scope import scope_sites
+
+            if sites := scope_sites(reviewer.output, row):
+                step["oracle_scope"] = sites
         if observable_repair and restore is None:
             from .observable_repair import observable_hint
 

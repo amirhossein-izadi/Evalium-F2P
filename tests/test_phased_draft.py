@@ -695,3 +695,61 @@ def test_equivalent_representation_check_is_shared_before_and_after_planning(tmp
         assert "all operands without assuming nesting" in instruction
         assert "unless the issue requires an exact one" in writing_instruction("fallback", policy)
     audit(tmp_path, flags)
+
+
+def test_scoped_oracle_preserves_investigation_and_audits_repair(tmp_path):
+    from evalium.generation.prompts.rendering import handoff_message
+
+    flags = [*FLAGS, "contract_pair", "scoped_oracle"]
+    with pytest.raises(ValueError, match="contract_pair"):
+        validate_draft_policy([*FLAGS, "scoped_oracle"], "grounded_v3", 4)
+    validate_draft_policy(flags, "grounded_v3", 4)
+    source = r'''class Sample:
+    def test_groups(self):
+        fixture = "first" + chr(92) + "\nsecond"
+        text = "\n".join(render(fixture))
+        self.assertIn("second", text)
+        self.assertTrue(ok or fallback)
+'''
+    _, requests, _ = run(tmp_path, [
+        ("ready_to_write_test", PLAN),
+        ("submit_test", {"behavior": "Verify results", "source": source}), FIXED,
+    ], flags=flags)
+    cue = handoff_message("scoped_oracle")
+    assert cue not in str(requests[0]) and cue in requests[1]["messages"][-1]["content"][0]["text"]
+    scope = {"boundary": 3, "join": 5, "alternative": 6}
+    for key, line in scope.items():
+        assert handoff_message("review_" + key, line=line) in requests[2]["messages"][-1]["content"][0]["text"]
+    assert prompt_manifest("testing", "matched", False, writer_interventions=flags)["scoped_oracle"]
+    audit(tmp_path, flags)
+    with pytest.raises(ValueError):
+        audit(tmp_path, flags[:-1])
+    record = tmp_path / "draft/draft-quality.json"
+    ledger = json.loads(record.read_bytes())
+    assert ledger["steps"][0]["oracle_scope"] == scope
+    assert not _draft_quality_errors(tmp_path, [], 4, iterative=True, scoped_oracle=True)
+    assert _draft_quality_errors(tmp_path, [], 4, iterative=True)
+    ledger["steps"][0]["oracle_scope"]["join"] += 1
+    record.write_text(json.dumps(ledger))
+    assert _draft_quality_errors(tmp_path, [], 4, iterative=True, scoped_oracle=True)
+
+
+def test_scope_hints_are_bounded_and_never_execute_fixture(tmp_path):
+    from evalium.case import sha
+    from evalium.generation.oracle_scope import scope_sites
+
+    def inspect(body):
+        data = ("class Example:\n    def test_rows(self):\n        " + body).encode()
+        (tmp_path / "test.py").write_bytes(data)
+        return scope_sites(tmp_path, {"artifact": "test.py", "sha256": sha(data)})
+
+    assert inspect(r'fixture = "secret" + chr(92) + "\nnext"') == {"boundary": 3}
+    assert inspect(r'fixture = "secret" + chr(92) + chr(92) + "\nnext"') == {}
+    assert inspect(r'fixture = "first" + unknown() + "\nnext"') == {}
+    assert inspect('assert "a" in ",".join(rows)') == {"join": 3}
+    assert inspect('self.assertEqual(",".join(rows), "a,b")') == {}
+    assert inspect("assert a or b") == {"alternative": 3}
+    assert inspect("assert a and b") == {}
+    assert inspect("broken(") == {}
+    with pytest.raises(ValueError, match="digest"):
+        scope_sites(tmp_path, {"artifact": "test.py", "sha256": "bad"})

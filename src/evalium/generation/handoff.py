@@ -160,6 +160,8 @@ def writing_instruction(status, flags=(), decision=None, plan=None, *, lookup=Fa
     # This policy depends only on public evidence, even after a rejected plan.
     if "contract_pair" in flags:
         text += "\n" + handoff_message("contract_pair")
+        if "scoped_oracle" in flags:
+            text += "\n" + handoff_message("scoped_oracle")
     if status == "ready":
         # Use a fixed order so the combined arm is exactly the two single treatments.
         for factor in ("input_partition", "oracle_selection", "primary_case_first"):

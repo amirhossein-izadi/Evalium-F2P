@@ -53,6 +53,8 @@ def validate_draft_policy(flags, mode, calls):
     design = {"input_partition", "oracle_selection"}.intersection(flags)
     if "primary_case_first" in flags and len(design) != 2:
         raise ValueError("primary_case_first requires input_partition and oracle_selection")
+    if "scoped_oracle" in flags and "contract_pair" not in flags:
+        raise ValueError("scoped_oracle requires contract_pair")
     if "contract_pair" in flags and "negative_contract" in flags:
         raise ValueError("contract_pair cannot be mixed with negative_contract")
     if design and (challenges or "negative_contract" in flags):
@@ -79,7 +81,7 @@ def validate_draft_policy(flags, mode, calls):
 
 WriterIntervention = Literal[
     "scenario_extension", "preserve_on_gain", "input_partition", "oracle_selection", "primary_case_first", "contract_pair",
-    "post_plan_lookup", "reserve_plan_lookup", "negative_contract",
+    "scoped_oracle", "post_plan_lookup", "reserve_plan_lookup", "negative_contract",
     "stable_repair", "distinguishing_input", "contrast_assertions", "oracle_design",
     "counterexample_plan", "adaptive_counterexample", "branch_counterexample", "stable_tools", "dynamic_tools",
     "phased_draft", "traced_setup", "open_writing", "phase_only",

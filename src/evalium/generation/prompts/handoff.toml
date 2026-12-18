@@ -158,3 +158,17 @@ If a public member or key must exist, assert presence before dereferencing it. K
 failure messages stable. Do not catch broad exceptions, duplicate the patch, or require
 incidental formatting. Omit unsupported extras and risky new setup. In behavior, state
 the shortcut rejected and why the expectation holds.'''
+
+scoped_oracle = '''
+Trace the smallest failing example through setup to the actual argument. If a fixture is
+parsed, escaped, serialized or normalized, ensure the distinguishing values still reach
+the public call separately. Prefer constructing that input directly when equivalent.
+Imagine the broken result with all the right words or values but the wrong owner,
+grouping or multiplicity. Would your assertion fail? Where the issue requires that
+distinction, check each affected item with its own expected effect. Avoid a global
+substring, a permissive fallback or a count alone. Preserve legitimate alternatives.
+Do not make the fixture itself the regression assertion.'''
+
+review_boundary = "Check the fixture near line $line. A backslash immediately before a newline can merge two lines when parsed again. Verify the actual input after parsing. Preserve the intended boundaries before changing assertions."
+review_join = "Line $line checks membership in joined text. If separate results are required, check the relevant values within their own records. A single merged record can contain every expected token."
+review_alternative = "At line $line, check whether either alternative would accept the reported defect. Keep only alternatives justified by the issue, each verifying the required effect."
